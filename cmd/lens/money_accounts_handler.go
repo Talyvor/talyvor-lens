@@ -40,6 +40,8 @@ import (
 //	                          click, an agent marked sandbox with amount_minor of test money in its account in currency
 //	GET  /v1/money/overview   ?agent_id= — B30.28: the cash view: totals per currency for the company and each agent,
 //	                          money in and out this month, the next 30 days of standing orders and mandates, the runway
+//	POST /v1/money/credits    {amount_minor, currency, funding, idempotency_key} — B30.25: the owner or an admin buys
+//	                          credits at list from the company's account in the currency, with no card fee
 //
 // B30.24 — the owner freezes, unfreezes and closes an account (economy/account_status.go):
 //
@@ -71,6 +73,7 @@ type moneyAccountBank interface {
 	CloseCurrencyAccount(ctx context.Context, workspaceID, accountID, payeeID string, a *passkey.Assertion) (economy.CurrencyAccount, error)
 	MoneyOverview(ctx context.Context, workspaceID, agentID string, now time.Time) (economy.MoneyOverview, error)
 	CreateSandboxAgent(ctx context.Context, workspaceID, ownerUserID, currency string, amountMinor int64, key string) (economy.SandboxAgent, error)
+	BuyCredits(ctx context.Context, workspaceID string, in economy.CreditPurchase) (economy.CreditPurchase, error)
 }
 
 func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
@@ -279,6 +282,31 @@ func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
 				st.Currency, st.From.Format(time.DateOnly), st.To.Format(time.DateOnly)), moneyStatementPDF(st, d, who, now))
 		default:
 			writeMoneyStatement(w, st)
+		}
+	})
+	r.Post("/v1/money/credits", func(w http.ResponseWriter, req *http.Request) {
+		ws, _ := auth.WorkspaceIdentity(req.Context())
+		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); ws == "" || !owner {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin may buy credits from its accounts")
+			return
+		}
+		var in economy.CreditPurchase
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"amount_minor": <positive>, "currency": "GBP", "idempotency_key": "<key>"}`)
+			return
+		}
+		if k := req.Header.Get("Idempotency-Key"); k != "" {
+			in.IdempotencyKey = k
+		}
+		p, err := bank.BuyCredits(req.Context(), ws, economy.CreditPurchase{AmountMinor: in.AmountMinor, Currency: in.Currency,
+			Funding: in.Funding, IdempotencyKey: in.IdempotencyKey})
+		switch {
+		case errors.Is(err, economy.ErrCreditPurchase):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case err != nil:
+			writePaymentErr(w, err)
+		default:
+			writeJSONOK(w, http.StatusCreated, p)
 		}
 	})
 	r.Get("/v1/money/accounts/{id}/details", func(w http.ResponseWriter, req *http.Request) {
