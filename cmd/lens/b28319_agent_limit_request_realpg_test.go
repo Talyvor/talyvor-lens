@@ -159,3 +159,77 @@ func TestB28319_AnAgentAsksForAHigherDailyLimitAndAPersonApproves(t *testing.T) 
 		t.Fatalf("asking again after a decline = %s", text)
 	}
 }
+
+// B28.319 — another workspace's owner never lists, opens, approves or declines an agent's request for a higher limit.
+// Mounted behind workspaceIsolationMiddleware as main.go mounts it: B's owner signed in to B is refused A's paths, and
+// through B's own paths A's request is not there. A's request stays pending and A's rules are unchanged.
+func TestB28319_AnotherWorkspaceNeverSeesOrDecidesALimitRequest(t *testing.T) {
+	pool := agentRoutesDB(t)
+	ctx := context.Background()
+	const wsA, wsB = "ws-b28319-a", "ws-b28319-b"
+	store := economy.NewDualTokenStore(nil, pool, nil)
+	agents, requests := map[string]string{}, map[string]string{}
+	for _, ws := range []string{wsA, wsB} {
+		a, err := store.CreateAgent(ctx, ws, "spender", "user-owner-"+ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.SetAgentRules(ctx, ws, a.ID, economy.AgentRules{Currency: economy.CurrencyUSD, DailyLimitMinor: 500, MonthlyLimitMinor: 10_000}); err != nil {
+			t.Fatal(err)
+		}
+		f, err := store.RequestAgentDailyLimit(ctx, ws, a.ID, 2000, "a large batch of orders tonight")
+		if err != nil {
+			t.Fatal(err)
+		}
+		agents[ws], requests[ws] = a.ID, f.ID
+	}
+	r := chi.NewRouter()
+	r.Group(func(authed chi.Router) {
+		authed.Use(workspaceIsolationMiddleware)
+		mountAgentAccountRoutes(authed, store, tenant.NewStore(pool))
+	})
+	personB := &auth.AuthContext{WorkspaceID: wsB, AuthMethod: auth.MethodJWT, UserID: "user-owner-" + wsB, Scopes: []string{auth.ScopeKeys}}
+	call := func(method, path string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		req = req.WithContext(auth.WithAuthContext(req.Context(), personB))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+
+	onA := "/v1/workspaces/" + wsA + "/agents/" + agents[wsA] + "/rules/proposals/" + requests[wsA]
+	onB := "/v1/workspaces/" + wsB + "/agents/" + agents[wsA] + "/rules/proposals/" + requests[wsA]
+	for _, path := range []string{"/v1/workspaces/" + wsA + "/agents/rules-proposals", "/v1/workspaces/" + wsA + "/agents/rules-proposals?agent_id=" + agents[wsA]} {
+		if code, body := call(http.MethodGet, path); code != http.StatusForbidden {
+			t.Fatalf("B's owner, signed in to B, lists %s = %d %s, want 403", path, code, body)
+		}
+	}
+	for _, step := range []string{"/challenge", "/approve", "/decline"} {
+		if code, body := call(http.MethodPost, onA+step); code != http.StatusForbidden {
+			t.Fatalf("B's owner, signed in to B, POST %s = %d %s, want 403", onA+step, code, body)
+		}
+		if code, body := call(http.MethodPost, onB+step); code != http.StatusNotFound {
+			t.Fatalf("B's owner POST A's request through B's path %s = %d %s, want 404", onB+step, code, body)
+		}
+	}
+	// Through B's own listing B sees its own request and never A's.
+	for _, path := range []string{"/v1/workspaces/" + wsB + "/agents/rules-proposals", "/v1/workspaces/" + wsB + "/agents/rules-proposals?agent_id=" + agents[wsA]} {
+		code, body := call(http.MethodGet, path)
+		if code != http.StatusOK || strings.Contains(body, requests[wsA]) || strings.Contains(body, agents[wsA]) {
+			t.Fatalf("B's owner lists %s = %d %s, want 200 without A's request", path, code, body)
+		}
+	}
+	if _, body := call(http.MethodGet, "/v1/workspaces/"+wsB+"/agents/rules-proposals"); !strings.Contains(body, requests[wsB]) {
+		t.Fatalf("B's own listing = %s, want B's own request in it", body)
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM agent_rules_proposals WHERE id = $1`, requests[wsA]).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("A's request after B's attempts = %q %v, want still pending", status, err)
+	}
+	rulesA, err := store.GetAgentRules(ctx, wsA, agents[wsA])
+	if err != nil || rulesA.DailyLimitMinor != 500 || rulesA.MonthlyLimitMinor != 10_000 {
+		t.Fatalf("A's rules after B's attempts = %+v %v, want daily 500 and monthly 10000 unchanged", rulesA, err)
+	}
+}
