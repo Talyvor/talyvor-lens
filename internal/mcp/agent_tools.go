@@ -14,10 +14,10 @@ import (
 
 // agent_tools.go — B19.9: AGENTS USE THEIR WALLETS THEMSELVES.
 //
-// Four tools an agent calls with its OWN key (a key attached to it, B19.1): its balance and rules, a
+// Five tools an agent calls with its OWN key (a key attached to it, B19.1): its balance and rules, a
 // payment's approval asked for with a reason, a payment to another of its workspace's agents, and the
 // receipt of an entry it is party to. The agent is the key's, never an argument, so a key can reach only
-// its own account; paying goes through PayAgent, so the agent's rules judge it exactly as they judge the
+// its own account; B28.319 added the fifth, a higher daily limit asked of a person with a reason. Paying goes through PayAgent, so the agent's rules judge it exactly as they judge the
 // owner's payment from it. Every call is logged (agent_tool_calls, migration 0145), refused ones too.
 
 // AgentBank is what the agent tools need of the economy store.
@@ -28,6 +28,7 @@ type AgentBank interface {
 	AgentWallet(ctx context.Context, workspaceID, agentID string) (economy.AgentWallet, error)
 	SafeToSpend(ctx context.Context, workspaceID string, at time.Time) (economy.SafeToSpend, error)
 	RequestPaymentApproval(ctx context.Context, workspaceID, agentID, toAgentID string, amount int64, memo, reason string) (economy.AgentApproval, error)
+	RequestAgentDailyLimit(ctx context.Context, workspaceID, agentID string, dailyLimitMinor int64, reason string) (economy.FiledRules, error)
 	PayAgent(ctx context.Context, workspaceID, fromAgentID, toAgentID string, amount int64, memo string) (economy.AgentPayment, error)
 	AgentReceipt(ctx context.Context, workspaceID, agentID, entryID string) (economy.AgentReceipt, error)
 	RecordAgentToolCall(ctx context.Context, workspaceID, agentID, scopedKeyID, tool string, args json.RawMessage, outcome, detail string) error
@@ -71,6 +72,16 @@ func agentToolDefinitions() []map[string]any {
 			"name":        "agent_request_approval",
 			"description": "Ask a person to approve a payment above your approval amount, with a reason. Once approved, make exactly that payment with agent_pay.",
 			"inputSchema": map[string]any{"type": "object", "properties": withReason, "required": []string{"to_agent_id", "amount_ulxc", "reason"}},
+		},
+		{
+			"name": "agent_request_limit",
+			"description": "Ask a person for a higher daily limit, with a reason. Name the daily limit you need in your rules' currency, in its " +
+				"minor units (cents or pence; agent_balance shows your rules and their currency). Nothing changes until a person approves it; " +
+				"agent_balance then shows your new daily limit. One request waits at a time.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"daily_limit_minor": map[string]any{"type": "integer", "minimum": 1, "description": "the daily limit you ask for, in your rules' currency's minor units"},
+				"reason":            map[string]any{"type": "string", "maxLength": 500, "description": "why you need it, for the person approving it"},
+			}, "required": []string{"daily_limit_minor", "reason"}},
 		},
 		{
 			"name":        "agent_pay",
@@ -155,6 +166,7 @@ func (s *Server) runAgentTool(ctx context.Context, name, workspaceID, agentID st
 		Reason     string `json:"reason"`
 		EntryID    string `json:"entry_id"`
 		Key        string `json:"idempotency_key"`
+		DailyLimit int64  `json:"daily_limit_minor"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -164,7 +176,7 @@ func (s *Server) runAgentTool(ctx context.Context, name, workspaceID, agentID st
 	refused := func(err error) error {
 		for _, e := range []error{economy.ErrAgentRule, economy.ErrApprovalRequired, economy.ErrAgentFunds, economy.ErrAgentNotFound,
 			economy.ErrSameAgent, economy.ErrApprovalNotNeeded, economy.ErrReceiptNotFound, economy.ErrAgentOwnerless,
-			economy.ErrCapabilityNotCleared, economy.ErrIdempotencyKeyReused, workspace.ErrMoneyWall} {
+			economy.ErrCapabilityNotCleared, economy.ErrIdempotencyKeyReused, workspace.ErrMoneyWall, economy.ErrLimitRequestWaiting} {
 			if errors.Is(err, e) {
 				return &toolRefusal{err.Error()}
 			}
@@ -216,6 +228,12 @@ func (s *Server) runAgentTool(ctx context.Context, name, workspaceID, agentID st
 			return nil, refused(err)
 		}
 		return a, nil
+	case "agent_request_limit":
+		f, err := s.agentBank.RequestAgentDailyLimit(ctx, workspaceID, agentID, args.DailyLimit, args.Reason)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return f, nil
 	case "agent_pay":
 		if args.ToAgentID == "" || args.AmountULXC <= 0 {
 			return nil, &toolRefusal{"to_agent_id and a positive amount_ulxc are required"}

@@ -532,7 +532,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	}
 	var result any
 	switch params.Name {
-	case "agent_balance", "agent_request_approval", "agent_pay", "agent_receipt":
+	case "agent_balance", "agent_request_approval", "agent_request_limit", "agent_pay", "agent_receipt":
 		if s.agentBank == nil {
 			return rpcErr(id, rpcErrMethodNotFnd, "unknown tool: "+params.Name)
 		}
