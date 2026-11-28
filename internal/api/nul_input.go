@@ -19,7 +19,8 @@ var nulSkipPrefixes = []string{"/v1/proxy/", "/oai/", "/anthropic/"}
 // a NUL character. Postgres cannot store one in text, so a name, memo, payee, reason or any other free text holding
 // one reached the database and came back as a 500; this is the one check every route shares instead of one per
 // handler. JSON bodies are read for the \u0000 escape (an escaped backslash before it is plain text and passes),
-// form bodies for %00, and any text body for a raw NUL byte. Uploads (multipart and binary types) are not read.
+// form bodies for %00, and any text body for a raw NUL byte, in a body's first MiB. Uploads (multipart and binary
+// types) are not read.
 func RefuseNULMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, p := range nulSkipPrefixes {
@@ -33,22 +34,31 @@ func RefuseNULMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if r.Body != nil && r.Body != http.NoBody && textBody(r.Header.Get("Content-Type")) {
-			body, err := io.ReadAll(r.Body)
-			_ = r.Body.Close()
-			if err != nil {
-				// Too large or cut off: hand the handler what arrived and the error with it, as it would have seen.
-				r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), errReader{err}))
-				next.ServeHTTP(w, r)
-				return
-			}
-			if bodyHoldsNUL(body, r.Header.Get("Content-Type")) {
+			// Only the first nulReadLimit bytes are read here, before any credential is checked, so this check never
+			// holds more of a request than that; the rest streams on to the route unread, under its own cap.
+			head, err := io.ReadAll(io.LimitReader(r.Body, nulReadLimit))
+			if err == nil && bodyHoldsNUL(head, r.Header.Get("Content-Type")) {
+				_ = r.Body.Close()
 				refuseNUL(w)
 				return
 			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			rest := io.Reader(r.Body)
+			if err != nil {
+				rest = errReader{err} // too large or cut off: the route sees what arrived and the error, as before
+			}
+			r.Body = readCloser{io.MultiReader(bytes.NewReader(head), rest), r.Body}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// nulReadLimit is the most of a body RefuseNULMiddleware reads: far more than any name, note or form, far less than
+// an upload.
+const nulReadLimit = 1 << 20
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 func refuseNUL(w http.ResponseWriter) {

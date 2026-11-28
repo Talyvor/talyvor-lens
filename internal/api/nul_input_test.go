@@ -26,6 +26,7 @@ func TestRefuseNULMiddleware(t *testing.T) {
 		{"written backslash", "POST", "/v1/money/payees", "application/json", `{"name":"C:\\u0000"}`, false},
 		{"accents, emoji, scripts", "POST", "/v1/money/payees", "application/json", `{"name":"Zoë 🚀 研究 Агент \u00e9"}`, false},
 		{"upload", "POST", "/v1/uploads", "multipart/form-data; boundary=x", "--x\r\n\x00--x--", false},
+		{"past the first MiB, whole", "POST", "/v1/money/payouts", "text/csv", strings.Repeat("a,b\n", 1<<19), false},
 		{"model call", "POST", "/v1/proxy/openai/v1/chat/completions", "application/json", `{"messages":[{"content":"\u0000"}]}`, false},
 	}
 	for _, c := range cases {
