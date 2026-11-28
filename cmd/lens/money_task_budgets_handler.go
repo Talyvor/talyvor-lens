@@ -47,7 +47,8 @@ func mountMoneyTaskBudgetRoutes(r chi.Router, bank moneyTaskBudgetBank) {
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, economy.ErrMoneyTaskBudget):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, economy.ErrMoneyTaskBudgetFunds), errors.Is(err, economy.ErrMoneyAccountNotFound):
+		case errors.Is(err, economy.ErrMoneyTaskBudgetFunds), errors.Is(err, economy.ErrMoneyAccountNotFound),
+			errors.Is(err, economy.ErrIdempotencyKeyReused):
 			writeJSONErr(w, http.StatusConflict, err.Error())
 		case errors.Is(err, economy.ErrCapabilityNotCleared):
 			writeJSONErr(w, http.StatusForbidden, err.Error())

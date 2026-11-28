@@ -82,7 +82,8 @@ func heldIn(ctx context.Context, q pgxDB, account, funding string) (int64, error
 
 // CreateMoneyTaskBudget sets b's agent a budget of b.AmountMinor in b.Currency for b.Task until b.ExpiresAt, and pays it
 // from the company's account into the agent's. The company's and the agent's accounts in the currency must be open,
-// and the company's must hold the amount. A retry with the same idempotency key is the budget it set, paid once.
+// and the company's must hold the amount. A retry with the same idempotency key is the budget it set, paid once; the
+// key sent with another agent, task, currency, amount, end or funding is ErrIdempotencyKeyReused.
 func (s *DualTokenStore) CreateMoneyTaskBudget(ctx context.Context, b MoneyTaskBudget, now time.Time) (MoneyTaskBudget, error) {
 	b.Currency = strings.ToUpper(strings.TrimSpace(b.Currency))
 	b.IdempotencyKey = strings.TrimSpace(b.IdempotencyKey)
@@ -108,6 +109,11 @@ func (s *DualTokenStore) CreateMoneyTaskBudget(ctx context.Context, b MoneyTaskB
 		got, err := scanTaskBudget(s.pool.QueryRow(ctx, `SELECT `+taskBudgetColumns+` FROM money_task_budgets
 			WHERE workspace_id = $1 AND idempotency_key = $2`, b.WorkspaceID, b.IdempotencyKey))
 		if err == nil {
+			// As FundAgent does: the key names one budget, and another budget under it is refused, not answered.
+			if got.AgentID != b.AgentID || got.Task != b.Task || got.Currency != b.Currency || got.AmountMinor != b.AmountMinor ||
+				got.Funding != b.Funding || !got.ExpiresAt.Equal(b.ExpiresAt.Truncate(time.Microsecond)) {
+				return MoneyTaskBudget{}, ErrIdempotencyKeyReused
+			}
 			return got, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
