@@ -53,13 +53,19 @@ func requireNotArchived(ctx context.Context, tx pgx.Tx, agentID string) error {
 	return nil
 }
 
-// AgentChange is what UpdateAgent changes; a nil field is left as it is.
-type AgentChange struct{ Name, Description, Colour, Face, Picture, Role, RoleWord *string }
+// AgentChange is what UpdateAgent changes; a nil field is left as it is. With SetEndsAt, EndsAt is the agent's new end
+// date, nil clearing it (B28.311).
+type AgentChange struct {
+	Name, Description, Colour, Face, Picture, Role, RoleWord *string
+	SetEndsAt                                                bool
+	EndsAt                                                   *time.Time
+}
 
 // UpdateAgent renames, describes, recolours and/or re-pictures an agent, or changes what it does. A name cannot be
 // blank, a description is at most MaxAgentDescription characters, a colour or face is one on its list (B57.10), and a
 // picture or role is one on its list (B61.35): a picture sets the colour, and a colour without one takes its colour's
-// picture. role_word comes only with role other. Returns the agent as the book reads it.
+// picture. role_word comes only with role other. An end date is in the future (B28.311). Returns the agent as the book
+// reads it.
 func (s *DualTokenStore) UpdateAgent(ctx context.Context, workspaceID, agentID string, c AgentChange) (Agent, error) {
 	if (c.Colour != nil && *c.Colour == "") || (c.Face != nil && *c.Face == "") || (c.Picture != nil && *c.Picture == "") {
 		return Agent{}, fmt.Errorf("%w: an agent's colour, face and picture cannot be blank", ErrAgentDetails)
@@ -102,7 +108,17 @@ func (s *DualTokenStore) UpdateAgent(ctx context.Context, workspaceID, agentID s
 		}
 		c.Description = &trimmed
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE agent_accounts SET name = COALESCE($3, name), description = COALESCE($4, description),
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Agent{}, fmt.Errorf("economy: update agent: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if c.SetEndsAt {
+		if err := setAgentEndsAt(ctx, tx, workspaceID, agentID, c.EndsAt); err != nil {
+			return Agent{}, err
+		}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE agent_accounts SET name = COALESCE($3, name), description = COALESCE($4, description),
 		colour = COALESCE($5, colour), face = COALESCE($6, face), picture = CASE WHEN $7 THEN $8 ELSE picture END,
 		role = COALESCE($9, role), role_word = COALESCE($10, role_word)
 		WHERE id = $1 AND workspace_id = $2`, agentID, workspaceID, c.Name, c.Description, c.Colour, c.Face, setPicture, c.Picture, c.Role, c.RoleWord)
@@ -111,6 +127,9 @@ func (s *DualTokenStore) UpdateAgent(ctx context.Context, workspaceID, agentID s
 	}
 	if tag.RowsAffected() == 0 {
 		return Agent{}, ErrAgentNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Agent{}, fmt.Errorf("economy: update agent: %w", err)
 	}
 	book, err := s.AgentBook(ctx, workspaceID)
 	if err != nil {

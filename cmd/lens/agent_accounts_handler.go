@@ -255,7 +255,9 @@ import (
 //
 //	PATCH /v1/workspaces/{wsID}/agents/{id}   {"name"?, "description"?, "colour"?, "face"?, "picture"?, "role"?,
 //	                                          "role_word"?}   rename it, describe it, change its face (B57.10), its
-//	                                          picture or what it does (B61.35); returns the agent
+//	                                          picture or what it does (B61.35); "ends_at" sets its end date, null
+//	                                          clears it (B28.311): at it the agent is paused and its whole balance
+//	                                          goes back to the workspace in one withdraw entry; returns the agent
 //	POST  /v1/workspaces/{wsID}/agents/{id}/archive   retire it: its whole balance back to the workspace in one
 //	                                                  withdraw entry, its keys revoked, its top-up and schedules
 //	                                                  stopped; it is listed with archived_at from then on
@@ -480,16 +482,27 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			Picture     *string `json:"picture"`
 			Role        *string `json:"role"`
 			RoleWord    *string `json:"role_word"`
+			// B28.311: an RFC 3339 time sets the agent's end date, null clears it.
+			EndsAt json.RawMessage `json:"ends_at"`
 		}
+		const usage = `body must be {"name": "<new name>", "description": "<what it is for>", "colour": "<colour>", "face": "<face>", "picture": "<picture>", "role": "<what it does>", "role_word": "<its own word, with role other>", "ends_at": "<RFC 3339 time>" or null}, any of them`
 		dec := json.NewDecoder(req.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil || (in.Name == nil && in.Description == nil && in.Colour == nil && in.Face == nil &&
-			in.Picture == nil && in.Role == nil && in.RoleWord == nil) {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"name": "<new name>", "description": "<what it is for>", "colour": "<colour>", "face": "<face>", "picture": "<picture>", "role": "<what it does>", "role_word": "<its own word, with role other>"}, any of them`)
+			in.Picture == nil && in.Role == nil && in.RoleWord == nil && in.EndsAt == nil) {
+			writeJSONErr(w, http.StatusBadRequest, usage)
 			return
 		}
-		a, err := bank.UpdateAgent(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), economy.AgentChange{
-			Name: in.Name, Description: in.Description, Colour: in.Colour, Face: in.Face, Picture: in.Picture, Role: in.Role, RoleWord: in.RoleWord})
+		change := economy.AgentChange{
+			Name: in.Name, Description: in.Description, Colour: in.Colour, Face: in.Face, Picture: in.Picture, Role: in.Role, RoleWord: in.RoleWord}
+		if in.EndsAt != nil {
+			change.SetEndsAt = true
+			if err := json.Unmarshal(in.EndsAt, &change.EndsAt); err != nil {
+				writeJSONErr(w, http.StatusBadRequest, usage)
+				return
+			}
+		}
+		a, err := bank.UpdateAgent(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), change)
 		switch {
 		case errors.Is(err, economy.ErrAgentNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -2451,4 +2464,25 @@ func retryRevokeCallsOnce(ctx context.Context, store *economy.DualTokenStore, si
 		return last
 	}
 	return now
+}
+
+// endAgentsDue ends, every minute until ctx ends, the agents whose end date has passed (B28.311).
+func endAgentsDue(ctx context.Context, store *economy.DualTokenStore) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			ended, err := store.EndAgentsDue(ctx, now)
+			if err != nil {
+				slog.Warn("agent end dates: sweep failed", slog.String("err", err.Error()))
+			}
+			for _, e := range ended {
+				slog.Info("agent end dates: agent ended", slog.String("workspace", e.WorkspaceID), slog.String("agent", e.AgentID),
+					slog.Int64("swept_ulxc", e.SweptULXC))
+			}
+		}
+	}
 }
