@@ -36,6 +36,8 @@ import (
 //	                          with the opening, in, out and closing balances; ?month=YYYY-MM is that calendar month, so
 //	                          far if it is this one (B30.23), and the PDF carries the account's details once a partner
 //	                          has given real ones
+//	POST /v1/money/sandbox-agent {currency, amount_minor, idempotency_key} — B28.345: the owner or an admin makes, in one
+//	                          click, an agent marked sandbox with amount_minor of test money in its account in currency
 //	GET  /v1/money/overview   ?agent_id= — B30.28: the cash view: totals per currency for the company and each agent,
 //	                          money in and out this month, the next 30 days of standing orders and mandates, the runway
 //
@@ -68,6 +70,7 @@ type moneyAccountBank interface {
 	CloseChallenge(ctx context.Context, workspaceID, accountID, payeeID string) (challenge string, credentialIDs []string, err error)
 	CloseCurrencyAccount(ctx context.Context, workspaceID, accountID, payeeID string, a *passkey.Assertion) (economy.CurrencyAccount, error)
 	MoneyOverview(ctx context.Context, workspaceID, agentID string, now time.Time) (economy.MoneyOverview, error)
+	CreateSandboxAgent(ctx context.Context, workspaceID, ownerUserID, currency string, amountMinor int64, key string) (economy.SandboxAgent, error)
 }
 
 func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
@@ -199,6 +202,39 @@ func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
 			writePaymentErr(w, err)
 		default:
 			writeJSONOK(w, http.StatusCreated, f)
+		}
+	})
+	r.Post("/v1/money/sandbox-agent", func(w http.ResponseWriter, req *http.Request) {
+		ws, _ := auth.WorkspaceIdentity(req.Context())
+		if _, owner := storedanswers.OwnerOrRole(req.Context(), moneyRoles...); ws == "" || !owner {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner, an admin or a person whose role allows it may make a sandbox agent")
+			return
+		}
+		actx := auth.GetAuthContext(req.Context())
+		if actx == nil || actx.UserID == "" {
+			writeJSONErr(w, http.StatusBadRequest, "an agent needs an owner: make it signed in as the person who will own it")
+			return
+		}
+		var in struct {
+			Currency       string `json:"currency"`
+			AmountMinor    int64  `json:"amount_minor"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"currency": "GBP|EUR|USD", "amount_minor": <positive>, "idempotency_key": "<key>"}`)
+			return
+		}
+		out, err := bank.CreateSandboxAgent(req.Context(), ws, actx.UserID, in.Currency, in.AmountMinor, in.IdempotencyKey)
+		switch {
+		case writeMoneyKindRefusal(w, err), writePlanRefusal(w, err):
+		case errors.Is(err, economy.ErrSandboxAgent):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, economy.ErrAccountNotOpened):
+			writeJSONErr(w, http.StatusBadGateway, err.Error())
+		case err != nil:
+			writePaymentErr(w, err)
+		default:
+			writeJSONOK(w, http.StatusCreated, out)
 		}
 	})
 	r.Get("/v1/money/accounts/{id}/statement", func(w http.ResponseWriter, req *http.Request) {
