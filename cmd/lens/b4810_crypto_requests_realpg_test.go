@@ -136,9 +136,10 @@ func TestB4810_AnAgentAsksToBePaidThroughTheRoutes(t *testing.T) {
 		payer.ID, payerWS, payerWallet, make([]byte, 64)); err != nil {
 		t.Fatal(err)
 	}
+	// One expiry for all three, so calls that straddle a second still compare equal.
+	expires := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	named := func(addr string) string {
-		return `{"network":"base","amount_minor":2000000,"memo":"data","payer_address":"` + addr + `","expires_at":"` +
-			time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`
+		return `{"network":"base","amount_minor":2000000,"memo":"data","payer_address":"` + addr + `","expires_at":"` + expires + `"}`
 	}
 	answers := map[string]string{}
 	for _, c := range []struct{ idem, addr string }{{"to-payer", payerWallet}, {"to-payer-again", payerWallet}, {"to-nobody", "0x00000000000000000000000000000000000Fa4e1"}} {
