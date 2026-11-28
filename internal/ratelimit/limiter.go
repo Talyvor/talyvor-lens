@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -20,6 +21,66 @@ type Limiter struct {
 	perWS  WorkspaceRuleSource
 	keyed  localWindows // windows of validated API keys: one per issued key, so no cap
 	anon   localWindows // keyless windows (client IP, inbound email): capped at maxLocalWindows
+
+	// B50.64: each Redis call gets its own deadline, and a failed one opens the breaker so the requests
+	// that follow count in memory at once instead of each waiting on an unreachable Redis.
+	redisTimeout    time.Duration
+	breakerCooldown time.Duration
+	breaker         redisBreaker
+}
+
+// redisCallTimeout bounds one limiter call to Redis, whatever deadline the request has.
+const redisCallTimeout = 100 * time.Millisecond
+
+// redisBreakerCooldown is how long the breaker stays open before one request tries Redis again.
+const redisBreakerCooldown = 2 * time.Second
+
+// redisBreaker is closed while Redis answers. A failed call opens it for the cooldown; then a single request
+// probes Redis while the rest keep counting in memory, and the probe's answer closes or reopens it.
+type redisBreaker struct {
+	mu        sync.Mutex
+	openUntil time.Time // zero = closed
+	probing   bool
+}
+
+// allow reports whether this call may try Redis.
+func (b *redisBreaker) allow(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.openUntil.IsZero() {
+		return true
+	}
+	if b.probing || now.Before(b.openUntil) {
+		return false
+	}
+	b.probing = true
+	return true
+}
+
+// record notes how a call that allow let through went: ok closes the breaker, a failure (re)opens it.
+func (b *redisBreaker) record(ok bool, now time.Time, cooldown time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.probing = false
+	wasOpen := !b.openUntil.IsZero()
+	if ok {
+		b.openUntil = time.Time{}
+		if wasOpen {
+			slog.Info("ratelimit: redis answers again; limits come from redis")
+		}
+		return
+	}
+	b.openUntil = now.Add(cooldown)
+	if !wasOpen {
+		slog.Warn("ratelimit: redis unreachable; counting in memory", slog.Duration("retry_in", cooldown))
+	}
+}
+
+// release ends a probe that told nothing about Redis (the request itself went away).
+func (b *redisBreaker) release() {
+	b.mu.Lock()
+	b.probing = false
+	b.mu.Unlock()
 }
 
 // localWindows holds the same fixed windows as the Redis script, in this instance's memory. Check counts a
@@ -116,7 +177,7 @@ type RateLimitResult struct {
 
 func New(redisClient *redis.Client, rules []RateRule) *Limiter {
 	cp := append([]RateRule(nil), rules...)
-	return &Limiter{redis: redisClient, rules: cp}
+	return &Limiter{redis: redisClient, rules: cp, redisTimeout: redisCallTimeout, breakerCooldown: redisBreakerCooldown}
 }
 
 // DefaultRules is the package-level entry point for sensible default
@@ -209,9 +270,10 @@ func windowsFor(rule RateRule) []window {
 // LimitType. If every window passes, Remaining is the minimum across
 // windows so the client sees the tightest budget.
 //
-// On a Redis error the window is counted in this instance's memory instead
-// (localWindows), and lens_rate_limit_redis_errors_total moves so the
-// outage alerts (LensRateLimitRedisDown).
+// On a Redis error, or while the breaker is open after one, the window is
+// counted in this instance's memory instead (localWindows), and
+// lens_rate_limit_redis_errors_total moves so the outage alerts
+// (LensRateLimitRedisDown).
 func (l *Limiter) Check(ctx context.Context, wsID, keyID string) RateLimitResult {
 	rule := l.matchRule(wsID, keyID)
 	l.mu.RLock()
@@ -234,14 +296,10 @@ func (l *Limiter) Check(ctx context.Context, wsID, keyID string) RateLimitResult
 		}
 		key := fmt.Sprintf("lens:rl:%s:%s:%s", wsID, keyID, w.name)
 		var count, ttl int64
-		raw, err := incrScript.Run(ctx, l.redis, []string{key}, w.secs).Slice()
+		raw, err := l.incrRedis(ctx, key, w.secs)
 		switch {
 		case err != nil:
 			metrics.RateLimitRedisError()
-			slog.Warn("ratelimit: redis script failed; counting in memory",
-				slog.String("key", key),
-				slog.String("err", err.Error()),
-			)
 			local, max := &l.keyed, 0
 			if wsID == "" {
 				local, max = &l.anon, maxLocalWindows
@@ -291,4 +349,48 @@ func (l *Limiter) Check(ctx context.Context, wsID, keyID string) RateLimitResult
 	}
 
 	return RateLimitResult{Allowed: true, Remaining: minRemaining}
+}
+
+// errBreakerOpen is the error incrRedis gives while the breaker keeps the call off Redis.
+var errBreakerOpen = errors.New("ratelimit: redis breaker open")
+
+// incrRedis runs incrScript under its own deadline and through the breaker. go-redis applies a context
+// deadline to its socket reads only when the client sets ContextTimeoutEnabled, so the call runs aside and
+// Check stops waiting at the deadline either way; cancelling the call's context ends its retries.
+func (l *Limiter) incrRedis(ctx context.Context, key string, secs int) ([]interface{}, error) {
+	if !l.breaker.allow(time.Now()) {
+		return nil, errBreakerOpen
+	}
+	callCtx, cancel := context.WithTimeout(ctx, l.redisTimeout)
+	defer cancel()
+	type reply struct {
+		raw []interface{}
+		err error
+	}
+	done := make(chan reply, 1)
+	go func() {
+		raw, err := incrScript.Run(callCtx, l.redis, []string{key}, secs).Slice()
+		done <- reply{raw, err}
+	}()
+	var raw []interface{}
+	var err error
+	select {
+	case r := <-done:
+		raw, err = r.raw, r.err
+	case <-callCtx.Done():
+		err = callCtx.Err()
+	}
+	switch {
+	case err == nil:
+		l.breaker.record(true, time.Now(), l.breakerCooldown)
+	case ctx.Err() != nil:
+		l.breaker.release()
+	default:
+		slog.Warn("ratelimit: redis script failed; counting in memory",
+			slog.String("key", key),
+			slog.String("err", err.Error()),
+		)
+		l.breaker.record(false, time.Now(), l.breakerCooldown)
+	}
+	return raw, err
 }

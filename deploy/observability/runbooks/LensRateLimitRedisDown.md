@@ -17,9 +17,9 @@
 # How fast are the calls failing?
 sum(rate(lens_rate_limit_redis_errors_total[5m]))
 # What does Lens see?
-kubectl -n <ns> logs deploy/<release>-lens --tail=200 | grep "ratelimit: redis script failed"
+kubectl -n <ns> logs deploy/<release>-lens --tail=200 | grep "ratelimit: redis"
 ```
 
 ## Mitigation
-- Restore Redis; the limiter goes back to Redis on the next request, with no restart.
+- Restore Redis; the limiter goes back to Redis within a few seconds, with no restart. While Redis is unreachable each limiter call waits at most 100 ms, then the breaker keeps requests off Redis and tries it again every 2 s.
 - If Redis will be down a while and you run many instances, watch `LensRateLimitSpike` and the upstream spend: the per-instance limits let more through in total.
