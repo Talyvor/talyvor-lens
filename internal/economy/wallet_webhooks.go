@@ -85,16 +85,18 @@ func walletWebhookAAD(workspaceID, id string) []byte {
 	return []byte(workspaceID + "|wallet_webhook|" + id)
 }
 
-// sealWalletWebhookSecret is secret sealed for endpoint id of workspaceID, as the JSON kept in secret_sealed.
-func (s *DualTokenStore) sealWalletWebhookSecret(workspaceID, id, secret string) ([]byte, error) {
+// sealWalletWebhookSecret is secret sealed for endpoint id of workspaceID, as the JSON kept in secret_sealed. It is a
+// string so that it reaches the JSONB column as text under the simple protocol too.
+func (s *DualTokenStore) sealWalletWebhookSecret(workspaceID, id, secret string) (string, error) {
 	if s.webhookRing == nil {
-		return nil, ErrWalletWebhookNoCustody
+		return "", ErrWalletWebhookNoCustody
 	}
 	sealed, err := s.webhookRing.Seal([]byte(secret), walletWebhookAAD(workspaceID, id))
 	if err != nil {
-		return nil, fmt.Errorf("economy: webhook secret: %w", err)
+		return "", fmt.Errorf("economy: webhook secret: %w", err)
 	}
-	return json.Marshal(sealed)
+	raw, err := json.Marshal(sealed)
+	return string(raw), err
 }
 
 // openWalletWebhookSecret is the secret sealed in raw for endpoint id of workspaceID.
@@ -134,19 +136,22 @@ func (s *DualTokenStore) sealWalletWebhookSecrets(ctx context.Context, workspace
 		return fmt.Errorf("economy: webhook secrets: %w", err)
 	}
 	for _, l := range todo {
-		var current, previous []byte
-		if l.secret != "" {
-			if current, err = s.sealWalletWebhookSecret(l.ws, l.id, l.secret); err != nil {
+		var current, previous *string
+		for _, f := range []struct {
+			plain string
+			to    **string
+		}{{l.secret, &current}, {l.previous, &previous}} {
+			if f.plain == "" {
+				continue
+			}
+			sealed, err := s.sealWalletWebhookSecret(l.ws, l.id, f.plain)
+			if err != nil {
 				return err
 			}
+			*f.to = &sealed
 		}
-		if l.previous != "" {
-			if previous, err = s.sealWalletWebhookSecret(l.ws, l.id, l.previous); err != nil {
-				return err
-			}
-		}
-		if _, err := s.pool.Exec(ctx, `UPDATE wallet_webhooks SET secret_sealed = COALESCE($3, secret_sealed),
-			previous_sealed = COALESCE($4, previous_sealed), secret = '', previous_secret = ''
+		if _, err := s.pool.Exec(ctx, `UPDATE wallet_webhooks SET secret_sealed = COALESCE($3::jsonb, secret_sealed),
+			previous_sealed = COALESCE($4::jsonb, previous_sealed), secret = '', previous_secret = ''
 			WHERE id = $1 AND secret = $2`, l.id, l.secret, current, previous); err != nil {
 			return fmt.Errorf("economy: webhook secrets: %w", err)
 		}
@@ -205,7 +210,7 @@ func (s *DualTokenStore) AddWalletWebhook(ctx context.Context, workspaceID, rawU
 	if err != nil {
 		return WalletWebhook{}, err
 	}
-	err = s.pool.QueryRow(ctx, `INSERT INTO wallet_webhooks (id, workspace_id, url, events, secret_sealed, added_by) VALUES ($1, $2, $3, $4, $5, $6)
+	err = s.pool.QueryRow(ctx, `INSERT INTO wallet_webhooks (id, workspace_id, url, events, secret_sealed, added_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6)
 		RETURNING created_at`, h.ID, workspaceID, h.URL, h.Events, sealed, by).Scan(&h.CreatedAt)
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return WalletWebhook{}, fmt.Errorf("%w: that url is already added", ErrWalletWebhook)
@@ -249,7 +254,7 @@ func (s *DualTokenStore) RotateWalletWebhook(ctx context.Context, workspaceID, i
 		return WalletWebhook{}, err
 	}
 	h := WalletWebhook{ID: id, Secret: secret}
-	err = s.pool.QueryRow(ctx, `UPDATE wallet_webhooks SET previous_sealed = secret_sealed, previous_until = $3, secret_sealed = $4,
+	err = s.pool.QueryRow(ctx, `UPDATE wallet_webhooks SET previous_sealed = secret_sealed, previous_until = $3, secret_sealed = $4::jsonb,
 		rotated_at = $5 WHERE id = $1 AND workspace_id = $2 RETURNING url, events, added_by, created_at, rotated_at`,
 		id, workspaceID, now.Add(walletWebhookRotationGrace), sealed, now).Scan(&h.URL, &h.Events, &h.AddedBy, &h.CreatedAt, &h.RotatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
