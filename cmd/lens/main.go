@@ -2247,6 +2247,8 @@ func run() error {
 		p.SetOwnKeys(byokStore)
 		approvalChat = approvalchat.New(pool, cfg.ProviderSecretKeyring, nil)
 		dualToken.SetApprovalChat(approvalChat)
+		// B28.472 — wallet webhooks' signing secrets are sealed under the same KEK.
+		dualToken.SetWalletWebhookKeyring(cfg.ProviderSecretKeyring)
 		// B56.18 — a workspace's single sign-on connection, its client secret sealed under the same KEK.
 		ssoStore = sso.New(pool, cfg.ProviderSecretKeyring)
 	}

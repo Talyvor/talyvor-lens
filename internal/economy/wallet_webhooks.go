@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/talyvor/lens/internal/envelope"
 	"github.com/talyvor/lens/internal/safehttp"
 )
 
@@ -38,6 +39,12 @@ import (
 // after a rotation the previous secret signs too, space-separated. An event answered 2xx is delivered and never sent
 // again; any other answer is tried again after walletWebhookBackoff, and marked failed after its last attempt. Every
 // attempt is a wallet_webhook_attempts row.
+//
+// B28.472: the secrets are sealed at rest the way provider keys are (internal/envelope under LENS_PROVIDER_SECRET_KEK,
+// aad the workspace and endpoint), so an endpoint is added or rotated only while that key is set. A secret is shown the
+// once it is made and opened only to sign a POST. A row from before sealing keeps its plaintext only until the next send
+// seals it. The sweep queues each endpoint's events of a type from the newest one it already has, re-reading only the
+// last walletWebhookOverlap so a transaction that commits late is not missed; the unique key still stops a second queue.
 
 // Wallet webhook event types.
 const (
@@ -53,6 +60,7 @@ const (
 	walletWebhookBatch          = 200
 	walletWebhookResponseLimit  = 1 << 16
 	walletWebhookRequestTimeout = 10 * time.Second
+	walletWebhookOverlap        = "10 minutes" // how far back of the newest queued event a sweep reads again
 )
 
 // WalletEventTypes is every event an endpoint can take.
@@ -65,7 +73,86 @@ var walletWebhookBackoff = []time.Duration{time.Minute, 5 * time.Minute, 30 * ti
 var (
 	ErrWalletWebhook         = errors.New("economy: webhook")
 	ErrWalletWebhookNotFound = errors.New("economy: no such webhook")
+	// ErrWalletWebhookNoCustody: signing secrets are sealed under LENS_PROVIDER_SECRET_KEK, and it is not set.
+	ErrWalletWebhookNoCustody = errors.New("economy: webhook signing secrets cannot be kept here yet: LENS_PROVIDER_SECRET_KEK is not set")
 )
+
+// SetWalletWebhookKeyring gives the store the keyring webhook signing secrets are sealed under; without one, no endpoint
+// can be added or rotated.
+func (s *DualTokenStore) SetWalletWebhookKeyring(ring *envelope.Keyring) { s.webhookRing = ring }
+
+func walletWebhookAAD(workspaceID, id string) []byte {
+	return []byte(workspaceID + "|wallet_webhook|" + id)
+}
+
+// sealWalletWebhookSecret is secret sealed for endpoint id of workspaceID, as the JSON kept in secret_sealed.
+func (s *DualTokenStore) sealWalletWebhookSecret(workspaceID, id, secret string) ([]byte, error) {
+	if s.webhookRing == nil {
+		return nil, ErrWalletWebhookNoCustody
+	}
+	sealed, err := s.webhookRing.Seal([]byte(secret), walletWebhookAAD(workspaceID, id))
+	if err != nil {
+		return nil, fmt.Errorf("economy: webhook secret: %w", err)
+	}
+	return json.Marshal(sealed)
+}
+
+// openWalletWebhookSecret is the secret sealed in raw for endpoint id of workspaceID.
+func (s *DualTokenStore) openWalletWebhookSecret(workspaceID, id string, raw []byte) (string, error) {
+	if s.webhookRing == nil {
+		return "", ErrWalletWebhookNoCustody
+	}
+	var sealed envelope.Sealed
+	if err := json.Unmarshal(raw, &sealed); err != nil {
+		return "", fmt.Errorf("economy: webhook secret: %w", err)
+	}
+	var secret string
+	if err := s.webhookRing.Use(sealed, walletWebhookAAD(workspaceID, id), func(pt []byte) error { secret = string(pt); return nil }); err != nil {
+		return "", fmt.Errorf("economy: the signing secret of webhook %s cannot be opened, so it must be rotated: %w", id, err)
+	}
+	return secret, nil
+}
+
+// sealWalletWebhookSecrets seals the plaintext secrets of endpoints added before B28.472, for workspaceID or every
+// workspace when it is "", and clears the plaintext. Without the keyring it leaves them as they are.
+func (s *DualTokenStore) sealWalletWebhookSecrets(ctx context.Context, workspaceID string) error {
+	if s.webhookRing == nil {
+		return nil
+	}
+	type legacy struct{ id, ws, secret, previous string }
+	rows, err := s.pool.Query(ctx, `SELECT id, workspace_id, secret, previous_secret FROM wallet_webhooks
+		WHERE (secret <> '' OR previous_secret <> '') AND ($1 = '' OR workspace_id = $1)`, workspaceID)
+	if err != nil {
+		return fmt.Errorf("economy: webhook secrets: %w", err)
+	}
+	todo, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (legacy, error) {
+		var l legacy
+		err := row.Scan(&l.id, &l.ws, &l.secret, &l.previous)
+		return l, err
+	})
+	if err != nil {
+		return fmt.Errorf("economy: webhook secrets: %w", err)
+	}
+	for _, l := range todo {
+		var current, previous []byte
+		if l.secret != "" {
+			if current, err = s.sealWalletWebhookSecret(l.ws, l.id, l.secret); err != nil {
+				return err
+			}
+		}
+		if l.previous != "" {
+			if previous, err = s.sealWalletWebhookSecret(l.ws, l.id, l.previous); err != nil {
+				return err
+			}
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE wallet_webhooks SET secret_sealed = COALESCE($3, secret_sealed),
+			previous_sealed = COALESCE($4, previous_sealed), secret = '', previous_secret = ''
+			WHERE id = $1 AND secret = $2`, l.id, l.secret, current, previous); err != nil {
+			return fmt.Errorf("economy: webhook secrets: %w", err)
+		}
+	}
+	return nil
+}
 
 // WalletWebhook is one endpoint the workspace's wallet events are sent to.
 type WalletWebhook struct {
@@ -114,8 +201,12 @@ func (s *DualTokenStore) AddWalletWebhook(ctx context.Context, workspaceID, rawU
 		return WalletWebhook{}, err
 	}
 	h.ID, h.Secret = "wwh_"+uuid.NewString(), secret
-	err = s.pool.QueryRow(ctx, `INSERT INTO wallet_webhooks (id, workspace_id, url, events, secret, added_by) VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`, h.ID, workspaceID, h.URL, h.Events, h.Secret, by).Scan(&h.CreatedAt)
+	sealed, err := s.sealWalletWebhookSecret(workspaceID, h.ID, secret)
+	if err != nil {
+		return WalletWebhook{}, err
+	}
+	err = s.pool.QueryRow(ctx, `INSERT INTO wallet_webhooks (id, workspace_id, url, events, secret_sealed, added_by) VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING created_at`, h.ID, workspaceID, h.URL, h.Events, sealed, by).Scan(&h.CreatedAt)
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return WalletWebhook{}, fmt.Errorf("%w: that url is already added", ErrWalletWebhook)
 	}
@@ -150,10 +241,17 @@ func (s *DualTokenStore) RotateWalletWebhook(ctx context.Context, workspaceID, i
 	if err != nil {
 		return WalletWebhook{}, err
 	}
+	sealed, err := s.sealWalletWebhookSecret(workspaceID, id, secret)
+	if err != nil {
+		return WalletWebhook{}, err
+	}
+	if err := s.sealWalletWebhookSecrets(ctx, workspaceID); err != nil {
+		return WalletWebhook{}, err
+	}
 	h := WalletWebhook{ID: id, Secret: secret}
-	err = s.pool.QueryRow(ctx, `UPDATE wallet_webhooks SET previous_secret = secret, previous_until = $3, secret = $4, rotated_at = $5
-		WHERE id = $1 AND workspace_id = $2 RETURNING url, events, added_by, created_at, rotated_at`,
-		id, workspaceID, now.Add(walletWebhookRotationGrace), secret, now).Scan(&h.URL, &h.Events, &h.AddedBy, &h.CreatedAt, &h.RotatedAt)
+	err = s.pool.QueryRow(ctx, `UPDATE wallet_webhooks SET previous_sealed = secret_sealed, previous_until = $3, secret_sealed = $4,
+		rotated_at = $5 WHERE id = $1 AND workspace_id = $2 RETURNING url, events, added_by, created_at, rotated_at`,
+		id, workspaceID, now.Add(walletWebhookRotationGrace), sealed, now).Scan(&h.URL, &h.Events, &h.AddedBy, &h.CreatedAt, &h.RotatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WalletWebhook{}, ErrWalletWebhookNotFound
 	}
@@ -195,78 +293,93 @@ func (s *DualTokenStore) WalletWebhookEvents(ctx context.Context, workspaceID st
 	return out, nil
 }
 
-// walletEventSources says, for each event type, the rows it is made of: a query selecting, per endpoint h of the
-// workspace that takes it, the row's ref, when it happened and its data. $1 is the workspace, or "" for every one.
-var walletEventSources = []struct{ typ, from string }{
-	{WalletEventTransfer, `SELECT h.workspace_id, h.id, t.id, t.created_at, jsonb_build_object(
+// walletEventSources says, for each event type, the rows it is made of: joined to each endpoint h of the workspace, the
+// row's ref, when it happened (at) and its data.
+var walletEventSources = []struct{ typ, join, ref, at, data string }{
+	{WalletEventTransfer, `JOIN agent_transfers t ON (t.from_workspace_id = h.workspace_id OR t.to_workspace_id = h.workspace_id)`,
+		`t.id`, `t.created_at`, `jsonb_build_object(
 			'transfer_id', t.id, 'entry_id', t.entry_id, 'from_agent_id', t.from_agent_id, 'to_agent_id', t.to_agent_id,
 			'direction', CASE WHEN t.from_workspace_id = t.to_workspace_id THEN 'internal'
 				WHEN t.from_workspace_id = h.workspace_id THEN 'out' ELSE 'in' END,
 			'amount_ulxc', t.amount_ulxc, 'currency', 'LXC', 'memo', t.memo, 'class', t.class, 'refund_of', t.refund_of,
 			'postings', (SELECT COALESCE(jsonb_agg(jsonb_build_object('account', p.account, 'amount_ulxc', p.amount_ulxc) ORDER BY p.id), '[]')
 				FROM agent_postings p WHERE p.entry_id = t.entry_id AND p.workspace_id = h.workspace_id),
-			'created_at', t.created_at)
-		FROM wallet_webhooks h JOIN agent_transfers t ON (t.from_workspace_id = h.workspace_id OR t.to_workspace_id = h.workspace_id)
-			AND t.created_at >= h.created_at`},
-	{WalletEventApprovalRequest, `SELECT h.workspace_id, h.id, a.id, a.created_at, jsonb_build_object(
+			'created_at', t.created_at)`},
+	{WalletEventApprovalRequest, `JOIN agent_approvals a ON a.workspace_id = h.workspace_id`, `a.id`, `a.created_at`, `jsonb_build_object(
 			'approval_id', a.id, 'agent_id', a.agent_id, 'amount_ulxc', a.amount_ulxc, 'currency', a.currency,
-			'amount_minor', a.amount_minor, 'reason', a.reason, 'expires_at', a.expires_at, 'created_at', a.created_at)
-		FROM wallet_webhooks h JOIN agent_approvals a ON a.workspace_id = h.workspace_id AND a.created_at >= h.created_at`},
-	{WalletEventApprovalDecided, `SELECT h.workspace_id, h.id, a.id, a.decided_at, jsonb_build_object(
+			'amount_minor', a.amount_minor, 'reason', a.reason, 'expires_at', a.expires_at, 'created_at', a.created_at)`},
+	{WalletEventApprovalDecided, `JOIN agent_approvals a ON a.workspace_id = h.workspace_id AND a.status IN ('approved', 'denied', 'used')`,
+		`a.id`, `a.decided_at`, `jsonb_build_object(
 			'approval_id', a.id, 'agent_id', a.agent_id, 'decision', CASE WHEN a.status = 'used' THEN 'approved' ELSE a.status END,
 			'amount_ulxc', a.amount_ulxc, 'currency', a.currency, 'amount_minor', a.amount_minor, 'deny_reason', a.deny_reason,
-			'decided_at', a.decided_at)
-		FROM wallet_webhooks h JOIN agent_approvals a ON a.workspace_id = h.workspace_id AND a.decided_at >= h.created_at
-			AND a.status IN ('approved', 'denied', 'used')`},
-	{WalletEventAlertLimit, `SELECT h.workspace_id, h.id, a.id, a.created_at, jsonb_build_object(
+			'decided_at', a.decided_at)`},
+	{WalletEventAlertLimit, `JOIN spend_alerts a ON a.workspace_id = h.workspace_id`, `a.id`, `a.created_at`, `jsonb_build_object(
 			'alert_id', a.id, 'kind', a.kind, 'subject', a.subject, 'agent_id', a.agent_id, 'period', a.period,
 			'percent', a.percent, 'spent_minor', a.spent_minor, 'limit_minor', a.limit_minor, 'currency', a.currency,
-			'created_at', a.created_at)
-		FROM wallet_webhooks h JOIN spend_alerts a ON a.workspace_id = h.workspace_id AND a.created_at >= h.created_at`},
-	{WalletEventAlertUnusual, `SELECT h.workspace_id, h.id, a.id, a.created_at, jsonb_build_object(
+			'created_at', a.created_at)`},
+	{WalletEventAlertUnusual, `JOIN agent_spend_alerts a ON a.workspace_id = h.workspace_id`, `a.id`, `a.created_at`, `jsonb_build_object(
 			'alert_id', a.id, 'agent_id', a.agent_id, 'last_hour_ulxc', a.last_hour_ulxc,
-			'usual_per_hour_ulxc', a.usual_per_hour_ulxc, 'paused', a.paused, 'created_at', a.created_at)
-		FROM wallet_webhooks h JOIN agent_spend_alerts a ON a.workspace_id = h.workspace_id AND a.created_at >= h.created_at`},
-	{WalletEventLowBalance, `SELECT h.workspace_id, h.id, a.id, a.created_at, jsonb_build_object(
+			'usual_per_hour_ulxc', a.usual_per_hour_ulxc, 'paused', a.paused, 'created_at', a.created_at)`},
+	{WalletEventLowBalance, `JOIN low_balance_alerts a ON a.workspace_id = h.workspace_id`, `a.id`, `a.created_at`, `jsonb_build_object(
 			'alert_id', a.id, 'agent_id', a.agent_id, 'currency', a.currency, 'balance_minor', a.balance_minor,
-			'threshold_minor', a.threshold_minor, 'created_at', a.created_at)
-		FROM wallet_webhooks h JOIN low_balance_alerts a ON a.workspace_id = h.workspace_id AND a.created_at >= h.created_at`},
+			'threshold_minor', a.threshold_minor, 'created_at', a.created_at)`},
 }
 
 // QueueWalletWebhookEvents queues one event per endpoint for each wallet event since that endpoint was added and not yet
 // queued to it, for workspaceID or every workspace when it is "". It returns how many it queued.
 func (s *DualTokenStore) QueueWalletWebhookEvents(ctx context.Context, workspaceID string) (int, error) {
-	queued := 0
+	queued, _, err := s.QueueWalletWebhookEventsCounting(ctx, workspaceID)
+	return queued, err
+}
+
+// QueueWalletWebhookEventsCounting is QueueWalletWebhookEvents, also saying how many source rows it read. Each endpoint
+// reads an event type's rows only from the newest it has queued of that type, less walletWebhookOverlap while that is
+// recent, so a sweep with nothing new reads no older row.
+func (s *DualTokenStore) QueueWalletWebhookEventsCounting(ctx context.Context, workspaceID string) (queued, read int, err error) {
 	for _, src := range walletEventSources {
-		tag, err := s.pool.Exec(ctx, `INSERT INTO wallet_webhook_events (id, workspace_id, webhook_id, event_type, ref, occurred_at, data)
-			SELECT 'msg_' || gen_random_uuid()::text, e.ws, e.hook, $2, e.ref, e.at, e.data
-			FROM (`+src.from+` WHERE ($1 = '' OR h.workspace_id = $1) AND (cardinality(h.events) = 0 OR $2 = ANY (h.events))
-			) AS e (ws, hook, ref, at, data)
-			ON CONFLICT (webhook_id, event_type, ref) DO NOTHING`, workspaceID, src.typ)
+		var q, r int
+		err := s.pool.QueryRow(ctx, `WITH e AS (
+				SELECT h.workspace_id AS ws, h.id AS hook, `+src.ref+` AS ref, `+src.at+` AS at, `+src.data+` AS data
+				FROM wallet_webhooks h
+				CROSS JOIN LATERAL (SELECT max(m.occurred_at) FROM wallet_webhook_events m WHERE m.webhook_id = h.id AND m.event_type = $2)
+					AS mark (since)
+				`+src.join+` AND `+src.at+` >= h.created_at
+					AND (mark.since IS NULL OR `+src.at+` > LEAST(mark.since, now() - $3::interval))
+				WHERE ($1 = '' OR h.workspace_id = $1) AND (cardinality(h.events) = 0 OR $2 = ANY (h.events))),
+			ins AS (
+				INSERT INTO wallet_webhook_events (id, workspace_id, webhook_id, event_type, ref, occurred_at, data)
+				SELECT 'msg_' || gen_random_uuid()::text, e.ws, e.hook, $2, e.ref, e.at, e.data FROM e
+				ON CONFLICT (webhook_id, event_type, ref) DO NOTHING RETURNING 1)
+			SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM e)`, workspaceID, src.typ, walletWebhookOverlap).Scan(&q, &r)
 		if err != nil {
-			return queued, fmt.Errorf("economy: webhook events (%s): %w", src.typ, err)
+			return queued, read, fmt.Errorf("economy: webhook events (%s): %w", src.typ, err)
 		}
-		queued += int(tag.RowsAffected())
+		queued, read = queued+q, read+r
 	}
-	return queued, nil
+	return queued, read, nil
 }
 
 // SendWalletWebhookEvents POSTs the due events — for workspaceID, or every workspace when it is "" — through client, and
 // returns how many were delivered. Each is held for walletWebhookLease first, so a second sweep never sends it too.
 func (s *DualTokenStore) SendWalletWebhookEvents(ctx context.Context, workspaceID string, client *http.Client, now time.Time) (int, error) {
 	type due struct {
-		id, ws, typ, url, secret, previous string
-		previousUntil                      *time.Time
-		occurred                           time.Time
-		data                               json.RawMessage
-		attempts                           int
+		id, ws, hook, typ, url, secret, previous string
+		sealed, previousSealed                   []byte
+		previousUntil                            *time.Time
+		occurred                                 time.Time
+		data                                     json.RawMessage
+		attempts                                 int
+	}
+	if err := s.sealWalletWebhookSecrets(ctx, workspaceID); err != nil {
+		return 0, err
 	}
 	rows, err := s.pool.Query(ctx, `WITH claimed AS (
 			UPDATE wallet_webhook_events SET next_attempt_at = $3 WHERE id IN (
 				SELECT id FROM wallet_webhook_events WHERE status = 'queued' AND next_attempt_at <= $2 AND ($1 = '' OR workspace_id = $1)
 				ORDER BY next_attempt_at, id LIMIT $4 FOR UPDATE SKIP LOCKED)
 			RETURNING id, workspace_id, webhook_id, event_type, occurred_at, data, attempts)
-		SELECT c.id, c.workspace_id, c.event_type, h.url, h.secret, h.previous_secret, h.previous_until, c.occurred_at, c.data, c.attempts
+		SELECT c.id, c.workspace_id, h.id, c.event_type, h.url, h.secret, h.previous_secret, h.secret_sealed, h.previous_sealed,
+			h.previous_until, c.occurred_at, c.data, c.attempts
 		FROM claimed c JOIN wallet_webhooks h ON h.id = c.webhook_id ORDER BY c.occurred_at, c.id`,
 		workspaceID, now, now.Add(walletWebhookLease), walletWebhookBatch)
 	if err != nil {
@@ -274,7 +387,8 @@ func (s *DualTokenStore) SendWalletWebhookEvents(ctx context.Context, workspaceI
 	}
 	todo, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (due, error) {
 		var d due
-		err := row.Scan(&d.id, &d.ws, &d.typ, &d.url, &d.secret, &d.previous, &d.previousUntil, &d.occurred, &d.data, &d.attempts)
+		err := row.Scan(&d.id, &d.ws, &d.hook, &d.typ, &d.url, &d.secret, &d.previous, &d.sealed, &d.previousSealed, &d.previousUntil,
+			&d.occurred, &d.data, &d.attempts)
 		return d, err
 	})
 	if err != nil {
@@ -282,16 +396,27 @@ func (s *DualTokenStore) SendWalletWebhookEvents(ctx context.Context, workspaceI
 	}
 	delivered := 0
 	for _, d := range todo {
-		secrets := []string{d.secret}
-		if d.previous != "" && d.previousUntil != nil && now.Before(*d.previousUntil) {
-			secrets = append(secrets, d.previous)
+		var code int
+		var sendErr error
+		// A row sealed before B28.472 still has its plaintext only while there is no keyring to seal it with.
+		if d.secret == "" && d.sealed != nil {
+			d.secret, sendErr = s.openWalletWebhookSecret(d.ws, d.hook, d.sealed)
 		}
-		body, _ := json.Marshal(struct {
-			Type      string          `json:"type"`
-			Timestamp string          `json:"timestamp"`
-			Data      json.RawMessage `json:"data"`
-		}{d.typ, d.occurred.UTC().Format(time.RFC3339Nano), d.data})
-		code, sendErr := postWalletWebhook(ctx, client, d.url, d.id, now, body, secrets)
+		if sendErr == nil && d.previous == "" && d.previousSealed != nil && d.previousUntil != nil && now.Before(*d.previousUntil) {
+			d.previous, sendErr = s.openWalletWebhookSecret(d.ws, d.hook, d.previousSealed)
+		}
+		if sendErr == nil {
+			secrets := []string{d.secret}
+			if d.previous != "" && d.previousUntil != nil && now.Before(*d.previousUntil) {
+				secrets = append(secrets, d.previous)
+			}
+			body, _ := json.Marshal(struct {
+				Type      string          `json:"type"`
+				Timestamp string          `json:"timestamp"`
+				Data      json.RawMessage `json:"data"`
+			}{d.typ, d.occurred.UTC().Format(time.RFC3339Nano), d.data})
+			code, sendErr = postWalletWebhook(ctx, client, d.url, d.id, now, body, secrets)
+		}
 		errText := ""
 		if sendErr != nil {
 			errText = sendErr.Error()
