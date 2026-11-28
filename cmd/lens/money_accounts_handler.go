@@ -212,7 +212,7 @@ func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
 		}
 		actx := auth.GetAuthContext(req.Context())
 		if actx == nil || actx.UserID == "" {
-			writeJSONErr(w, http.StatusBadRequest, "an agent needs an owner: make it signed in as the person who will own it")
+			writeJSONErr(w, http.StatusForbidden, "a sandbox agent is made by a person signed in, who will own it, not by a key")
 			return
 		}
 		var in struct {

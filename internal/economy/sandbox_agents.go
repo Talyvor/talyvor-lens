@@ -16,7 +16,8 @@ import (
 // the two moves an owner makes by hand: a payment in from the Test partner into the company's account (AddTestMoney),
 // then from the company's account to the agent's (MoveAgentMoney), both funding test. Nothing live moves, so every
 // live balance is what it was; the company's test balance is too, since what came in went on to the agent. The same
-// key again finds the same agent and moves nothing twice, and one that stopped part way finishes where it stopped.
+// key again finds the same agent and moves nothing twice, and one that stopped part way finishes where it stopped; the
+// same key with another currency or amount is ErrIdempotencyKeyReused, before anything opens or moves.
 
 // SandboxAgentName is the name of the agent CreateSandboxAgent makes.
 const SandboxAgentName = "Sandbox agent"
@@ -46,11 +47,11 @@ func (s *DualTokenStore) CreateSandboxAgent(ctx context.Context, workspaceID, ow
 	case key == "":
 		return SandboxAgent{}, fmt.Errorf("%w: it needs an idempotency_key", ErrSandboxAgent)
 	}
-	company, err := s.openAccountIn(ctx, workspaceID, "", currency)
+	agent, err := s.sandboxAgent(ctx, workspaceID, ownerUserID, currency, amountMinor, key)
 	if err != nil {
 		return SandboxAgent{}, err
 	}
-	agent, err := s.sandboxAgent(ctx, workspaceID, ownerUserID, currency, key)
+	company, err := s.openAccountIn(ctx, workspaceID, "", currency)
 	if err != nil {
 		return SandboxAgent{}, err
 	}
@@ -72,8 +73,10 @@ func (s *DualTokenStore) CreateSandboxAgent(ctx context.Context, workspaceID, ow
 	return SandboxAgent{Agent: agent, Account: account, Funding: funding}, nil
 }
 
-// sandboxAgent is workspaceID's sandbox agent made under key, made now when there is none.
-func (s *DualTokenStore) sandboxAgent(ctx context.Context, workspaceID, ownerUserID, currency, key string) (Agent, error) {
+// sandboxAgent is workspaceID's sandbox agent made under key, made now when there is none; one made under key in
+// another currency or with another amount is ErrIdempotencyKeyReused.
+func (s *DualTokenStore) sandboxAgent(ctx context.Context, workspaceID, ownerUserID, currency string, amountMinor int64,
+	key string) (Agent, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Agent{}, fmt.Errorf("economy: sandbox agent: %w", err)
@@ -82,10 +85,15 @@ func (s *DualTokenStore) sandboxAgent(ctx context.Context, workspaceID, ownerUse
 	if err := lockWorkspaceAgents(ctx, tx, workspaceID); err != nil {
 		return Agent{}, err
 	}
-	var id string
-	err = tx.QueryRow(ctx, `SELECT id FROM agent_accounts WHERE workspace_id = $1 AND sandbox_key = $2`, workspaceID, key).Scan(&id)
+	var id, madeCurrency string
+	var madeAmount int64
+	err = tx.QueryRow(ctx, `SELECT id, sandbox_currency, sandbox_amount_minor FROM agent_accounts WHERE workspace_id = $1 AND sandbox_key = $2`,
+		workspaceID, key).Scan(&id, &madeCurrency, &madeAmount)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Agent{}, fmt.Errorf("economy: sandbox agent: %w", err)
+	}
+	if id != "" && (madeCurrency != currency || madeAmount != amountMinor) {
+		return Agent{}, fmt.Errorf("%w: this key made a sandbox agent with %d in %s", ErrIdempotencyKeyReused, madeAmount, madeCurrency)
 	}
 	if id == "" {
 		wsKind, err := workspaceMoneyKind(ctx, tx, workspaceID)
@@ -97,7 +105,8 @@ func (s *DualTokenStore) sandboxAgent(ctx context.Context, workspaceID, ownerUse
 		if err != nil {
 			return Agent{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE agent_accounts SET sandbox_key = $2 WHERE id = $1`, a.ID, key); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE agent_accounts SET sandbox_key = $2, sandbox_currency = $3, sandbox_amount_minor = $4 WHERE id = $1`,
+			a.ID, key, currency, amountMinor); err != nil {
 			return Agent{}, fmt.Errorf("economy: sandbox agent: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {
