@@ -44,6 +44,7 @@ var toolAnnotations = map[string]toolAnnotation{
 
 	"agent_balance":          {"Your balance and rules", reads},
 	"agent_request_approval": {"Ask a person to approve a payment", moves},
+	"agent_request_limit":    {"Ask a person for a higher daily limit", moves},
 	"agent_pay":              {"Pay an agent", moves},
 	"agent_receipt":          {"Receipt", reads},
 

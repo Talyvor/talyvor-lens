@@ -315,6 +315,8 @@ type agentBank interface {
 	ProposeAgentRules(ctx context.Context, workspaceID, agentID string, rules economy.AgentRules) (economy.FiledRules, error)
 	RulesProposalChallenge(ctx context.Context, workspaceID, agentID, proposalID string) (economy.RulesJudgement, economy.AgentRules, error)
 	ApproveRulesProposal(ctx context.Context, workspaceID, agentID, proposalID string, a *passkey.Assertion) (economy.AgentRules, error)
+	RulesProposals(ctx context.Context, workspaceID, agentID string) ([]economy.FiledRules, error)
+	DeclineRulesProposal(ctx context.Context, workspaceID, agentID, proposalID string) error
 	BoostAgentRuleSigned(ctx context.Context, workspaceID, agentID string, b economy.AgentRuleBoost, a *passkey.Assertion) (economy.AgentRuleBoost, error)
 	EndAgentBoost(ctx context.Context, workspaceID, agentID, rule string) error
 	ListAgentApprovals(ctx context.Context, workspaceID string) ([]economy.AgentApproval, error)
@@ -1066,6 +1068,28 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			return
 		}
 		writeRules(w, rules, err)
+	}))
+	// B28.319: the proposals waiting for a person — an agent's own request for a higher daily limit among them, with its
+	// reason — newest first; ?agent_id= names one agent's.
+	r.Get("/v1/workspaces/{wsID}/agents/rules-proposals", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		out, err := bank.RulesProposals(req.Context(), chi.URLParam(req, "wsID"), req.URL.Query().Get("agent_id"))
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSONOK(w, http.StatusOK, map[string]any{"proposals": out})
+	}))
+	// B28.319: a person declines a proposal: it never applies, and the agent may ask again.
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/rules/proposals/{proposalID}/decline", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		err := bank.DeclineRulesProposal(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), chi.URLParam(req, "proposalID"))
+		switch {
+		case errors.Is(err, economy.ErrRulesProposalNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, map[string]any{"id": chi.URLParam(req, "proposalID"), "status": "declined"})
+		}
 	}))
 	// B28.306: simulating moves nothing, so any of the workspace's credentials may ask, as any may read the rules.
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/rules/simulate", func(w http.ResponseWriter, req *http.Request) {
