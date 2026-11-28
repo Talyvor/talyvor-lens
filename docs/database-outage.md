@@ -29,7 +29,7 @@ billed once it does.
 
 So while `LENS_LXC_AGENT_ALLOCATION_ENABLED` is on (its default), a revoked `tlv_` key gets
 through authentication for up to 5 minutes but its requests are refused 503 at the debit — except
-those the estimate prices at zero (every embeddings request, any prompt under 4 bytes), which are
+those the estimate prices at zero (every embeddings request), which are
 served without a debit ([agent_allocator.go:150](../internal/proxy/agent_allocator.go#L150),
 [agent_allocator.go:311-312](../internal/proxy/agent_allocator.go#L311-L312)). With it off, a
 `tlv_` key's request is a workspace request: served, unbilled.

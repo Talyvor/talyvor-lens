@@ -156,20 +156,9 @@ func (p *Proxy) agentAllocate(ctx context.Context, apiKeyID, wsID, model, prompt
 		// the whole point: this branch used to serve unpriced traffic with no debit at all, and it is
 		// the path taken whenever reservations are off.
 		//
-		// ⚠ IT IS NOT "EMPTY PROMPT ONLY", WHICH IS WHAT THIS SAID. lxcEstimate converts bytes to
-		// tokens with len(prompt)/4, which FLOORS, so ANY prompt under 4 bytes is zero tokens, prices
-		// at zero on every model, and takes this branch. MEASURED against a FULLY EXHAUSTED sub-budget
-		// on real Postgres (TestRealPG_AnExhaustedAgentCeilingStillServesASubFourBytePrompt): a
-		// 77-byte prompt is BLOCKED and "ok?" / "go" / "y" are SERVED, booking no lxc_spend_claims row
-		// at all. So the "airtight ceiling" above — "the serve path is entered IFF a debit was booked"
-		// — holds for every prompt except the short ones, and an agent at its ceiling keeps drawing
-		// completions whose OUTPUT this input-only estimate never bounded.
-		//
-		// ⚠ NOT REPAIRED HERE BECAUSE EVERY REPAIR MOVES A NUMBER: ceil-ing the token count re-prices
-		// every prompt whose length is not a multiple of 4; a 1 µLXC floor invents a charge;
-		// blocking short prompts refuses traffic that is served today. That is a pricing/product
-		// decision. The boundary is pinned in lxc_estimate_short_prompt_test.go so it cannot widen
-		// silently, and the same free path exists in lxc_gate.go#lxcGateBlocks.
+		// What is left here is the empty prompt, which every embeddings request derives at any size
+		// (lxc_estimate_embeddings_test.go). A prompt under four bytes no longer lands here: B58.13
+		// charges every non-empty prompt at least 1 µLXC, so a used-up ceiling refuses it.
 		return ctx, nil
 	}
 	debitKey, err := p.agentDebitKeyFor(ctx, apiKeyID, model, prompt)
