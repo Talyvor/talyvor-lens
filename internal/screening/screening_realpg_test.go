@@ -2,6 +2,7 @@ package screening_test
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -406,5 +407,84 @@ func TestPayment_StaleListsHoldEveryPaymentUntilTheyDownloadAgain(t *testing.T) 
 	}
 	if _, err := p.payOut("pay-stale", "Ada Lovelace", 2_000); err != nil || p.companyPence(t) != 46_000 {
 		t.Fatalf("a released payment: %v", err)
+	}
+}
+
+// nameListStore is a Store whose one list is the listed names in testdata/name_matches.csv (B30.152), at
+// DefaultFuzzyThreshold, and the Screener that asks it; and the list's rows.
+func nameListStore(t *testing.T) (*pgxpool.Pool, *screening.Store, *screening.Screener, [][]string) {
+	t.Helper()
+	b, err := os.ReadFile("testdata/name_matches.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(string(b))).ReadAll()
+	if err != nil || len(rows) < 2 {
+		t.Fatalf("name_matches.csv: %v", err)
+	}
+	var entries []screening.Entry
+	seen := map[string]bool{}
+	for _, r := range rows[1:] {
+		if r[1] != "" && !seen[r[1]] {
+			seen[r[1]] = true
+			entries = append(entries, screening.Entry{List: screening.ListOFAC, EntryID: fmt.Sprint(len(entries) + 1), Name: r[1], Kind: "individual"})
+		}
+	}
+	pool := screeningPool(t)
+	srv := newListServer(t)
+	store := screening.NewStore(pool, []screening.Source{{List: screening.ListOFAC, URLs: []string{srv.URL + "/ofac_sdn.csv"},
+		Parse: func([][]byte) ([]screening.Entry, string, error) { return entries, "", nil }}}, screening.DefaultFuzzyThreshold, 48*time.Hour)
+	if err := store.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	registry := partners.NewRegistry(nil)
+	registry.UseScreeningList(store)
+	return pool, store, screening.NewScreener(pool, registry), rows[1:]
+}
+
+// B30.152 — DONE: payee screening holds every respelling on the name list and clears every ordinary name; on the
+// whole-name score it held Andrei Gogu.
+func TestPayee_TheNameListIsHeldAndClearedWordByWord(t *testing.T) {
+	ctx := context.Background()
+	_, store, screener, rows := nameListStore(t)
+	for i, r := range rows {
+		ms, err := store.Match(ctx, r[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = screener.ScreenPayee(ctx, "ws-b30152", fmt.Sprint("payee-", i), r[0], economy.CapabilityPaymentsOut)
+		switch r[2] {
+		case "held":
+			if !errors.Is(err, screening.ErrHeld) || len(ms) == 0 || ms[0].Listed != r[1] {
+				t.Errorf("%s: %v, matches %+v; want held against %s (%s)", r[0], err, ms, r[1], r[3])
+			}
+		case "clear":
+			if err != nil || len(ms) != 0 {
+				t.Errorf("%s: %v, matches %+v; want clear (%s)", r[0], err, ms, r[3])
+			}
+		}
+	}
+}
+
+// B30.152 — DONE: an operator releases a false exact match as a held case is released: the payee is screened clear
+// afterwards and the operator audit trail has the release.
+func TestPayee_AnOperatorReleasesAFalseExactMatch(t *testing.T) {
+	ctx := context.Background()
+	pool, _, screener, _ := nameListStore(t)
+	c := refusal(t, screener.ScreenPayee(ctx, "ws-b30152", "payee-guzun", "Andrei Guzun", economy.CapabilityPaymentsOut), screening.ErrBlocked)
+	if _, err := screener.Decide(ctx, c.ID, false, "nicolai", "it is them"); !errors.Is(err, screening.ErrCaseDecided) {
+		t.Fatalf("refusing a blocked case: %v", err)
+	}
+	released, err := screener.Decide(ctx, c.ID, true, "nicolai", "a different person: date of birth checked")
+	if err != nil || released.Status != screening.CaseReleased || released.DecidedBy != "nicolai" {
+		t.Fatalf("releasing a false exact match: %+v, %v", released, err)
+	}
+	if err := screener.ScreenPayee(ctx, "ws-b30152", "payee-guzun", "Andrei Guzun", economy.CapabilityPaymentsOut); err != nil {
+		t.Fatalf("a released payee screened again: %v", err)
+	}
+	var action, actor, detail string
+	if err := pool.QueryRow(ctx, `SELECT action, actor, detail FROM operator_audit WHERE target = $1`, screening.AuditTarget(c.ID)).
+		Scan(&action, &actor, &detail); err != nil || action != "compliance.case.release" || actor != "nicolai" || detail != "a different person: date of birth checked" {
+		t.Fatalf("the audit row: %s %s %s, %v", action, actor, detail, err)
 	}
 }

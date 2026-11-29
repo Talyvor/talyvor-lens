@@ -48,8 +48,8 @@ var (
 		"a new payment needs a new idempotency key, and is screened again")
 	// ErrCaseNotFound: no compliance case by that id.
 	ErrCaseNotFound = errors.New("screening: no such compliance case")
-	// ErrCaseDecided: a case that is not held is not released or refused.
-	ErrCaseDecided = errors.New("screening: only a held case is released or refused")
+	// ErrCaseDecided: a case that is not held is not released or refused — but a blocked one is released (B30.152).
+	ErrCaseDecided = errors.New("screening: only a held case is released or refused, and a blocked one released")
 )
 
 // Refusal is a screening that stops the money: the case that says why. It is ErrBlocked, ErrHeld, ErrListsStale,
@@ -316,7 +316,9 @@ func AuditTarget(caseID string) string { return "compliance_case:" + caseID }
 
 // Decide releases a held case — the close match is not them, and the money may move when it is tried again — or
 // refuses it, and records who decided, when and why: on the case, and in the operator audit trail in the same
-// transaction (B30.8).
+// transaction (B30.8). A blocked case — an exact match on a listed name — is released the same way when the person
+// only shares the name (B30.152): through the same step-up, with the same audit row. Refusing it changes nothing, so
+// only a held case is refused.
 func (s *Screener) Decide(ctx context.Context, id string, release bool, by, note string) (Case, error) {
 	status, action := CaseRefused, "compliance.case.refuse"
 	if release {
@@ -331,7 +333,7 @@ func (s *Screener) Decide(ctx context.Context, id string, release bool, by, note
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	c, err := scanCase(tx.QueryRow(ctx, `UPDATE compliance_cases SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
-		WHERE id = $1 AND status = 'held' RETURNING `+caseCols, id, status, by, note))
+		WHERE id = $1 AND (status = 'held' OR status = 'blocked' AND $2 = 'released') RETURNING `+caseCols, id, status, by, note))
 	if err == nil {
 		if _, err := operatoraudit.RecordIn(ctx, tx, operatoraudit.Entry{Actor: by, Action: action, Target: AuditTarget(id),
 			Detail: note}); err != nil {

@@ -18,10 +18,11 @@
 // network does (AddressKey): an EVM or bech32 address whatever its case, any other exactly.
 //
 // Names are compared normalised (Normalise). An exact match on a listed name or a good alias is a hit: the money does
-// not move and a compliance case is opened. A close match — a Jaro-Winkler similarity at or above
-// LENS_SCREENING_FUZZY_THRESHOLD, 0.9 until Nicolai sets it — or an exact match on a low-quality alias is held: a case
-// is opened for an operator to release or refuse, and the money waits. partners.TestScreeningProvider screens against
-// these lists; the Screener asks the provider and opens the cases.
+// not move and a compliance case is opened. A close match — word by word, every word of the listed name close to one
+// of the name screened, each at a Jaro-Winkler similarity at or above LENS_SCREENING_FUZZY_THRESHOLD (Closeness,
+// B30.152) — or an exact match on a low-quality alias is held: a case is opened for an operator to release or refuse,
+// and the money waits. partners.TestScreeningProvider screens against these lists; the Screener asks the provider and
+// opens the cases.
 package screening
 
 import (
@@ -422,7 +423,8 @@ func Normalise(name string) string {
 	return strings.Join(words, " ")
 }
 
-// similarity is the Jaro-Winkler similarity of two normalised names, in basis points: 10,000 is the same name.
+// similarity is the Jaro-Winkler similarity of two words of normalised names, in basis points: 10,000 is the same
+// word. Closeness scores a name with it word by word.
 func similarity(a, b string) int {
 	if a == b {
 		return 10_000
@@ -474,6 +476,84 @@ func similarity(a, b string) int {
 		bps = 9_999
 	}
 	return bps
+}
+
+// DefaultFuzzyThreshold is LENS_SCREENING_FUZZY_THRESHOLD until Nicolai sets it: the per-word similarity at which a
+// name is held (B30.152). testdata/name_matches.csv sets it, and TestCloseness_TheNameListHoldsAndClears fails when
+// either side of that list breaks. Scored word by word, each respelling of a listed name on the list scores at least
+// 0.8933 (Andrei Gusun against GUZUN, Andrei: GUSUN to GUZUN), and each ordinary name that shares only a first name
+// with a listed one at most 0.8756 (Andrei Guzman: GUZMAN to GUZUN). 0.89 holds every respelling and clears every
+// ordinary name; 0.90, the line the whole-name score used, lets Andrei Gusun through. The two sides are 0.0177 apart,
+// so no threshold separates every respelling from every neighbour for ever: a name the list did not foresee is
+// decided by an operator, who releases a held or blocked case with step-up and an audit row (Screener.Decide).
+const DefaultFuzzyThreshold = 0.89
+
+// Closeness is how close the normalised name screened is to a normalised listed one, word by word (B30.152), in basis
+// points: 0 when it is not close at thresholdBPS, otherwise the similarity of its weakest word, at most 9,999 (only the
+// same normalised name is exact). Every word of the listed name needs a word of the screened name at least
+// thresholdBPS similar — its initials (one-letter words) excepted, as a name is often written without them — and a
+// listed name of one word needs the reverse too: every word of the screened name, initials excepted, close to it. So
+// a first name shared with a listed person counts for nothing on its own, and "AA ENERGY FZCO (DUBAI)" is still held
+// against AA ENERGY FZCO.
+//
+// The whole name scored as one string, as it was until B30.152, let a shared first name carry most of the score: it
+// held Andrei Gogu, Andrei Rusu and 8 of 18 such names against GUZUN, Andrei and GURZHY, Andrei.
+func Closeness(name, listed string, thresholdBPS int) int {
+	return closeness(strings.Fields(name), strings.Fields(listed), thresholdBPS)
+}
+
+func closeness(name, listed []string, thresholdBPS int) int {
+	if len(name) == 0 || len(listed) == 0 {
+		return 0
+	}
+	score := 9_999
+	// best is the similarity of w to its closest word in ws, or 0 when none is at least thresholdBPS similar.
+	best := func(w string, ws []string) int {
+		b := 0
+		for _, x := range ws {
+			if couldReach(len(w), len(x), thresholdBPS) {
+				b = max(b, similarity(w, x))
+			}
+		}
+		if b < thresholdBPS {
+			return 0
+		}
+		return b
+	}
+	needed := 0
+	for _, w := range listed {
+		if len(w) == 1 && len(listed) > 1 {
+			continue
+		}
+		needed++
+		b := best(w, name)
+		if b == 0 {
+			return 0
+		}
+		score = min(score, b)
+	}
+	if needed == 0 { // a listed name of initials alone: every one of them is needed
+		for _, w := range listed {
+			b := best(w, name)
+			if b == 0 {
+				return 0
+			}
+			score = min(score, b)
+		}
+	}
+	if len(listed) == 1 {
+		for _, w := range name {
+			if len(w) == 1 && len(name) > 1 {
+				continue
+			}
+			b := best(w, listed)
+			if b == 0 {
+				return 0
+			}
+			score = min(score, b)
+		}
+	}
+	return score
 }
 
 // couldReach says whether two names of these lengths could be thresholdBPS similar: Jaro-Winkler is at most

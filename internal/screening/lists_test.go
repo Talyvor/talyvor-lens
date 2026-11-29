@@ -1,6 +1,7 @@
 package screening
 
 import (
+	"encoding/csv"
 	"errors"
 	"net/url"
 	"os"
@@ -179,5 +180,55 @@ func TestNormaliseAndSimilarity(t *testing.T) {
 		if got := similarity(c.a, c.b); got != c.bps {
 			t.Fatalf("similarity(%s, %s) = %d, want %d", c.a, c.b, got, c.bps)
 		}
+	}
+}
+
+// nameList is testdata/name_matches.csv (B30.152): each name, the listed name it is screened against and whether it
+// is held or clears. A name that clears, its listed name left empty, clears against every listed name in the file.
+type nameRow struct{ name, listed, want, why string }
+
+func nameList(t *testing.T) (rows []nameRow, listed []string) {
+	t.Helper()
+	all, err := csv.NewReader(strings.NewReader(string(fixture(t, "name_matches.csv")))).ReadAll()
+	if err != nil || len(all) < 2 || strings.Join(all[0], ",") != "name,listed,want,why" {
+		t.Fatalf("name_matches.csv: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range all[1:] {
+		rows = append(rows, nameRow{r[0], r[1], r[2], r[3]})
+		if r[1] != "" && !seen[r[1]] {
+			seen[r[1]] = true
+			listed = append(listed, r[1])
+		}
+	}
+	return rows, listed
+}
+
+// B30.152 — DONE: at DefaultFuzzyThreshold every respelling on the name list is held against its listed name and every
+// ordinary name clears against every listed name; the whole-name score held Andrei Gogu.
+func TestCloseness_TheNameListHoldsAndClears(t *testing.T) {
+	bps := NewStore(nil, nil, DefaultFuzzyThreshold, 0).ThresholdBPS()
+	rows, listed := nameList(t)
+	held, cleared := 0, 0
+	for _, r := range rows {
+		switch r.want {
+		case "held":
+			if got := Closeness(Normalise(r.name), Normalise(r.listed), bps); got < bps || got > 9_999 {
+				t.Errorf("%s against %s scores %d, want held (%s)", r.name, r.listed, got, r.why)
+			}
+			held++
+		case "clear":
+			for _, l := range listed {
+				if got := Closeness(Normalise(r.name), Normalise(l), bps); got != 0 {
+					t.Errorf("%s against %s scores %d, want clear (%s)", r.name, l, got, r.why)
+				}
+			}
+			cleared++
+		default:
+			t.Fatalf("%s: want %q", r.name, r.want)
+		}
+	}
+	if held < 8 || cleared < 18 {
+		t.Fatalf("the list holds %d respellings and %d ordinary names", held, cleared)
 	}
 }

@@ -58,11 +58,12 @@ type Store struct {
 
 type indexed struct {
 	Entry
-	norm string
+	norm  string
+	words []string // norm's words, which Closeness scores one by one
 }
 
-// NewStore keeps sources' lists in pool, calls a name close to a listed one when their similarity is at least
-// threshold (0 to 1: LENS_SCREENING_FUZZY_THRESHOLD), and calls the lists stale once one was last downloaded more than
+// NewStore keeps sources' lists in pool, calls a name close to a listed one when every word of the listed name is at
+// least threshold similar to one of the name's (0 to 1: LENS_SCREENING_FUZZY_THRESHOLD, Closeness), and calls the lists stale once one was last downloaded more than
 // maxAge ago (LENS_SCREENING_MAX_AGE_HOURS).
 func NewStore(pool *pgxpool.Pool, sources []Source, threshold float64, maxAge time.Duration) *Store {
 	mixers, err := Mixers()
@@ -70,7 +71,8 @@ func NewStore(pool *pgxpool.Pool, sources []Source, threshold float64, maxAge ti
 		maxAge: maxAge, mixers: mixers, mixersErr: err}
 }
 
-// ThresholdBPS is the similarity, in basis points, at which a name is held for review.
+// ThresholdBPS is the similarity, in basis points, at which each word of a name is close (Closeness), and the name held
+// for review.
 func (s *Store) ThresholdBPS() int { return s.threshold }
 
 // ListsAge is how long ago the list downloaded longest ago was last downloaded — -1 while a list has never been — and
@@ -284,6 +286,7 @@ func (s *Store) load(ctx context.Context) error {
 		if err := rows.Scan(&e.List, &e.EntryID, &e.Name, &e.norm, &e.Alias, &e.Weak, &e.Kind); err != nil {
 			return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
 		}
+		e.words = strings.Fields(e.norm)
 		exact[e.norm] = append(exact[e.norm], len(idx))
 		idx = append(idx, e)
 	}
@@ -323,8 +326,8 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
-// Match is every listed entry name is close to — exact on the normalised name (score 10,000), or at least the
-// threshold similar — and, when name is a crypto address, every listed address it is (score 10,000, B48.55): one
+// Match is every listed entry name is close to — exact on the normalised name (score 10,000), or close word by word at
+// the threshold (Closeness, B30.152) — and, when name is a crypto address, every listed address it is (score 10,000, B48.55): one
 // match per entry, the closest first. It is partners.ScreeningList.
 func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMatch, error) {
 	n := Normalise(name)
@@ -352,11 +355,12 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 		best[key{a.List, a.EntryID}] = partners.ScreeningMatch{Name: name, List: a.List, Entry: a.EntryID, ScoreBPS: 10_000,
 			Listed: a.Name + ": " + a.Asset + " address " + a.Address}
 	}
+	words := strings.Fields(n)
 	for _, e := range s.idx {
-		if e.norm == n || !couldReach(len(n), len(e.norm), s.threshold) {
+		if e.norm == n {
 			continue
 		}
-		if score := similarity(n, e.norm); score >= s.threshold {
+		if score := closeness(words, e.words, s.threshold); score > 0 {
 			consider(e, score)
 		}
 	}
