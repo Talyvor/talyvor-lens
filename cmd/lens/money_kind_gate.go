@@ -50,6 +50,7 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/approvals/{}/deny":            moneySideEither,
 	"/v1/workspaces/{}/agents/fund-requests/{}":             moneySideEither, // B28.73
 	"/v1/workspaces/{}/agents/fund-requests/{}/approve":     moneySideEither,
+	"/v1/workspaces/{}/agents/fund-requests/{}/challenge":   moneySideEither, // B50.67
 	"/v1/workspaces/{}/agents/fund-requests/{}/decline":     moneySideEither,
 	"/v1/workspaces/{}/agents/briefing":                     moneySideEither,
 	"/v1/workspaces/{}/agents/forecast":                     moneySideEither,

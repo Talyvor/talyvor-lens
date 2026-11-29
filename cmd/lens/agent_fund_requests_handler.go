@@ -10,6 +10,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/passkey"
 	"github.com/talyvor/lens/internal/storedanswers"
 )
 
@@ -19,8 +20,12 @@ import (
 //	                                                            request and answers its approval_url (201; the same
 //	                                                            key and body again: 200). Nothing moves.
 //	GET  /v1/workspaces/{wsID}/agents/fund-requests/{id}        the request, as it stands
-//	POST /v1/workspaces/{wsID}/agents/fund-requests/{id}/approve  a person signed in — never a key — funds the agent:
-//	                                                            one posting, its ref the request's key
+//	POST /v1/workspaces/{wsID}/agents/fund-requests/{id}/challenge  B50.67: {challenge, allow_credentials,
+//	                                                            user_verification, fund_request} the approval is signed over
+//	POST /v1/workspaces/{wsID}/agents/fund-requests/{id}/approve  {"assertion"?} a person signed in — never a key — funds
+//	                                                            the agent: one posting, its ref the request's key. Once
+//	                                                            the workspace has a passkey or the phone's key, only with
+//	                                                            {"assertion"} over its challenge (403 without)
 //	POST /v1/workspaces/{wsID}/agents/fund-requests/{id}/decline  a person signed in declines it: nothing moves
 //
 // Filing and reading are the owner's, an admin's or Finance's, as /fund is; deciding is theirs signed in, so a key that
@@ -29,7 +34,8 @@ import (
 type fundRequestBank interface {
 	RequestAgentFunding(ctx context.Context, workspaceID, agentID string, amount int64, idempotencyKey, by string) (economy.AgentFundRequest, bool, error)
 	AgentFundRequestByID(ctx context.Context, workspaceID, id string) (economy.AgentFundRequest, error)
-	ApproveAgentFundRequest(ctx context.Context, workspaceID, id, by string) (economy.AgentFundRequest, error)
+	FundRequestChallenge(ctx context.Context, workspaceID, id string) (challenge string, credentialIDs []string, err error)
+	ApproveAgentFundRequest(ctx context.Context, workspaceID, id, by string, a *passkey.Assertion) (economy.AgentFundRequest, error)
 	DeclineAgentFundRequest(ctx context.Context, workspaceID, id, by string) (economy.AgentFundRequest, error)
 }
 
@@ -46,6 +52,8 @@ func signedInOrRole(next http.HandlerFunc, roles ...string) http.HandlerFunc {
 
 func writeFundRequest(w http.ResponseWriter, code int, r economy.AgentFundRequest, err error) {
 	switch {
+	case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrFundRequestNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrFundRequest):
@@ -83,13 +91,32 @@ func mountAgentFundRequestRoutes(r chi.Router, bank fundRequestBank) {
 		out, err := bank.AgentFundRequestByID(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "requestID"))
 		writeFundRequest(w, http.StatusOK, out, err)
 	}, moneyRoles...))
-	decide := func(fn func(ctx context.Context, workspaceID, id, by string) (economy.AgentFundRequest, error)) http.HandlerFunc {
-		return signedInOrRole(func(w http.ResponseWriter, req *http.Request) {
-			by, _ := storedanswers.OwnerOrRole(req.Context(), moneyRoles...)
-			out, err := fn(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "requestID"), by)
+	r.Post("/v1/workspaces/{wsID}/agents/fund-requests/{requestID}/challenge", signedInOrRole(func(w http.ResponseWriter, req *http.Request) {
+		wsID, id := chi.URLParam(req, "wsID"), chi.URLParam(req, "requestID")
+		c, creds, err := bank.FundRequestChallenge(req.Context(), wsID, id)
+		var out economy.AgentFundRequest
+		if err == nil { // what is signed for, as the sheet shows it
+			out, err = bank.AgentFundRequestByID(req.Context(), wsID, id)
+		}
+		if err != nil {
 			writeFundRequest(w, http.StatusOK, out, err)
-		}, moneyRoles...)
-	}
-	r.Post("/v1/workspaces/{wsID}/agents/fund-requests/{requestID}/approve", decide(bank.ApproveAgentFundRequest))
-	r.Post("/v1/workspaces/{wsID}/agents/fund-requests/{requestID}/decline", decide(bank.DeclineAgentFundRequest))
+			return
+		}
+		writeJSONOK(w, http.StatusOK, map[string]any{"challenge": c, "allow_credentials": creds, "user_verification": "required", "fund_request": out})
+	}, moneyRoles...))
+	// B50.67: once the workspace has a passkey or the phone's key, the approval carries an assertion over its challenge.
+	r.Post("/v1/workspaces/{wsID}/agents/fund-requests/{requestID}/approve", signedInOrRole(func(w http.ResponseWriter, req *http.Request) {
+		var in struct {
+			Assertion *passkey.Assertion `json:"assertion"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&in) // no body: unsigned, as a workspace with no key approves
+		by, _ := storedanswers.OwnerOrRole(req.Context(), moneyRoles...)
+		out, err := bank.ApproveAgentFundRequest(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "requestID"), by, in.Assertion)
+		writeFundRequest(w, http.StatusOK, out, err)
+	}, moneyRoles...))
+	r.Post("/v1/workspaces/{wsID}/agents/fund-requests/{requestID}/decline", signedInOrRole(func(w http.ResponseWriter, req *http.Request) {
+		by, _ := storedanswers.OwnerOrRole(req.Context(), moneyRoles...)
+		out, err := bank.DeclineAgentFundRequest(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "requestID"), by)
+		writeFundRequest(w, http.StatusOK, out, err)
+	}, moneyRoles...))
 }
