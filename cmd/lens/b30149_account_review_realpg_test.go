@@ -98,4 +98,10 @@ func TestB30149_AnAccountOpenedUnderAListedNameIsHeldOnEveryMoneyRoute(t *testin
 	if body := w.Body.String(); !strings.Contains(body, `"code":"`+accountReviewCode+`"`) || strings.Contains(body, "payment refused") {
 		t.Fatalf("the economy's refusal written = %s; want the sentence and code alone", body)
 	}
+	// A transfer to a held account's agent is the payee side: 409, and nothing of a review.
+	w = httptest.NewRecorder()
+	writeTransferErr(w, economy.ErrPayeeCannotBePaid)
+	if body := w.Body.String(); w.Code != http.StatusConflict || strings.Contains(body, accountReviewCode) || !strings.Contains(body, "cannot be paid just now") {
+		t.Fatalf("a transfer to a held account written = %d %s; want 409 that it cannot be paid just now", w.Code, body)
+	}
 }

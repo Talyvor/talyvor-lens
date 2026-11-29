@@ -98,7 +98,15 @@ func refuseFrozen(ctx context.Context, q pgxDB, workspaceID string, c Capability
 // refusePayeeFrozen is refuseFrozen for the workspace being paid: any refusal is ErrPayeeCannotBePaid, so the payer
 // reads nothing of the payee's case, review or hold, nor a refusal worded as if it were about their own account.
 func refusePayeeFrozen(ctx context.Context, q pgxDB, payeeWorkspaceID string, c Capability) error {
-	r, err := frozenRefusal(ctx, q, payeeWorkspaceID, c)
+	return payeeRefusalErr(frozenRefusal(ctx, q, payeeWorkspaceID, c))
+}
+
+// refusePayeeFrozenAnyClass is refuseFrozenAnyClass for the workspace being paid, answering ErrPayeeCannotBePaid.
+func refusePayeeFrozenAnyClass(ctx context.Context, q pgxDB, payeeWorkspaceID string, c Capability) error {
+	return payeeRefusalErr(freezeRefusal(ctx, q, payeeWorkspaceID, c))
+}
+
+func payeeRefusalErr(r *CapabilityRefusal, err error) error {
 	if err != nil {
 		return err
 	}
