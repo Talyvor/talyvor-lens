@@ -105,7 +105,9 @@ func TestB4849_TheOwnerSendsToAnENSNameOrASavedAddressSignedByTheirPasskey(t *te
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	reg := partners.NewRegistry(nil)
 	store.SetAccountPartners(reg)
-	store.SetScreener(screening.NewScreener(pool, reg))
+	b4849Screener := screening.NewScreener(pool, reg)
+	store.SetScreener(b4849Screener)
+	store.SetPayeeScreener(b4849Screener) // B48.55: a saved address is screened
 	layer, err := money.NewRegistry(money.Config{Sandbox: money.NewSandbox(reg, "whsec_b4849"), Clearances: store, Limits: store.MoneyLimits(),
 		Audit: store, Ledger: moneyLedger{store}, Replays: money.NewReplayStore(pool)})
 	if err != nil {

@@ -45,6 +45,7 @@ func writeCryptoRequest(w http.ResponseWriter, status int, out any, err error) {
 }
 
 func mountCryptoRequestRoutes(r chi.Router, bank *economy.DualTokenStore, c *chainIndex) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	agentOrOwner := func(w http.ResponseWriter, req *http.Request) bool {
 		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); owner {
 			return true

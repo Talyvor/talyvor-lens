@@ -61,6 +61,7 @@ func writeFundRequest(w http.ResponseWriter, code int, r economy.AgentFundReques
 }
 
 func mountAgentFundRequestRoutes(r chi.Router, bank fundRequestBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/fund-requests", ownerOrRole(func(w http.ResponseWriter, req *http.Request) {
 		var in struct {
 			AmountULXC int64 `json:"amount_ulxc"`

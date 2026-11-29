@@ -29,6 +29,7 @@ type moneyConvertBank interface {
 }
 
 func mountMoneyConvertRoutes(r chi.Router, bank moneyConvertBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// agentOrOwner lets the agent's own key, the workspace's owner or an admin convert the agent's money.
 	agentOrOwner := func(next func(w http.ResponseWriter, req *http.Request, ws, agentID string)) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {

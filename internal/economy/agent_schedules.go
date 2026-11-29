@@ -125,6 +125,8 @@ func (s *DualTokenStore) CreateStandingOrder(ctx context.Context, workspaceID, f
 		return AgentSchedule{}, fmt.Errorf("%w: every must be hour, day, week or month", ErrAgentRule)
 	case endAt != nil && endAt.Before(firstRunAt):
 		return AgentSchedule{}, fmt.Errorf("%w: end_at is before the first run", ErrAgentRule)
+	case checkPaymentMemo(memo) != nil:
+		return AgentSchedule{}, fmt.Errorf("%w: %w", ErrAgentRule, ErrPaymentMemo)
 	}
 	if _, err := s.PayableOutsidePayee(ctx, workspaceID, payeeID); err != nil {
 		return AgentSchedule{}, err
@@ -249,6 +251,9 @@ func (s *DualTokenStore) CreateAgentListingSchedule(ctx context.Context, workspa
 	if every != "hour" && every != "day" && every != "week" && every != "month" {
 		return AgentSchedule{}, fmt.Errorf("%w: every must be hour, day, week or month", ErrAgentRule)
 	}
+	if checkPaymentMemo(memo) != nil {
+		return AgentSchedule{}, fmt.Errorf("%w: %w", ErrAgentRule, ErrPaymentMemo)
+	}
 	if s.listings == nil {
 		return AgentSchedule{}, fmt.Errorf("%w: the marketplace is not configured", ErrListingPayee)
 	}
@@ -290,6 +295,8 @@ func (s *DualTokenStore) CreateAgentSchedule(ctx context.Context, workspaceID, f
 		return AgentSchedule{}, fmt.Errorf("%w: every must be hour, day, week or month", ErrAgentRule)
 	case fromAgentID == toAgentID:
 		return AgentSchedule{}, ErrSameAgent
+	case checkPaymentMemo(memo) != nil:
+		return AgentSchedule{}, fmt.Errorf("%w: %w", ErrAgentRule, ErrPaymentMemo)
 	}
 	var payeeWorkspace string
 	if err := s.pool.QueryRow(ctx, `SELECT workspace_id FROM agent_accounts WHERE id = $1`, toAgentID).Scan(&payeeWorkspace); err == nil {

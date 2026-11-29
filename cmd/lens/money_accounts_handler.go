@@ -74,6 +74,7 @@ type moneyAccountBank interface {
 }
 
 func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// caller is the key's workspace and the agent asked for: an agent's own key may ask only for itself.
 	caller := func(w http.ResponseWriter, req *http.Request, asked string) (ws, agentID string, ok bool) {
 		ws, _ = auth.WorkspaceIdentity(req.Context())

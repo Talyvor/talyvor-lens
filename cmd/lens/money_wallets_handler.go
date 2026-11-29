@@ -54,6 +54,7 @@ func walletOwner(w http.ResponseWriter, req *http.Request) (string, bool) {
 }
 
 func mountMoneyWalletRoutes(r chi.Router, bank moneyWalletBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	withdrawal := func(w http.ResponseWriter, req *http.Request) (ws string, in economy.Withdrawal, a *passkey.Assertion, ok bool) {
 		if ws, ok = walletOwner(w, req); !ok {
 			return

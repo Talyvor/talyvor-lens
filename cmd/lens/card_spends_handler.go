@@ -34,6 +34,7 @@ type cardSpendBank interface {
 }
 
 func mountCardSpendRoutes(r chi.Router, bank cardSpendBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	caller := func(w http.ResponseWriter, req *http.Request) (ws, agentID string, ok bool) {
 		return moneyCaller(w, req, bank.AgentOfKey)
 	}

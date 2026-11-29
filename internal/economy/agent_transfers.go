@@ -148,6 +148,9 @@ func resolveWallet(ctx context.Context, q pgxDB, address string) (WalletAddress,
 
 // SendCredits sends amount µLXC from one of workspaceID's agents to the agent at address.
 func (s *DualTokenStore) SendCredits(ctx context.Context, workspaceID, fromAgentID, address string, amount int64, memo string) (AgentTransfer, error) {
+	if err := checkPaymentMemo(memo); err != nil {
+		return AgentTransfer{}, err
+	}
 	to, err := s.ResolveWallet(ctx, address)
 	if err != nil {
 		return AgentTransfer{}, err
@@ -367,6 +370,9 @@ func moveLXC(ctx context.Context, tx pgx.Tx, workspaceID string, delta int64, t 
 func (s *DualTokenStore) RequestCredits(ctx context.Context, workspaceID, agentID, address string, amount int64, memo string) (MoneyRequest, error) {
 	if amount <= 0 {
 		return MoneyRequest{}, errors.New("economy: the amount must be positive")
+	}
+	if err := checkPaymentMemo(memo); err != nil {
+		return MoneyRequest{}, err
 	}
 	payer, err := s.ResolveWallet(ctx, address)
 	if err != nil {

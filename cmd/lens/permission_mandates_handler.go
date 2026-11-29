@@ -41,6 +41,7 @@ type permissionMandateBank interface {
 }
 
 func mountPermissionMandateRoutes(r chi.Router, bank permissionMandateBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// caller is the key's workspace and either the owner (agentID "") or the agent whose key it is.
 	caller := func(w http.ResponseWriter, req *http.Request, ownerOnly bool) (ws, agentID, keyID, by string, ok bool) {
 		ws, _ = auth.WorkspaceIdentity(req.Context())

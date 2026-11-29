@@ -115,6 +115,7 @@ func (b personPaymentBody) payment(req *http.Request, agentID string) economy.Pe
 }
 
 func mountPersonPaymentRoutes(r chi.Router, bank personPayer) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	caller := func(w http.ResponseWriter, req *http.Request, roles ...string) (ws, agentID string, ok bool) {
 		return moneyCaller(w, req, bank.AgentOfKey, roles...)
 	}

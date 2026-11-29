@@ -56,6 +56,7 @@ type moneyPayeeBank interface {
 }
 
 func mountMoneyPayeeRoutes(r chi.Router, bank moneyPayeeBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	owner := func(w http.ResponseWriter, req *http.Request) (string, bool) {
 		ws, _ := auth.WorkspaceIdentity(req.Context())
 		if ws == "" {
@@ -225,10 +226,12 @@ func mountMoneyPayeeRoutes(r chi.Router, bank moneyPayeeBank) {
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, economy.ErrPayee):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, economy.ErrPayeePasskey), errors.Is(err, passkey.ErrInvalid):
+		case errors.Is(err, economy.ErrPayeePasskey), errors.Is(err, passkey.ErrInvalid), errors.Is(err, screening.ErrBlocked):
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrPayeeCheckUnavailable):
 			writeJSONErr(w, http.StatusBadGateway, err.Error())
+		case errors.Is(err, partners.ErrScreeningUnavailable):
+			writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:

@@ -475,7 +475,7 @@ func (x *ChainIndexer) quarantined(ctx context.Context, n ChainNetwork, m chainM
 	if m.status != "quarantined" && x.s.nativePusher != nil {
 		msg := nativepush.Message{Title: "Deposit held for review",
 			Body: text + " came into an agent's wallet from " + m.counterparty +
-				", an address on a screening list. It isn't in the agent's balance until it is reviewed.",
+				", an address on a screening list, and isn't in the agent's balance until it is reviewed.",
 			Data: map[string]string{"type": "deposit_quarantined", "agent_id": m.agentID, "case_id": r.Case.ID, "workspace_id": m.workspaceID}}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

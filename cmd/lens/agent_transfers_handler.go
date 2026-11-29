@@ -50,6 +50,7 @@ type agentTransferBank interface {
 }
 
 func mountAgentTransferRoutes(r chi.Router, bank agentTransferBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// agentOrOwner lets the agent's own key, the workspace's owner or an admin move the agent's money.
 	agentOrOwner := func(w http.ResponseWriter, req *http.Request, agentID string) bool {
 		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); owner {
@@ -227,7 +228,7 @@ func writeTransferErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrRequestNotFound), errors.Is(err, economy.ErrTransferNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrHandle):
+	case errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrHandle), errors.Is(err, economy.ErrPaymentMemo):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, economy.ErrIdempotencyKeyReused):
 		writeJSONErr(w, http.StatusConflict, err.Error())

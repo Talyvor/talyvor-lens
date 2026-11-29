@@ -175,7 +175,7 @@ func (s *Server) runAgentTool(ctx context.Context, name, workspaceID, agentID st
 	}
 	refused := func(err error) error {
 		for _, e := range []error{economy.ErrAgentRule, economy.ErrApprovalRequired, economy.ErrAgentFunds, economy.ErrAgentNotFound,
-			economy.ErrSameAgent, economy.ErrApprovalNotNeeded, economy.ErrReceiptNotFound, economy.ErrAgentOwnerless,
+			economy.ErrSameAgent, economy.ErrPaymentMemo, economy.ErrApprovalNotNeeded, economy.ErrReceiptNotFound, economy.ErrAgentOwnerless,
 			economy.ErrCapabilityNotCleared, economy.ErrIdempotencyKeyReused, workspace.ErrMoneyWall, economy.ErrLimitRequestWaiting} {
 			if errors.Is(err, e) {
 				return &toolRefusal{err.Error()}

@@ -254,7 +254,7 @@ func (s *DualTokenStore) quarantineDeposit(ctx context.Context, workspaceID stri
 	}
 	if tag.RowsAffected() == 1 && s.nativePusher != nil {
 		msg := nativepush.Message{Title: "Payment held for review",
-			Body: formatMinor(in.Currency, in.AmountMinor) + " came in from " + in.Payer + ", who needs a review first. It isn't in your balance until it is reviewed.",
+			Body: formatMinor(in.Currency, in.AmountMinor) + " came in from " + in.Payer + ", who needs a review first, and isn't in your balance until it is reviewed.",
 			Data: map[string]string{"type": "deposit_quarantined", "case_id": r.Case.ID, "workspace_id": workspaceID}}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

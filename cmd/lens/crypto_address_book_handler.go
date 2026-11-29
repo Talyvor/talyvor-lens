@@ -9,6 +9,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/partners"
+	"github.com/talyvor/lens/internal/screening"
 )
 
 // B48.49 — the crypto addresses the owner saved and named, which an agent's send may name instead of the 0x address
@@ -81,6 +83,10 @@ func writeCryptoAddressErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, economy.ErrCryptoAddressNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.As(err, new(*screening.Refusal)): // B48.55: an address on a sanctions or mixer list
+		writeJSONErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, partners.ErrScreeningUnavailable):
+		writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 	}
