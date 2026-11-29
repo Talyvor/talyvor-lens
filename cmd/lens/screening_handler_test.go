@@ -41,7 +41,7 @@ func (f *fakeScreening) Decide(_ context.Context, id string, release bool, by, n
 	switch {
 	case !ok:
 		return screening.Case{}, screening.ErrCaseNotFound
-	case c.Status != screening.CaseHeld && !(c.Status == screening.CaseBlocked && release):
+	case c.Status != screening.CaseHeld && (c.Status != screening.CaseBlocked || !release):
 		return screening.Case{}, screening.ErrCaseDecided
 	}
 	c.Status, c.DecidedBy, c.DecisionNote = screening.CaseRefused, by, note
