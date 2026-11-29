@@ -35,6 +35,7 @@ type agentPotBank interface {
 }
 
 func mountAgentPotRoutes(r chi.Router, bank agentPotBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// agentOrOwner lets the agent's own key, the workspace's owner or an admin manage the agent's pots.
 	agentOrOwner := func(next func(w http.ResponseWriter, req *http.Request, ws, agentID string)) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {

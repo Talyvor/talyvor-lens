@@ -383,6 +383,7 @@ type agentKeyIssuer interface {
 }
 
 func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	mountWalletStatementRoutes(r, bank)
 	r.Get("/v1/workspaces/{wsID}/agents", func(w http.ResponseWriter, req *http.Request) {
 		book, err := bank.AgentBook(req.Context(), chi.URLParam(req, "wsID"))
@@ -2089,7 +2090,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, errNoCompanyBill): // B17.15
 			writeJSONErr(w, http.StatusForbidden, err.Error())
-		case errors.Is(err, economy.ErrSameAgent):
+		case errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrPaymentMemo):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrAgentOwnerless), errors.Is(err, economy.ErrIdempotencyKeyReused):
 			writeJSONErr(w, http.StatusConflict, err.Error())

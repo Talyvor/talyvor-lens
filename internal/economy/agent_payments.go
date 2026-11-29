@@ -78,6 +78,9 @@ func (s *DualTokenStore) PayAgent(ctx context.Context, workspaceID, fromAgentID,
 	if fromAgentID == toAgentID {
 		return pay, ErrSameAgent
 	}
+	if err := checkPaymentMemo(memo); err != nil {
+		return pay, err
+	}
 	ctx = WithAgentRequest(ctx, AgentRequest{Payment: true, Fingerprint: paymentFingerprint(fromAgentID, toAgentID, amount, memo),
 		Payee: Payee{Kind: "agent", ID: toAgentID}, Memo: memo})
 	if s.companyPayments != nil {

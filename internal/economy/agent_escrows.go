@@ -98,6 +98,8 @@ func (s *DualTokenStore) PayIntoEscrow(ctx context.Context, workspaceID, payerAg
 		return Escrow{}, fmt.Errorf("%w: the amount must be positive", ErrEscrowTerms)
 	case !releaseAt.After(time.Now()):
 		return Escrow{}, fmt.Errorf("%w: release_at must be in the future", ErrEscrowTerms)
+	case checkPaymentMemo(memo) != nil:
+		return Escrow{}, ErrPaymentMemo
 	}
 	to, err := s.ResolveWallet(ctx, payeeAddress)
 	if err != nil {

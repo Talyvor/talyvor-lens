@@ -33,6 +33,7 @@ type cashOutBank interface {
 }
 
 func mountCashOutRoutes(r chi.Router, bank cashOutBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	type cashOutBody struct {
 		AmountULXC  int64              `json:"amount_ulxc"`
 		Destination string             `json:"destination"`

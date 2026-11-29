@@ -69,6 +69,7 @@ type paymentRequestBank interface {
 }
 
 func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	caller := func(w http.ResponseWriter, req *http.Request, roles ...string) (ws, agentID, keyID, by string, ok bool) {
 		ws, _ = auth.WorkspaceIdentity(req.Context())
 		if actx := auth.GetAuthContext(req.Context()); actx != nil {
