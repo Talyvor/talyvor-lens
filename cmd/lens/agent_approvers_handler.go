@@ -46,6 +46,7 @@ type approverBank interface {
 	RemoveAgentApprover(ctx context.Context, workspaceID, agentID string) error
 	ApproveAsAgent(ctx context.Context, workspaceID, approverID, approvalID string) (economy.AgentApproval, error)
 	ApprovalEvidence(ctx context.Context, workspaceID, approvalID string) (economy.ApprovalEvidence, error)
+	GetAgentApproval(ctx context.Context, workspaceID, approvalID string) (economy.AgentApproval, error) // B28.476
 	PaymentProof(ctx context.Context, workspaceID, id string) (economy.PaymentProof, error)
 	AgentOfKey(ctx context.Context, scopedKeyID string) (agentID, workspaceID string, err error)
 }
@@ -139,6 +140,15 @@ func mountAgentApproverRoutes(r chi.Router, bank approverBank, cards approverCar
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	r.Get("/v1/workspaces/{wsID}/agents/approvals/{approvalID}/evidence", func(w http.ResponseWriter, req *http.Request) {
+		// B28.476: an agent's own key reads only the evidence of an approval it may read.
+		a, err := bank.GetAgentApproval(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "approvalID"))
+		if err == nil {
+			err = refuseUnreadableApproval(req, bank, chi.URLParam(req, "wsID"), a)
+		}
+		if err != nil {
+			writeApproverErr(w, err)
+			return
+		}
 		e, err := bank.ApprovalEvidence(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "approvalID"))
 		if err != nil {
 			writeApproverErr(w, err)
