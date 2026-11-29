@@ -2,8 +2,12 @@ package screening
 
 import (
 	"errors"
+	"net/url"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
+	"time"
 )
 
 // B30.6 — the lists read as their publishers print them: testdata holds rows copied from the UK Sanctions List,
@@ -52,7 +56,7 @@ func TestParse_EachListAsItIsPublished(t *testing.T) {
 	}
 
 	ofac, err := ParseOFAC(fixture(t, "ofac_sdn.csv"), fixture(t, "ofac_alt.csv"))
-	if err != nil || len(ofac) != 6 {
+	if err != nil || len(ofac) != 7 {
 		t.Fatalf("OFAC: %d entries, %v", len(ofac), err)
 	}
 	if got, ok := find(ofac, "306", "BANCO NACIONAL DE CUBA"); !ok || got.Alias || got.Kind != "entity" {
@@ -69,6 +73,67 @@ func TestParse_EachListAsItIsPublished(t *testing.T) {
 		if _, err := ParseOFAC(b, b); !errors.Is(err, ErrNotTheList) {
 			t.Fatalf("OFAC from %s: %v", name, err)
 		}
+	}
+}
+
+// B48.55 — ofac_sdn.csv's SOUTHFRONT row and ofac_comments.csv are copied whole from OFAC's SDN.CSV and
+// SDN_COMMENTS.CSV of 29 November 2026: its remarks stop at 1,000 characters on "alt. Digital", and the tenth address
+// is in the comments file.
+func TestParseOFACAddresses_ReadsTheSDNRemarksJoinedToTheirRest(t *testing.T) {
+	addrs, err := ParseOFACAddresses(fixture(t, "ofac_sdn.csv"), fixture(t, "ofac_comments.csv"))
+	if err != nil || len(addrs) != 10 {
+		t.Fatalf("OFAC's addresses: %d, %v; want SOUTHFRONT's 10", len(addrs), err)
+	}
+	for _, want := range []Address{
+		{List: ListOFAC, EntryID: "31212", Asset: "XBT", Address: "3Gbs4rjcVUtQd8p3CiFUCxPLZwRqurezRZ", Name: "SOUTHFRONT"},
+		{List: ListOFAC, EntryID: "31212", Asset: "ETH", Address: "0x9f4cda013e354b8fc285bf4b9a60460cee7f7ea9", Name: "SOUTHFRONT"},
+		{List: ListOFAC, EntryID: "31212", Asset: "BCH", Address: "qq3vlashthktqpeppuv7trmw070e3mydgq63zq348v", Name: "SOUTHFRONT"},
+	} {
+		found := false
+		for _, a := range addrs {
+			found = found || a == want
+		}
+		if !found {
+			t.Fatalf("OFAC's addresses lack %+v: %+v", want, addrs)
+		}
+	}
+	if got, err := ParseOFACAddresses(fixture(t, "ofac_sdn.csv"), nil); err != nil || len(got) != 9 {
+		t.Fatalf("without the comments file: %d, %v; want the 9 SDN.CSV holds whole", len(got), err)
+	}
+	if _, err := ParseOFACAddresses([]byte("36,\"AEROCARIBBEAN AIRLINES\",-0- ,\"CUBA\",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- \r\n"), nil); !errors.Is(err, ErrNotTheList) {
+		t.Fatalf("an SDN file with no address: %v, want refused", err)
+	}
+}
+
+func TestAddressKey_EVMWhateverItsCaseOthersExactly(t *testing.T) {
+	if AddressKey("0x8589427373D6D84E98730D7795D8f6f8731FDA16") != AddressKey(" 0x8589427373d6d84e98730d7795d8f6f8731fda16") {
+		t.Fatal("an EVM address in another case is another address")
+	}
+	if AddressKey("3Gbs4rjcVUtQd8p3CiFUCxPLZwRqurezRZ") == AddressKey("3gbs4rjcvutqd8p3cifucxplzwrqurezrz") {
+		t.Fatal("a Bitcoin address in another case is the same address")
+	}
+}
+
+// Every row of mixers.csv says what it is and where that is published.
+func TestMixers_EveryRowIsCited(t *testing.T) {
+	ms, err := Mixers()
+	if err != nil || len(ms) < 90 {
+		t.Fatalf("mixers.csv: %d rows, %v", len(ms), err)
+	}
+	evm, seen := regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`), map[string]bool{}
+	rows := strings.Split(strings.TrimSpace(string(mixersCSV)), "\n")[1:]
+	for i, m := range ms {
+		f := strings.Split(rows[i], ",")
+		u, uerr := url.Parse(f[3])
+		_, derr := time.Parse(time.DateOnly, f[4])
+		if m.Name == "" || m.List != ListMixers || uerr != nil || u.Scheme != "https" || derr != nil || seen[AddressKey(m.Address)] ||
+			m.Asset == "ethereum" && !evm.MatchString(m.Address) || m.Asset != "ethereum" && m.Asset != "bitcoin" {
+			t.Fatalf("mixers.csv row %d: %q", i+2, rows[i])
+		}
+		seen[AddressKey(m.Address)] = true
+	}
+	if !seen[AddressKey("0x8589427373D6D84E98730D7795D8f6f8731FDA16")] {
+		t.Fatal("mixers.csv lacks Tornado Cash's contract")
 	}
 }
 

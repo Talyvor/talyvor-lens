@@ -69,14 +69,14 @@ type b487Payer struct {
 	pushes         b468Pushes
 }
 
-func newB487Payer(t *testing.T, pool *pgxpool.Pool, ws string, flagged b487Screening, travel partners.TravelRuleProvider) b487Payer {
+func newB487Payer(t *testing.T, pool *pgxpool.Pool, ws string, flagged screening.Providers, travel partners.TravelRuleProvider) b487Payer {
 	t.Helper()
 	return newB487PayerWith(t, pool, ws, flagged, travel, nil, nil)
 }
 
 // newB487PayerWith is newB487Payer reaching Circle at via(the fake's URL) when via is set, with payouts switched on
 // for earnings payouts when it is set.
-func newB487PayerWith(t *testing.T, pool *pgxpool.Pool, ws string, flagged b487Screening, travel partners.TravelRuleProvider,
+func newB487PayerWith(t *testing.T, pool *pgxpool.Pool, ws string, flagged screening.Providers, travel partners.TravelRuleProvider,
 	via func(string) string, payouts money.Payouts) b487Payer {
 	t.Helper()
 	ctx := context.Background()
@@ -171,7 +171,8 @@ func TestB487_AnAgentsUSDCPaymentIsScreenedAndCarriesTheTravelRule(t *testing.T)
 	const ws = "ws-b487-out"
 	const mixer, exchange = "0x00000000000000000000000000000000000B4870", "0x00000000000000000000000000000000000B4871"
 	travel := &partners.TestTravelRuleProvider{VASPs: map[string]string{strings.ToLower(exchange): "Example Exchange Ltd"}}
-	b := newB487Payer(t, pool, ws, b487Screening{strings.ToLower(mixer): partners.AddressMixer}, travel)
+	flagged := b487Screening{}
+	b := newB487Payer(t, pool, ws, flagged, travel)
 	store, f, walletRef := b.store, b.circle, b.walletRef
 	save := func(name, address string) economy.OutsidePayee { t.Helper(); return b.save(t, pool, ws, name, address) }
 	pay := func(payee economy.OutsidePayee, key string, minor int64) (economy.OutsidePayment, error) {
@@ -184,8 +185,11 @@ func TestB487_AnAgentsUSDCPaymentIsScreenedAndCarriesTheTravelRule(t *testing.T)
 		}
 	}
 
-	// A mixer's address is refused before anything is held or Circle is asked to sign.
-	if _, err := pay(save("Mixer", mixer), "mixer", 10_000000); !errors.As(err, new(*screening.Refusal)) || !errors.Is(err, screening.ErrBlocked) {
+	// A mixer's address is refused before anything is held or Circle is asked to sign — here a payee saved before its
+	// address was flagged (B48.55 refuses one flagged already when it is saved).
+	mixerPayee := save("Mixer", mixer)
+	flagged[strings.ToLower(mixer)] = partners.AddressMixer
+	if _, err := pay(mixerPayee, "mixer", 10_000000); !errors.As(err, new(*screening.Refusal)) || !errors.Is(err, screening.ErrBlocked) {
 		t.Fatalf("pay a mixer's address = %v, want refused by screening", err)
 	}
 	nothingMoved("mixer")
@@ -544,7 +548,8 @@ func TestB487_WithTheTravelRuleOffAnAddressIsScreenedAndPaid(t *testing.T) {
 	pool := agentRoutesDB(t)
 	const ws = "ws-b487-off"
 	const mixer = "0x00000000000000000000000000000000000B4879"
-	b := newB487Payer(t, pool, ws, b487Screening{strings.ToLower(mixer): partners.AddressMixer}, nil)
+	flagged := b487Screening{}
+	b := newB487Payer(t, pool, ws, flagged, nil)
 	_, own := b487Key(t)
 	if p, err := b.pay(ws, b.save(t, pool, ws, "My own wallet", own), "off", 1500_000000); err != nil || p.Status != economy.PaymentSent {
 		t.Fatalf("pay 1,500 USDC with the Travel Rule off = %+v, %v; want sent", p, err)
@@ -552,7 +557,9 @@ func TestB487_WithTheTravelRuleOffAnAddressIsScreenedAndPaid(t *testing.T) {
 	if got, want := b468Postings(t, pool, ws, "off"), "payment_out_hold agent -1500000000; payment_out_hold hold 1500000000"; got != want {
 		t.Fatalf("the payment posted %q, want %q", got, want)
 	}
-	if _, err := b.pay(ws, b.save(t, pool, ws, "Mixer", mixer), "off-mixer", 10_000000); !errors.Is(err, screening.ErrBlocked) {
+	mixerPayee := b.save(t, pool, ws, "Mixer", mixer) // saved before its address was flagged
+	flagged[strings.ToLower(mixer)] = partners.AddressMixer
+	if _, err := b.pay(ws, mixerPayee, "off-mixer", 10_000000); !errors.Is(err, screening.ErrBlocked) {
 		t.Fatalf("pay a mixer's address with the Travel Rule off = %v, want refused by screening", err)
 	}
 }

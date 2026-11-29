@@ -11,6 +11,7 @@ import (
 
 	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/passkey"
+	"github.com/talyvor/lens/internal/screening"
 )
 
 // money_payee_details.go — B41.112: CHANGING A SAVED PAYEE'S BANK DETAILS, LOCKED.
@@ -96,8 +97,8 @@ func (s *DualTokenStore) PayeeDetailsChallenge(ctx context.Context, workspaceID,
 
 // ChangeOutsidePayeeDetails changes payeeID's account details to in's, with an assertion by one of the workspace's
 // passkeys over PayeeDetailsChallenge's challenge for those details, which it spends. The name is checked afresh at the
-// new account's bank — a close match or no match needs confirming again — and every payment to the payee is held for
-// PayeeDetailsHold.
+// new account's bank — a close match or no match needs confirming again — a new crypto address is screened, and every
+// payment to the payee is held for PayeeDetailsHold.
 func (s *DualTokenStore) ChangeOutsidePayeeDetails(ctx context.Context, workspaceID, payeeID string, in OutsidePayee, a *passkey.Assertion) (OutsidePayee, error) {
 	if a == nil || a.DeviceID != "" {
 		return OutsidePayee{}, ErrPayeePasskey
@@ -115,6 +116,14 @@ func (s *DualTokenStore) ChangeOutsidePayeeDetails(ctx context.Context, workspac
 	}
 	if next, err = s.checkPayeeName(ctx, workspaceID, next); err != nil {
 		return OutsidePayee{}, err
+	}
+	if next.Address != "" { // B48.55: a new address is screened as a new payee's is
+		if s.payeeScreener == nil {
+			return OutsidePayee{}, fmt.Errorf("%w: no screener is set, so no address is saved", partners.ErrScreeningUnavailable)
+		}
+		if err := s.payeeScreener.ScreenPayee(ctx, workspaceID, payeeID, next.Address, CapabilityPaymentsOut); err != nil && !errors.Is(err, screening.ErrHeld) {
+			return OutsidePayee{}, err
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

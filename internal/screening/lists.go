@@ -8,6 +8,15 @@
 // OFSI's consolidated list, which the UK list replaced (its file was last updated on 3 June 2026), reads too: the UK
 // parser takes either file.
 //
+// B48.55: OFAC's SDN list also names the crypto addresses each designation holds ("Digital Currency Address - XBT
+// 1abc…" in an entry's remarks). SDN.CSV cuts an entry's remarks at 1,000 characters and carries on where it left off
+// in SDN_COMMENTS.CSV, so the two are read joined (ParseOFACAddresses): joined they give the same 1,065 addresses as
+// OFAC's sdn_advanced.xml (counted on 29 November 2026), read alone SDN.CSV loses more than half. They are kept in
+// screening_addresses with their asset and SDN entry, replaced with the names on each download, so their age is the
+// OFAC list's. Mixers whose addresses are public but are not on the SDN list — Tornado Cash's contracts, which OFAC
+// removed on 21 March 2025 — are kept in mixers.csv, each row with its source (Mixers). An address is compared as its
+// network does (AddressKey): an EVM address whatever its case, any other exactly.
+//
 // Names are compared normalised (Normalise). An exact match on a listed name or a good alias is a hit: the money does
 // not move and a compliance case is opened. A close match — a Jaro-Winkler similarity at or above
 // LENS_SCREENING_FUZZY_THRESHOLD, 0.9 until Nicolai sets it — or an exact match on a low-quality alias is held: a case
@@ -17,10 +26,12 @@ package screening
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +48,8 @@ import (
 const (
 	ListUK   = "UK"
 	ListOFAC = "OFAC"
+	// ListMixers is mixers.csv: mixers' addresses, kept in the repo (B48.55).
+	ListMixers = "MIXERS"
 )
 
 // The official public URLs each list is downloaded from.
@@ -44,6 +57,8 @@ const (
 	UKListURL  = "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.csv"
 	OFACSDNURL = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV"
 	OFACAltURL = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ALT.CSV"
+	// OFACCommentsURL is SDN_COMMENTS.CSV: the rest of each SDN entry's remarks that SDN.CSV cuts off (B48.55).
+	OFACCommentsURL = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_COMMENTS.CSV"
 )
 
 // Entry is one name on a list: a designated person's, entity's or ship's name, or one of its aliases.
@@ -56,11 +71,22 @@ type Entry struct {
 	Kind    string `json:"kind"` // individual, entity, ship, vessel or aircraft, as the list says
 }
 
-// Source is one list: where it is downloaded from and how its files read.
+// Address is one crypto address a list flags (B48.55).
+type Address struct {
+	List    string `json:"list"`
+	EntryID string `json:"entry_id"` // the list's own id for whom it belongs to; for a mixer, the service
+	Asset   string `json:"asset"`    // as the list names it: XBT, ETH, USDT… or, for a mixer, its network
+	Address string `json:"address"`  // as the list prints it
+	Name    string `json:"name"`     // whom it belongs to
+}
+
+// Source is one list: where it is downloaded from and how its files read. Addresses, when set, reads the crypto
+// addresses the same files carry; a file with none is not the list.
 type Source struct {
-	List  string
-	URLs  []string
-	Parse func(files [][]byte) (entries []Entry, published string, err error)
+	List      string
+	URLs      []string
+	Parse     func(files [][]byte) (entries []Entry, published string, err error)
+	Addresses func(files [][]byte) ([]Address, error)
 }
 
 // UKSource is the UK Sanctions List at url (UKListURL).
@@ -68,17 +94,99 @@ func UKSource(url string) Source {
 	return Source{List: ListUK, URLs: []string{url}, Parse: func(f [][]byte) ([]Entry, string, error) { return ParseUK(f[0]) }}
 }
 
-// OFACSource is OFAC's SDN list at sdnURL and its aliases at altURL (OFACSDNURL, OFACAltURL).
-func OFACSource(sdnURL, altURL string) Source {
-	return Source{List: ListOFAC, URLs: []string{sdnURL, altURL}, Parse: func(f [][]byte) ([]Entry, string, error) {
+// OFACSource is OFAC's SDN list at sdnURL, its aliases at altURL and the rest of its remarks at commentsURL
+// (OFACSDNURL, OFACAltURL, OFACCommentsURL).
+func OFACSource(sdnURL, altURL, commentsURL string) Source {
+	return Source{List: ListOFAC, URLs: []string{sdnURL, altURL, commentsURL}, Parse: func(f [][]byte) ([]Entry, string, error) {
 		e, err := ParseOFAC(f[0], f[1])
 		return e, "", err
-	}}
+	}, Addresses: func(f [][]byte) ([]Address, error) { return ParseOFACAddresses(f[0], f[2]) }}
 }
 
 // Sources are the lists Lens screens against, at their official URLs.
 func Sources() []Source {
-	return []Source{UKSource(UKListURL), OFACSource(OFACSDNURL, OFACAltURL)}
+	return []Source{UKSource(UKListURL), OFACSource(OFACSDNURL, OFACAltURL, OFACCommentsURL)}
+}
+
+// evmAddress is an address on Ethereum and the chains that share its addresses.
+var evmAddress = regexp.MustCompile(`^0[xX][0-9a-fA-F]{40}$`)
+
+// AddressKey is address as it is compared: an EVM address in lower case, as its case is only a checksum; any other —
+// Bitcoin's, Tron's, Monero's — exactly as written.
+func AddressKey(address string) string {
+	a := strings.TrimSpace(address)
+	if evmAddress.MatchString(a) {
+		return strings.ToLower(a)
+	}
+	return a
+}
+
+// digitalCurrencyAddress is how OFAC's remarks name one address: "Digital Currency Address - <asset> <address>".
+var digitalCurrencyAddress = regexp.MustCompile(`Digital Currency Address - ([A-Za-z0-9.]+) ([A-Za-z0-9]+)`)
+
+// ParseOFACAddresses reads the crypto addresses in OFAC's SDN.CSV remarks — its twelfth column — joined to the rest of
+// each entry's remarks in SDN_COMMENTS.CSV (ent_num, remarks): SDN.CSV cuts remarks at 1,000 characters, often in the
+// middle of an address's words. A file with no address is not the list.
+func ParseOFACAddresses(sdn, comments []byte) ([]Address, error) {
+	more := map[string]string{}
+	r := csvReader(comments)
+	for {
+		row, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: SDN comments: %v", ErrNotTheList, err)
+		}
+		if len(row) >= 2 {
+			id := strings.TrimSpace(row[0])
+			more[id] += row[1]
+		}
+	}
+	type key struct{ entry, address string }
+	seen := map[key]bool{}
+	var out []Address
+	r = csvReader(sdn)
+	for {
+		row, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: SDN: %v", ErrNotTheList, err)
+		}
+		if len(row) < 12 {
+			continue
+		}
+		id := strings.TrimSpace(row[0])
+		for _, m := range digitalCurrencyAddress.FindAllStringSubmatch(row[11]+more[id], -1) {
+			if k := (key{id, AddressKey(m[2])}); !seen[k] {
+				seen[k] = true
+				out = append(out, Address{List: ListOFAC, EntryID: id, Asset: m[1], Address: m[2], Name: strings.TrimSpace(row[1])})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: SDN holds no digital currency addresses", ErrNotTheList)
+	}
+	return out, nil
+}
+
+//go:embed mixers.csv
+var mixersCSV []byte
+
+// Mixers is mixers.csv: one row per address — its network, the service, the source that names it and the date it was
+// checked there.
+func Mixers() ([]Address, error) {
+	rows, err := csv.NewReader(bytes.NewReader(mixersCSV)).ReadAll()
+	if err != nil || len(rows) < 2 || strings.Join(rows[0], ",") != "network,address,service,source,checked" {
+		return nil, fmt.Errorf("screening: mixers.csv: %w %v", ErrNotTheList, err)
+	}
+	out := make([]Address, 0, len(rows)-1)
+	for _, row := range rows[1:] {
+		out = append(out, Address{List: ListMixers, EntryID: row[2], Asset: row[0], Address: row[1], Name: row[2]})
+	}
+	return out, nil
 }
 
 // ErrNotTheList: a file that does not read as the list it was downloaded as.
