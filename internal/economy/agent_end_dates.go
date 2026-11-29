@@ -115,7 +115,9 @@ func (s *DualTokenStore) setAgentEndsAt(ctx context.Context, tx pgx.Tx, workspac
 }
 
 // EndAgentsDue ends every agent whose end date is at or before at and that is not yet ended, and sweeps again any
-// ended agent a later refund left with a balance the sweep can move. It returns what it moved, an agent at a time.
+// ended agent a later refund left with a balance, or a currency account with a company account to go back to that still
+// holds something (live money stays until it may move, listed in end_left each pass). It returns what it moved, an agent
+// at a time.
 func (s *DualTokenStore) EndAgentsDue(ctx context.Context, at time.Time) ([]AgentEnd, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.workspace_id, a.id FROM agent_accounts a
 		WHERE a.ends_at <= $1 AND a.archived_at IS NULL AND (a.ended_at IS NULL
@@ -124,8 +126,8 @@ func (s *DualTokenStore) EndAgentsDue(ctx context.Context, at time.Time) ([]Agen
 		  OR EXISTS (SELECT 1 FROM money_accounts m JOIN money_account_balances mb ON mb.account_id = m.id
 		    JOIN money_accounts c ON c.workspace_id = m.workspace_id AND c.currency = m.currency AND c.purpose = 'company' AND c.status = 'open'
 		    WHERE m.workspace_id = a.workspace_id AND m.agent_id = a.id AND m.purpose = 'agent' AND m.status = 'open'
-		      AND mb.funding = $2 AND mb.balance_minor > 0))
-		ORDER BY a.ends_at, a.id`, at, FundingTest)
+		      AND mb.balance_minor > 0))
+		ORDER BY a.ends_at, a.id`, at)
 	if err != nil {
 		return nil, fmt.Errorf("economy: agents due to end: %w", err)
 	}
@@ -223,7 +225,9 @@ func (s *DualTokenStore) sweepAgentAccountsAtEnd(ctx context.Context, end *Agent
 		return fmt.Errorf("economy: end agent accounts: %w", err)
 	}
 	for _, h := range held {
-		key := fmt.Sprintf("end:%d:%d", end.EndsAt.Unix(), at.UnixNano())
+		// MoveAgentMoney's key holds the accounts; the funding is in it here, so a test and a live balance in one
+		// account are two entries, never a replay of each other.
+		key := fmt.Sprintf("end:%d:%s:%d", end.EndsAt.Unix(), h.Funding, at.UnixNano())
 		f, err := s.MoveAgentMoney(ctx, end.WorkspaceID, h.AccountID, ToCompany, h.AmountMinor, h.Funding, key, "its end date")
 		if err != nil {
 			h.Why = err.Error()
