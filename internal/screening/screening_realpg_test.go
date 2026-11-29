@@ -427,7 +427,9 @@ func nameListStore(t *testing.T) (*pgxpool.Pool, *screening.Store, *screening.Sc
 	for _, r := range rows[1:] {
 		if r[1] != "" && !seen[r[1]] {
 			seen[r[1]] = true
-			entries = append(entries, screening.Entry{List: screening.ListOFAC, EntryID: fmt.Sprint(len(entries) + 1), Name: r[1], Kind: "individual"})
+			weak := r[2] == "weak"
+			entries = append(entries, screening.Entry{List: screening.ListOFAC, EntryID: fmt.Sprint(len(entries) + 1), Name: r[1],
+				Alias: weak, Weak: weak, Kind: "individual"})
 		}
 	}
 	pool := screeningPool(t)
@@ -453,14 +455,14 @@ func TestPayee_TheNameListIsHeldAndClearedWordByWord(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = screener.ScreenPayee(ctx, "ws-b30152", fmt.Sprint("payee-", i), r[0], economy.CapabilityPaymentsOut)
-		switch r[2] {
+		switch r[3] {
 		case "held":
 			if !errors.Is(err, screening.ErrHeld) || len(ms) == 0 || ms[0].Listed != r[1] {
-				t.Errorf("%s: %v, matches %+v; want held against %s (%s)", r[0], err, ms, r[1], r[3])
+				t.Errorf("%s: %v, matches %+v; want held against %s (%s)", r[0], err, ms, r[1], r[4])
 			}
 		case "clear":
 			if err != nil || len(ms) != 0 {
-				t.Errorf("%s: %v, matches %+v; want clear (%s)", r[0], err, ms, r[3])
+				t.Errorf("%s: %v, matches %+v; want clear (%s)", r[0], err, ms, r[4])
 			}
 		}
 	}
