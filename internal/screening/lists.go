@@ -123,8 +123,15 @@ func AddressKey(address string) string {
 	return a
 }
 
-// bech32Charset is BIP 173's data alphabet; a character's index is its 5-bit value.
-const bech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+// bech32Values is BIP 173's data alphabet, "qpzry9x8gf2tvdw0s3jn54khce6mua7l": each character's 5-bit value plus one,
+// so 0 is a character outside it.
+var bech32Values = func() (m [128]byte) {
+	const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+	for v := byte(0); v < 32; v++ {
+		m[charset[v]] = v + 1
+	}
+	return m
+}()
 
 // isBech32 reports whether s is a valid bech32 (BIP 173) or bech32m (BIP 350) string: at most 90 characters, all in
 // one case, a human-readable part of printable ASCII, the last "1", then at least six data characters whose checksum
@@ -159,11 +166,10 @@ func isBech32(s string) bool {
 		step(s[i] & 31)
 	}
 	for i := sep + 1; i < len(s); i++ {
-		v := strings.IndexByte(bech32Charset, s[i])
-		if v < 0 {
+		if s[i] >= 128 || bech32Values[s[i]] == 0 {
 			return false
 		}
-		step(byte(v))
+		step(bech32Values[s[i]] - 1)
 	}
 	return chk == 1 || chk == 0x2bc830a3
 }
