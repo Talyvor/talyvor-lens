@@ -18,10 +18,11 @@
 // network does (AddressKey): an EVM or bech32 address whatever its case, any other exactly.
 //
 // Names are compared normalised (Normalise). An exact match on a listed name or a good alias is a hit: the money does
-// not move and a compliance case is opened. A close match — a Jaro-Winkler similarity at or above
-// LENS_SCREENING_FUZZY_THRESHOLD, 0.9 until Nicolai sets it — or an exact match on a low-quality alias is held: a case
-// is opened for an operator to release or refuse, and the money waits. partners.TestScreeningProvider screens against
-// these lists; the Screener asks the provider and opens the cases.
+// not move and a compliance case is opened. A close match — word by word, every word of the shorter of the two names
+// close to one of the longer's, each at a Jaro-Winkler similarity at or above LENS_SCREENING_FUZZY_THRESHOLD, and at
+// least two words matched (Closeness, B30.152) — or an exact match on a low-quality alias is held: a case is opened for an operator to release or refuse,
+// and the money waits. partners.TestScreeningProvider screens against these lists; the Screener asks the provider and
+// opens the cases.
 package screening
 
 import (
@@ -422,7 +423,8 @@ func Normalise(name string) string {
 	return strings.Join(words, " ")
 }
 
-// similarity is the Jaro-Winkler similarity of two normalised names, in basis points: 10,000 is the same name.
+// similarity is the Jaro-Winkler similarity of two words of normalised names, in basis points: 10,000 is the same
+// word. Closeness scores a name with it word by word.
 func similarity(a, b string) int {
 	if a == b {
 		return 10_000
@@ -474,6 +476,144 @@ func similarity(a, b string) int {
 		bps = 9_999
 	}
 	return bps
+}
+
+// DefaultFuzzyThreshold is LENS_SCREENING_FUZZY_THRESHOLD until Nicolai sets it: the per-word similarity at which a
+// name is held (B30.152). testdata/name_matches.csv sets it, and TestCloseness_TheNameListHoldsAndClears fails when
+// either side of that list breaks. Scored word by word, each respelling of a listed name on the list scores at least
+// 0.8933 (Andrei Gusun against GUZUN, Andrei: GUSUN to GUZUN), each listed name written with a middle name or
+// patronymic left out at least 0.9333 (Ramzan Kadirov against KADYROV, Ramzan Akhmatovich: KADIROV to KADYROV), and
+// each ordinary name that shares only a first name with a listed one at most 0.8756 (Andrei Guzman: GUZMAN to GUZUN).
+// 0.89 holds every respelling and clears every ordinary name; 0.90, the line the whole-name score used, lets Andrei
+// Gusun through. The two sides are 0.0177 apart, so no threshold separates every respelling from every neighbour for
+// ever: a name the list did not foresee is decided by an operator, who releases a held or blocked case with step-up
+// and an audit row (Screener.Decide). Matching the shorter name's words holds some ordinary names too, a patronymic
+// read as a surname the commonest (Igor Ivanov against SECHIN, Igor Ivanovich, 0.9333): an operator clears those.
+const DefaultFuzzyThreshold = 0.89
+
+// Closeness is how close the normalised name screened is to a normalised listed one, word by word (B30.152), in basis
+// points: 0 when it is not close at thresholdBPS, otherwise the similarity of its weakest matched word, at most 9,999
+// (only the same normalised name is exact). weak says the listed name is a low-quality alias. A name is close when:
+//
+//   - every word of the shorter of the two names (fewer words; either, when they have as many) has a word of the longer
+//     at least thresholdBPS similar — its initials (one-letter words) excepted, as a name is often written without
+//     them — and at least two words of the longer are matched, or the two names are one word each. So a listed name
+//     written with a middle name or patronymic left out is still held (Igor Sechin against SECHIN, Igor Ivanovich, the
+//     commonest way a listed name is written), a word added is still held ("AA ENERGY FZCO (DUBAI)" against AA ENERGY
+//     FZCO), and a first name shared with a listed person counts for nothing on its own (Andrei Gogu against GUZUN,
+//     Andrei); or
+//   - the listed name is one word of six letters or more, not a low-quality alias, found exactly as a word of the name
+//     screened ("Rosneft Trading" against ROSNEFT). A shorter one-word name, or a one-word low-quality alias such as
+//     MOHAMMED, is too common a word to hold every name it appears in; an exact match on it alone is still held.
+//
+// Two words run together on either side are one word of the other when they are exactly it ("ALQAIDA" is AL QAIDA,
+// "Abu Bakr" is ABUBAKR) and count as two words matched; a pair joined and respelt at once is left to the operator, as
+// scoring two words joined as one close word is the whole-name score again.
+//
+// The whole name scored as one string, as it was until B30.152, let a shared first name carry most of the score: it
+// held Andrei Gogu, Andrei Rusu and 8 of 18 such names against GUZUN, Andrei and GURZHY, Andrei.
+func Closeness(name, listed string, weak bool, thresholdBPS int) int {
+	return newScreened(name).closeness(strings.Fields(listed), weak, thresholdBPS)
+}
+
+// screened is a normalised name being screened: its words, and the set of them.
+type screened struct {
+	words []string
+	set   map[string]bool
+}
+
+func newScreened(norm string) screened {
+	s := screened{words: strings.Fields(norm), set: map[string]bool{}}
+	for _, w := range s.words {
+		s.set[w] = true
+	}
+	return s
+}
+
+// minExactWord is the fewest letters a one-word listed name has for a name to be held on that word alone (Closeness).
+const minExactWord = 6
+
+func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
+	if len(s.words) == 0 || len(listed) == 0 {
+		return 0
+	}
+	if len(listed) == 1 && !weak && utf8.RuneCountInString(listed[0]) >= minExactWord && s.set[listed[0]] {
+		return 9_999
+	}
+	// cover is the weakest similarity of a's words each matched to a word of b — closely, exactly as two of b's run
+	// together, or run together with another of a's exactly as one of b's — or 0 when one is not matched, or when fewer
+	// than two words are matched and a and b are not one word each. Two of a's words run together as one of b's count
+	// as two words matched, as two of b's run together as one of a's do.
+	cover := func(a, b []string) int {
+		initials := slices.ContainsFunc(a, func(w string) bool { return len(w) > 1 })
+		score, words, joins, done, hit := 9_999, 0, 0, make([]bool, len(a)), map[int]bool{}
+		for i, w := range a {
+			if done[i] || initials && len(w) == 1 {
+				continue
+			}
+			words++
+			if j, k := joinedIn(w, b); j >= 0 {
+				done[i], hit[j], hit[k] = true, true, true
+				continue
+			}
+			if j, sc := closest(w, b, thresholdBPS); j >= 0 {
+				done[i], hit[j], score = true, true, min(score, sc)
+				continue
+			}
+			for j, v := range a {
+				if j == i {
+					continue
+				}
+				if k := max(slices.Index(b, w+v), slices.Index(b, v+w)); k >= 0 {
+					done[i], done[j], hit[k], joins = true, true, true, joins+1
+					break
+				}
+			}
+			if !done[i] {
+				return 0
+			}
+		}
+		if len(hit)+joins < 2 && (words != 1 || len(b) != 1) {
+			return 0
+		}
+		return score
+	}
+	score := 0
+	if len(s.words) <= len(listed) {
+		score = cover(s.words, listed)
+	}
+	if len(listed) <= len(s.words) {
+		score = max(score, cover(listed, s.words))
+	}
+	return score
+}
+
+// closest is the place in ws of w's closest word and its similarity, or -1 when none is at least thresholdBPS similar.
+func closest(w string, ws []string, thresholdBPS int) (int, int) {
+	at, b := -1, 0
+	for j, x := range ws {
+		if couldReach(len(w), len(x), thresholdBPS) {
+			if sc := similarity(w, x); sc > b {
+				at, b = j, sc
+			}
+		}
+	}
+	if b < thresholdBPS {
+		return -1, 0
+	}
+	return at, b
+}
+
+// joinedIn is the places in ws of two words that run together are w, or -1, -1.
+func joinedIn(w string, ws []string) (int, int) {
+	for j, x := range ws {
+		for k, y := range ws {
+			if j != k && len(x)+len(y) == len(w) && strings.HasPrefix(w, x) && strings.HasSuffix(w, y) {
+				return j, k
+			}
+		}
+	}
+	return -1, -1
 }
 
 // couldReach says whether two names of these lengths could be thresholdBPS similar: Jaro-Winkler is at most

@@ -29,6 +29,7 @@ import (
 	"github.com/talyvor/lens/internal/poolroyalty"
 	"github.com/talyvor/lens/internal/povi"
 	"github.com/talyvor/lens/internal/ratelimit"
+	"github.com/talyvor/lens/internal/screening"
 	"github.com/talyvor/lens/internal/tare/kompress"
 	"github.com/talyvor/lens/internal/tenant"
 	"github.com/talyvor/lens/internal/workspace"
@@ -125,6 +126,7 @@ var shipped = map[string]recorded{
 	"poolroyalty.DefaultRoyaltyShare":             {poolroyalty.DefaultRoyaltyShare, 0.5, "revenue split"},
 	"povi.DefaultTraceTTL":                        {povi.DefaultTraceTTL, 30 * time.Minute, "POVI trace TTL"},
 	"ratelimit.DefaultBurstMultiplier":            {ratelimit.DefaultBurstMultiplier, 1.5, "burst multiplier"},
+	"screening.DefaultFuzzyThreshold":             {screening.DefaultFuzzyThreshold, 0.89, "sanctions close-match line, per word (B30.152)"},
 	"tenant.DefaultRetentionDays":                 {tenant.DefaultRetentionDays, 90, "data retention"},
 	"phonesignin.DefaultTextsPerAddressHour":      {phonesignin.DefaultTextsPerAddressHour, 5, "texted sign-in codes one address may ask for in an hour, until Nicolai sets it"},
 	"workspace.DefaultCompressionPolicy":          {workspace.DefaultCompressionPolicy, workspace.CompressionDisabled, "compression default"},

@@ -660,9 +660,10 @@ type Config struct {
 	TwilioAPIKeySID           string
 	TwilioAPIKeySecret        string
 	TwilioMessagingServiceSID string
-	// ScreeningFuzzyThreshold is how similar a name must be to one on a sanctions list for its payee or payment to be
-	// held for an operator (B30.6), above 0 and at most 1. Env: LENS_SCREENING_FUZZY_THRESHOLD, which Nicolai sets;
-	// until he does, 0.9.
+	// ScreeningFuzzyThreshold is how similar each word of the shorter of a listed name and a payee's or payment's name
+	// must be to a word of the longer for it to be held for an operator (B30.6, word by word since B30.152), above 0 and at most 1. Env:
+	// LENS_SCREENING_FUZZY_THRESHOLD, which Nicolai sets; until he does, 0.89, screening.DefaultFuzzyThreshold, which
+	// internal/screening/testdata/name_matches.csv sets.
 	ScreeningFuzzyThreshold float64
 	// ScreeningMaxAge is how long ago a sanctions list may have last downloaded before every payment in or out is held
 	// for an operator (B37.4). Env: LENS_SCREENING_MAX_AGE_HOURS, whole hours, which Nicolai sets; until he does, 48.
@@ -2202,7 +2203,7 @@ func Load() (*Config, error) {
 	c.TwilioAccountSID, c.TwilioAPIKeySID = os.Getenv("LENS_TWILIO_ACCOUNT_SID"), os.Getenv("LENS_TWILIO_API_KEY_SID")
 	c.TwilioAPIKeySecret, c.TwilioMessagingServiceSID = os.Getenv("LENS_TWILIO_API_KEY_SECRET"), os.Getenv("LENS_TWILIO_MESSAGING_SERVICE_SID")
 	// B30.6 — the similarity to a listed name at which a payee or payment is held. A malformed value is refused.
-	c.ScreeningFuzzyThreshold = 0.9
+	c.ScreeningFuzzyThreshold = 0.89
 	if v := os.Getenv("LENS_SCREENING_FUZZY_THRESHOLD"); v != "" {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil || !(f > 0 && f <= 1) {

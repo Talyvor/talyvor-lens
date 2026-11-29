@@ -1,6 +1,7 @@
 package screening
 
 import (
+	"encoding/csv"
 	"errors"
 	"net/url"
 	"os"
@@ -180,4 +181,65 @@ func TestNormaliseAndSimilarity(t *testing.T) {
 			t.Fatalf("similarity(%s, %s) = %d, want %d", c.a, c.b, got, c.bps)
 		}
 	}
+}
+
+// nameList is testdata/name_matches.csv (B30.152): each name, the listed name it is screened against, whether that
+// listed name is a low-quality alias, and whether the name is held or clears. A name that clears, its listed name left
+// empty, clears against every listed name in the file.
+type nameRow struct {
+	name, listed string
+	weak         bool
+	want, why    string
+}
+
+func nameList(t *testing.T) (rows []nameRow, listed []nameRow) {
+	t.Helper()
+	all, err := csv.NewReader(strings.NewReader(string(fixture(t, "name_matches.csv")))).ReadAll()
+	if err != nil || len(all) < 2 || strings.Join(all[0], ",") != "name,listed,weak,want,why" {
+		t.Fatalf("name_matches.csv: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range all[1:] {
+		row := nameRow{r[0], r[1], r[2] == "weak", r[3], r[4]}
+		rows = append(rows, row)
+		if r[1] != "" && !seen[r[1]] {
+			seen[r[1]] = true
+			listed = append(listed, row)
+		}
+	}
+	return rows, listed
+}
+
+// B30.152 — DONE: at DefaultFuzzyThreshold every respelling on the name list, and every listed name written with one of
+// its names left out, is held against its listed name, and every ordinary name clears against every listed name; the
+// whole-name score held Andrei Gogu.
+func TestCloseness_TheNameListHoldsAndClears(t *testing.T) {
+	bps := NewStore(nil, nil, DefaultFuzzyThreshold, 0).ThresholdBPS()
+	rows, listed := nameList(t)
+	held, cleared := 0, 0
+	for _, r := range rows {
+		switch r.want {
+		case "held":
+			if got := closenessOf(r.name, r.listed, r.weak, bps); got < bps || got > 9_999 {
+				t.Errorf("%s against %s scores %d, want held (%s)", r.name, r.listed, got, r.why)
+			}
+			held++
+		case "clear":
+			for _, l := range listed {
+				if got := closenessOf(r.name, l.listed, l.weak, bps); got != 0 {
+					t.Errorf("%s against %s scores %d, want clear (%s)", r.name, l.listed, got, r.why)
+				}
+			}
+			cleared++
+		default:
+			t.Fatalf("%s: want %q", r.name, r.want)
+		}
+	}
+	if held < 18 || cleared < 23 {
+		t.Fatalf("the list holds %d names and clears %d", held, cleared)
+	}
+}
+
+func closenessOf(name, listed string, weak bool, bps int) int {
+	return Closeness(Normalise(name), Normalise(listed), weak, bps)
 }

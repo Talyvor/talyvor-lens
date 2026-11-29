@@ -41,7 +41,7 @@ func (f *fakeScreening) Decide(_ context.Context, id string, release bool, by, n
 	switch {
 	case !ok:
 		return screening.Case{}, screening.ErrCaseNotFound
-	case c.Status != screening.CaseHeld:
+	case c.Status != screening.CaseHeld && (c.Status != screening.CaseBlocked || !release):
 		return screening.Case{}, screening.ErrCaseDecided
 	}
 	c.Status, c.DecidedBy, c.DecisionNote = screening.CaseRefused, by, note
@@ -87,8 +87,8 @@ func TestScreeningHandlers_TheOperatorSeesTheListsAndDecidesAHeldCase(t *testing
 	if code != http.StatusOK || c["status"] != screening.CaseReleased || c["decided_by"] != "nicolai" || c["decision_note"] != "a different person" {
 		t.Fatalf("release: %d %v", code, out)
 	}
-	if code, _ := do(http.MethodPost, "/v1/admin/screening/cases/cc_blocked/release", ""); code != http.StatusConflict {
-		t.Fatalf("releasing a blocked case: %d", code)
+	if code, _ := do(http.MethodPost, "/v1/admin/screening/cases/cc_blocked/refuse", ""); code != http.StatusConflict {
+		t.Fatalf("refusing a blocked case: %d", code)
 	}
 	if code, _ := do(http.MethodPost, "/v1/admin/screening/cases/cc_none/refuse", ""); code != http.StatusNotFound {
 		t.Fatalf("refusing no case: %d", code)
