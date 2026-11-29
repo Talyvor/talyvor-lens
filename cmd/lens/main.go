@@ -2081,7 +2081,8 @@ func run() error {
 	dualToken.SetLabelRails(billing.CardPayments(cfg.BillingEnabled, cfg.StripeSecretKey), partnerRegistry)
 	// B30.6 — every payee and every payment in or out through a partner is screened against the UK Sanctions List and
 	// OFAC's SDN list, downloaded at start and each day; the Test screening provider screens against them, and a match
-	// opens a compliance case the operator sees at /v1/admin/screening.
+	// opens a compliance case the operator sees at /v1/admin/screening. B48.55 — with OFAC's crypto addresses, read from
+	// the same download, and the mixers' in internal/screening/mixers.csv.
 	screeningLists := screening.NewStore(pool, screening.Sources(), cfg.ScreeningFuzzyThreshold, cfg.ScreeningMaxAge)
 	partnerRegistry.UseScreeningList(screeningLists)
 	// B37.5 — every call through a partner rail leaves one audit row in partner_calls.

@@ -20,7 +20,8 @@ func TestB3033_ACompanyPaysAnApprovedUSDCAddressFromItsOwnAccountAndNeverAnUnlis
 	confirmedAccounts(t, pool, ws) // B61.52
 	const sanctioned = "0x00000000000000000000000000000000000bad02"
 	reg := partners.NewRegistry(nil)
-	screener := screening.NewScreener(pool, b487Screening{sanctioned: partners.AddressSanctioned})
+	flagged := b487Screening{}
+	screener := screening.NewScreener(pool, flagged)
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	store.SetAccountPartners(reg)
 	store.SetPayeeScreener(screener)
@@ -77,7 +78,9 @@ func TestB3033_ACompanyPaysAnApprovedUSDCAddressFromItsOwnAccountAndNeverAnUnlis
 		t.Errorf("the unlisted payment posted %q, want nothing", got)
 	}
 
-	if _, err := pay(save("Eve", sanctioned, true), "sanctioned"); err == nil {
+	eve := save("Eve", sanctioned, true) // saved before its address was flagged: B48.55 refuses one flagged already
+	flagged[sanctioned] = partners.AddressSanctioned
+	if _, err := pay(eve, "sanctioned"); err == nil {
 		t.Fatal("paid a sanctioned address, want refused")
 	}
 	if got := b468Postings(t, pool, ws, "sanctioned"); got != "" {

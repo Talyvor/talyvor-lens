@@ -111,7 +111,7 @@ func (s *listServer) set(path, state string) {
 
 func (s *listServer) store(pool *pgxpool.Pool) *screening.Store {
 	return screening.NewStore(pool, []screening.Source{screening.UKSource(s.URL + "/uk.csv"),
-		screening.OFACSource(s.URL+"/ofac_sdn.csv", s.URL+"/ofac_alt.csv")}, 0.9, 48*time.Hour)
+		screening.OFACSource(s.URL+"/ofac_sdn.csv", s.URL+"/ofac_alt.csv", s.URL+"/ofac_comments.csv")}, 0.9, 48*time.Hour)
 }
 
 func listByName(t *testing.T, store *screening.Store) map[string]screening.ListStatus {
@@ -155,7 +155,7 @@ func TestRefresh_AFailedDownloadKeepsTheListAlreadyLoaded(t *testing.T) {
 	}
 	lists := listByName(t, store)
 	if uk, ofac := lists[screening.ListUK], lists[screening.ListOFAC]; uk.Entries != 14 || uk.Stale || uk.Published != "08-Oct-2026" ||
-		ofac.Entries != 6 || ofac.Stale || uk.LoadedAt == nil {
+		ofac.Entries != 7 || ofac.Addresses != 10 || ofac.Stale || uk.LoadedAt == nil {
 		t.Fatalf("loaded: %+v", lists)
 	}
 	exactly(t, store, "Banco Nacional de Cuba", screening.ListOFAC, "306")
@@ -173,11 +173,11 @@ func TestRefresh_AFailedDownloadKeepsTheListAlreadyLoaded(t *testing.T) {
 	if !uk.Stale || !strings.Contains(uk.LastError, "503") || uk.Entries != 14 || !uk.LoadedAt.Equal(loadedAt) || uk.FailedAt == nil {
 		t.Fatalf("UK after a failed download: %+v", uk)
 	}
-	if !ofac.Stale || !strings.Contains(ofac.LastError, "not the list") || ofac.Entries != 6 {
+	if !ofac.Stale || !strings.Contains(ofac.LastError, "not the list") || ofac.Entries != 7 {
 		t.Fatalf("OFAC after a broken file: %+v", ofac)
 	}
 	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screening_entries`).Scan(&rows); err != nil || rows != 20 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screening_entries`).Scan(&rows); err != nil || rows != 21 {
 		t.Fatalf("%d entries kept, %v", rows, err)
 	}
 	exactly(t, store, "ANWARI, Muhammad Taher", screening.ListUK, "AFG0009")

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/talyvor/lens/internal/money/smartaccount"
+	"github.com/talyvor/lens/internal/partners"
 )
 
 // crypto_address_book.go — B48.49: the crypto addresses a workspace's owner saved and named. An agent's send may name
@@ -68,7 +69,8 @@ func scanCryptoAddress(row pgx.Row) (CryptoAddress, error) {
 	return a, nil
 }
 
-// SaveCryptoAddress saves address under name for workspaceID, or renames it when it is saved already.
+// SaveCryptoAddress saves address under name for workspaceID, or renames it when it is saved already, once it is
+// screened.
 func (s *DualTokenStore) SaveCryptoAddress(ctx context.Context, workspaceID, by, name, address string) (CryptoAddress, error) {
 	name, err := cryptoAddressName(name)
 	if err != nil {
@@ -77,6 +79,13 @@ func (s *DualTokenStore) SaveCryptoAddress(ctx context.Context, workspaceID, by,
 	addr := smartaccount.Checksum(strings.TrimSpace(address))
 	if addr == "" {
 		return CryptoAddress{}, fmt.Errorf("%w: a 0x address", ErrCryptoAddress)
+	}
+	// B48.55: an address on a sanctions or mixer list is refused, with a compliance case, and nothing is saved.
+	if s.payeeScreener == nil {
+		return CryptoAddress{}, fmt.Errorf("%w: no screener is set, so no address is saved", partners.ErrScreeningUnavailable)
+	}
+	if err := s.payeeScreener.ScreenPayee(ctx, workspaceID, "crypto_address:"+strings.ToLower(addr), addr, CapabilityStablecoins); err != nil {
+		return CryptoAddress{}, err
 	}
 	a, err := scanCryptoAddress(s.pool.QueryRow(ctx, `INSERT INTO workspace_crypto_addresses (id, workspace_id, name, address, saved_by)
 		VALUES ($1, $2, $3, $4, $5)
