@@ -1,6 +1,9 @@
 package partners
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // ServiceTextMessages sends the texted code a person joins and signs in with (B61.22). Not in Services: it moves
 // no money, so it has no rail.
@@ -37,4 +40,28 @@ func (r *Registry) TextMessages() TextSender {
 		return adapter.(TextSender)
 	}
 	return SandboxTextSender{}
+}
+
+// DramaNumber is whether phone is in the range Ofcom keeps for drama, +447700900000 to +447700900999: no one holds
+// those numbers, so the nightly testers sign up with them and read the code from the screen (B61.31).
+func DramaNumber(phone string) bool {
+	rest, ok := strings.CutPrefix(phone, "+447700900")
+	if !ok || len(rest) != 3 {
+		return false
+	}
+	for _, c := range rest {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// TextSenderFor is the sender for phone: the Sandbox sender for a drama number, whatever sender is set, so it never
+// counts live; sender otherwise.
+func TextSenderFor(sender TextSender, phone string) TextSender {
+	if DramaNumber(phone) {
+		return SandboxTextSender{}
+	}
+	return sender
 }

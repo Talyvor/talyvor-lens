@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/phonesignin"
 )
 
@@ -211,6 +212,9 @@ func writePhoneRefusal(w http.ResponseWriter, status int, reason, message string
 // confirms a number only to be sent back at the passcode.
 const passcodeUnavailableStart = "Sign-up by phone isn't ready yet. Try again soon."
 
+// textRefusedStart is the door's answer when the text sender refuses a number (B61.31).
+const textRefusedStart = "This number cannot get texts. Try again shortly."
+
 func phoneStart(w http.ResponseWriter, req *http.Request, s phoneSignIn) {
 	if !s.PasscodesReady() {
 		writePhoneRefusal(w, http.StatusServiceUnavailable, "passcode_unavailable", passcodeUnavailableStart)
@@ -243,6 +247,10 @@ func phoneStart(w http.ResponseWriter, req *http.Request, s phoneSignIn) {
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
 		writeJSONOK(w, http.StatusTooManyRequests, map[string]string{"error": "Too many codes asked for. Try again at " +
 			limit.RetryAt.UTC().Format(time.RFC3339) + ".", "reason": "limited", "retry_at": limit.RetryAt.UTC().Format(time.RFC3339)})
+		return
+	case errors.Is(err, partners.ErrTextRefused):
+		// B61.31 — the text sender would not carry it: Lens's own words, never the supplier's.
+		writePhoneRefusal(w, http.StatusServiceUnavailable, "text_refused", textRefusedStart)
 		return
 	case err != nil:
 		writeJSONErr(w, http.StatusServiceUnavailable, "the code could not be sent; try again")

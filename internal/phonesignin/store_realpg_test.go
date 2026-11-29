@@ -302,7 +302,7 @@ func TestPhoneDoorCodeNeverStoredPlain(t *testing.T) {
 func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 	ctx := context.Background()
 	d := newDoor(t, phoneDB(t))
-	const phone = "+447700900109"
+	const phone = "+447700958109"
 	st, _ := d.Start(ctx, phone, "203.0.113.9")
 	sandboxCode := st.SandboxCode
 	fin, _ := d.Finish(ctx, phone, sandboxCode, "203.0.113.9")
@@ -324,7 +324,7 @@ func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 		t.Fatalf("a Sandbox ticket under a real sender: %v, want ErrTicket", err)
 	}
 	d.later(time.Minute)
-	sandboxPending, _ := d.Start(ctx, "+447700900110", "203.0.113.9")
+	sandboxPending, _ := d.Start(ctx, "+447700958110", "203.0.113.9")
 	_ = sandboxPending // sent by the real stand-in, so no code comes back
 	if sandboxPending.SandboxCode != "" {
 		t.Fatal("a real sender's code must never come back in the answer")
@@ -361,7 +361,7 @@ func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 func TestPhoneDoorSandboxCodeEndsUnderRealSender(t *testing.T) {
 	ctx := context.Background()
 	d := newDoor(t, phoneDB(t))
-	const phone = "+447700900111"
+	const phone = "+447700958111"
 	st, _ := d.Start(ctx, phone, "203.0.113.11")
 	d.sender = &recordingSender{}
 	if _, err := d.Finish(ctx, phone, st.SandboxCode, "203.0.113.11"); !errors.Is(err, ErrNoCode) {
@@ -404,5 +404,38 @@ func TestPhoneDoorTwoPeopleCannotHoldOneNumber(t *testing.T) {
 	c, err := d.Counts(ctx)
 	if err != nil || c.People != 1 || c.JoinedLastDay != 1 || c.RefusedLastDay != 2 {
 		t.Fatalf("counts: %+v %v", c, err)
+	}
+}
+
+// refusingSender is a real sender that will not carry the text.
+type refusingSender struct{}
+
+func (refusingSender) Name() string  { return "real-stand-in" }
+func (refusingSender) Sandbox() bool { return false }
+func (refusingSender) SendCode(context.Context, string, string) error {
+	return &partners.TextRefusedError{Status: 400, Code: 21408}
+}
+
+// B61.31 — a text the sender refused still counts against the limits, so a refused or lost send cannot be asked for
+// again and again, and its code is ended.
+func TestPhoneDoorRefusedTextCountsAgainstLimits(t *testing.T) {
+	ctx := context.Background()
+	d := newDoor(t, phoneDB(t))
+	d.sender = refusingSender{}
+	const phone = "+447700958105"
+	if _, err := d.Start(ctx, phone, "203.0.113.5"); !errors.Is(err, partners.ErrTextRefused) {
+		t.Fatalf("a refused text: %v, want ErrTextRefused", err)
+	}
+	var limit *LimitError
+	if _, err := d.Start(ctx, phone, "203.0.113.5"); !errors.As(err, &limit) {
+		t.Fatalf("asked again inside 30 seconds after a refusal: %v, want a limit", err)
+	}
+	var open int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM phone_checks WHERE phone = $1 AND ended_at IS NULL`, phone).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("a refused text's check is still open: %d (%v)", open, err)
+	}
+	var refused int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM phone_signin_events WHERE event = 'refused' AND detail LIKE '%sender refused%'`).Scan(&refused); err != nil || refused != 1 {
+		t.Fatalf("the refusal is audited: %d rows (%v), want 1", refused, err)
 	}
 }

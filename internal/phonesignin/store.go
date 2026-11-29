@@ -218,7 +218,7 @@ func limitFor(ctx context.Context, tx pgx.Tx, byAddress bool, value string, now 
 
 // Start texts a new code to phone (E.164, from NormalisePhone), asked from address. It ends any code sent before.
 func (s *Store) Start(ctx context.Context, phone, address string) (Started, error) {
-	sender := s.Sender()
+	sender := s.senderFor(phone)
 	now := s.now()
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -269,7 +269,19 @@ func (s *Store) Start(ctx context.Context, phone, address string) (Started, erro
 	if err := audit(ctx, tx, phone, address, "started", "sender "+sender.Name()); err != nil {
 		return Started{}, err
 	}
+	// B61.31 — a real text costs money: once asked for, the send and its row finish even if the caller goes, and a
+	// send that fails is kept, ended, so it counts against the limits like one that went.
+	ctx = context.WithoutCancel(ctx)
 	if err := sender.SendCode(ctx, phone, code); err != nil {
+		if _, uerr := tx.Exec(ctx, `UPDATE phone_checks SET ended_at = $2 WHERE phone = $1 AND ended_at IS NULL`, phone, now); uerr != nil {
+			return Started{}, uerr
+		}
+		if aerr := audit(ctx, tx, phone, address, "refused", "the sender refused the text"); aerr != nil {
+			return Started{}, aerr
+		}
+		if cerr := tx.Commit(ctx); cerr != nil {
+			return Started{}, cerr
+		}
 		return Started{}, fmt.Errorf("phonesignin: send the code: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -312,7 +324,7 @@ func (s *Store) Finish(ctx context.Context, phone, code, address string) (Finish
 		return Finished{}, err
 	}
 	// A code the Sandbox sent counts for nothing once a real sender is set.
-	if sandbox && !s.Sender().Sandbox() {
+	if sandbox && !s.senderFor(phone).Sandbox() {
 		if _, err := tx.Exec(ctx, `UPDATE phone_checks SET ended_at = $2 WHERE id = $1`, id, now); err != nil {
 			return Finished{}, err
 		}
@@ -423,7 +435,7 @@ func (s *Store) RedeemWithPasscode(ctx context.Context, ticket, identity, passco
 		_, err := tx.Exec(ctx, `UPDATE phone_tickets SET used_at = $2 WHERE ticket_hash = $1`, hashTicket(ticket), now)
 		return err
 	}
-	if sandbox && !s.Sender().Sandbox() {
+	if sandbox && !s.senderFor(phone).Sandbox() {
 		if err := useTicket(); err != nil {
 			return Person{}, false, err
 		}
@@ -523,7 +535,14 @@ func (s *Store) RedeemWithPasscode(ctx context.Context, ticket, identity, passco
 
 // PhoneCheckDue is whether p's number must be confirmed again by text: it was confirmed only by the Sandbox sender
 // and a real sender is set now.
-func (s *Store) PhoneCheckDue(p Person) bool { return p.PhoneSandbox && !s.Sender().Sandbox() }
+func (s *Store) PhoneCheckDue(p Person) bool {
+	return p.PhoneSandbox && !s.senderFor(p.Phone).Sandbox()
+}
+
+// senderFor is the sender for phone: the Sandbox sender for Ofcom's drama range (B61.31), the one in force otherwise.
+func (s *Store) senderFor(phone string) partners.TextSender {
+	return partners.TextSenderFor(s.Sender(), phone)
+}
 
 // PersonByPhone is the person who holds phone.
 func (s *Store) PersonByPhone(ctx context.Context, phone string) (Person, bool, error) {

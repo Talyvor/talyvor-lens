@@ -40,7 +40,7 @@ func (s *Store) ChangeNumber(ctx context.Context, personID, ticket, passcode, ad
 	if err != nil {
 		return NumberChanged{}, err
 	}
-	if sandbox && !s.Sender().Sandbox() {
+	if sandbox && !s.senderFor(newPhone).Sandbox() {
 		return NumberChanged{}, s.refuse(ctx, tx, newPhone, address, "a number change with a Sandbox confirmation under a real sender", ErrTicket)
 	}
 	if err := lock(ctx, tx, "person-number:"+personID); err != nil {

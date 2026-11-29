@@ -652,6 +652,14 @@ type Config struct {
 	// CompaniesHouseAPIKey is a Companies House REST API key (env: LENS_COMPANIES_HOUSE_API_KEY, B30.112): set, a UK
 	// company's check (L3) goes to Companies House, and otherwise to the Test provider.
 	CompaniesHouseAPIKey string
+	// TwilioAccountSID, TwilioAPIKeySID, TwilioAPIKeySecret and TwilioMessagingServiceSID are Twilio's account, an API
+	// key's SID and secret, and the Messaging Service that sends as "Talyvor" (env: LENS_TWILIO_ACCOUNT_SID,
+	// LENS_TWILIO_API_KEY_SID, LENS_TWILIO_API_KEY_SECRET, LENS_TWILIO_MESSAGING_SERVICE_SID, B61.31): with all four
+	// set the phone door's codes are texted by Twilio, and otherwise the Sandbox sender shows them on the screen.
+	TwilioAccountSID          string
+	TwilioAPIKeySID           string
+	TwilioAPIKeySecret        string
+	TwilioMessagingServiceSID string
 	// ScreeningFuzzyThreshold is how similar a name must be to one on a sanctions list for its payee or payment to be
 	// held for an operator (B30.6), above 0 and at most 1. Env: LENS_SCREENING_FUZZY_THRESHOLD, which Nicolai sets;
 	// until he does, 0.9.
@@ -2191,6 +2199,8 @@ func Load() (*Config, error) {
 	}
 	c.PersonaAPIKey, c.PersonaTemplateID = os.Getenv("LENS_PERSONA_API_KEY"), os.Getenv("LENS_PERSONA_TEMPLATE_ID")
 	c.CompaniesHouseAPIKey = os.Getenv("LENS_COMPANIES_HOUSE_API_KEY")
+	c.TwilioAccountSID, c.TwilioAPIKeySID = os.Getenv("LENS_TWILIO_ACCOUNT_SID"), os.Getenv("LENS_TWILIO_API_KEY_SID")
+	c.TwilioAPIKeySecret, c.TwilioMessagingServiceSID = os.Getenv("LENS_TWILIO_API_KEY_SECRET"), os.Getenv("LENS_TWILIO_MESSAGING_SERVICE_SID")
 	// B30.6 — the similarity to a listed name at which a payee or payment is held. A malformed value is refused.
 	c.ScreeningFuzzyThreshold = 0.9
 	if v := os.Getenv("LENS_SCREENING_FUZZY_THRESHOLD"); v != "" {
