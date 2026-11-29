@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/envelope"
 )
 
 // B28.344 — the owner adds two wallet webhooks: one for every event, one for transfers only. A transfer queues one
@@ -32,6 +34,11 @@ func TestB28344_ATransferQueuesOneSignedEventWhoseAmountIsThePosting(t *testing.
 	ctx := context.Background()
 	const ws, other = "ws-b28344", "ws-b28344-other"
 	store, ag := b501Agents(t, pool, ws)
+	ring, err := envelope.NewKeyring(bytes.Repeat([]byte{4}, envelope.KEKLen)) // B28.472: the secrets are sealed under the KEK
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetWalletWebhookKeyring(ring)
 
 	r := chi.NewRouter()
 	mountWalletWebhookRoutes(r, store)

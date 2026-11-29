@@ -28,6 +28,7 @@ import (
 	"github.com/talyvor/lens/internal/ap2"
 	"github.com/talyvor/lens/internal/dbjson"
 	"github.com/talyvor/lens/internal/devicekey"
+	"github.com/talyvor/lens/internal/envelope"
 	"github.com/talyvor/lens/internal/metrics"
 	"github.com/talyvor/lens/internal/mining"
 	"github.com/talyvor/lens/internal/money"
@@ -416,6 +417,9 @@ type DualTokenStore struct {
 	// B32.32: what judges a room wallet's monthly limit against the room owner's plan; nil, a room wallet's rules
 	// cannot be saved.
 	roomBudgets RoomBudgets
+	// B28.472: the keyring wallet webhooks' signing secrets are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be
+	// added or rotated.
+	webhookRing *envelope.Keyring
 }
 
 // NewDualTokenStore wraps a real pool.
