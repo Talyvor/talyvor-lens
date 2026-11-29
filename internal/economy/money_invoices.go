@@ -463,7 +463,7 @@ func (s *DualTokenStore) PayInvoiceByAgent(ctx context.Context, token, workspace
 	}
 	var from string
 	var paused bool
-	err = tx.QueryRow(ctx, `SELECT m.id, a.paused_at IS NOT NULL OR a.archived_at IS NOT NULL FROM money_accounts m JOIN agent_accounts a ON a.id = m.agent_id
+	err = tx.QueryRow(ctx, `SELECT m.id, a.paused_at IS NOT NULL OR a.archived_at IS NOT NULL OR (a.ends_at <= now()) IS TRUE FROM money_accounts m JOIN agent_accounts a ON a.id = m.agent_id
 		WHERE m.workspace_id = $1 AND m.agent_id = $2 AND m.purpose = 'agent' AND m.currency = $3 AND m.status = 'open'`,
 		workspaceID, agentID, inv.Currency).Scan(&from, &paused)
 	if errors.Is(err, pgx.ErrNoRows) {

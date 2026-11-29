@@ -81,6 +81,7 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/{}/archive":                   moneySideEither,
 	"/v1/workspaces/{}/agents/{}/claim":                     moneySideEither,
 	"/v1/workspaces/{}/agents/{}/crypto-balances":           moneySideOnChain,
+	"/v1/workspaces/{}/agents/{}/end-date/challenge":        moneySideEither,
 	"/v1/workspaces/{}/agents/{}/freeze":                    moneySideEither, // a control that stops money is never refused
 	"/v1/workspaces/{}/agents/{}/fund":                      moneySideEither,
 	"/v1/workspaces/{}/agents/{}/fund-requests":             moneySideEither, // B28.73

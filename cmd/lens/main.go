@@ -2155,6 +2155,10 @@ func run() error {
 	go haComps.leader.Run(ctx, "revoke-calls", 30*time.Second, func(lctx context.Context) {
 		retryRevokeCalls(lctx, dualToken, sanctionsAlert.sink)
 	})
+	// B28.311 — an agent past its end date is paused and its balance swept back, each minute.
+	go haComps.leader.Run(ctx, "agent-end-dates", 30*time.Second, func(lctx context.Context) {
+		endAgentsDue(lctx, dualToken)
+	})
 	// B48.6 — agents' crypto wallets mirrored in the ledger: each movement seen, confirmed and reconciled nightly.
 	chainIdx, err := newChainIndex(dualToken, cfg.ChainIndex)
 	if err != nil {
