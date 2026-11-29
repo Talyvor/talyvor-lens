@@ -24,6 +24,7 @@ import (
 //	GET    /v1/money/event-webhooks/events      — each event queued, delivered or failed to each endpoint, newest first
 //
 // The workspace is the key's; only its owner or an admin may use these (spendingOwner). Mounted in the authed group.
+// The signing secrets are sealed under LENS_PROVIDER_SECRET_KEK (B28.472): without it, adding and rotating answer 503.
 
 type walletWebhooksBank interface {
 	AddWalletWebhook(ctx context.Context, workspaceID, url string, events []string, by string) (economy.WalletWebhook, error)
@@ -41,6 +42,8 @@ func mountWalletWebhookRoutes(r chi.Router, bank walletWebhooksBank) {
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, economy.ErrWalletWebhookNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, economy.ErrWalletWebhookNoCustody):
+			writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:
