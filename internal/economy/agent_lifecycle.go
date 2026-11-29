@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/talyvor/lens/internal/passkey"
 )
 
 // agent_lifecycle.go — B28.298: an agent is renamed, described and archived.
@@ -54,18 +56,19 @@ func requireNotArchived(ctx context.Context, tx pgx.Tx, agentID string) error {
 }
 
 // AgentChange is what UpdateAgent changes; a nil field is left as it is. With SetEndsAt, EndsAt is the agent's new end
-// date, nil clearing it (B28.311).
+// date, nil clearing it, and Assertion the owner's signature a later date or none needs (B28.311).
 type AgentChange struct {
 	Name, Description, Colour, Face, Picture, Role, RoleWord *string
 	SetEndsAt                                                bool
 	EndsAt                                                   *time.Time
+	Assertion                                                *passkey.Assertion
 }
 
 // UpdateAgent renames, describes, recolours and/or re-pictures an agent, or changes what it does. A name cannot be
 // blank, a description is at most MaxAgentDescription characters, a colour or face is one on its list (B57.10), and a
 // picture or role is one on its list (B61.35): a picture sets the colour, and a colour without one takes its colour's
-// picture. role_word comes only with role other. An end date is in the future (B28.311). Returns the agent as the book
-// reads it.
+// picture. role_word comes only with role other. An end date is in the future, and a later one or none is signed
+// (B28.311). Returns the agent as the book reads it.
 func (s *DualTokenStore) UpdateAgent(ctx context.Context, workspaceID, agentID string, c AgentChange) (Agent, error) {
 	if (c.Colour != nil && *c.Colour == "") || (c.Face != nil && *c.Face == "") || (c.Picture != nil && *c.Picture == "") {
 		return Agent{}, fmt.Errorf("%w: an agent's colour, face and picture cannot be blank", ErrAgentDetails)
@@ -114,7 +117,7 @@ func (s *DualTokenStore) UpdateAgent(ctx context.Context, workspaceID, agentID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if c.SetEndsAt {
-		if err := setAgentEndsAt(ctx, tx, workspaceID, agentID, c.EndsAt); err != nil {
+		if err := s.setAgentEndsAt(ctx, tx, workspaceID, agentID, c.EndsAt, c.Assertion); err != nil {
 			return Agent{}, err
 		}
 	}

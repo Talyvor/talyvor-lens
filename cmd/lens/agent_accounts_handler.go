@@ -257,7 +257,10 @@ import (
 //	                                          "role_word"?}   rename it, describe it, change its face (B57.10), its
 //	                                          picture or what it does (B61.35); "ends_at" sets its end date, null
 //	                                          clears it (B28.311): at it the agent is paused and its whole balance
-//	                                          goes back to the workspace in one withdraw entry; returns the agent
+//	                                          goes back to the workspace in one withdraw entry; returns the agent.
+//	                                          A later date or none takes {"assertion"} over …/end-date/challenge
+//	POST  /v1/workspaces/{wsID}/agents/{id}/end-date/challenge   {"ends_at": "<RFC 3339 time>" or null} — the
+//	                                          challenge giving it exactly that later end date, or none, is signed over
 //	POST  /v1/workspaces/{wsID}/agents/{id}/archive   retire it: its whole balance back to the workspace in one
 //	                                                  withdraw entry, its keys revoked, its top-up and schedules
 //	                                                  stopped; it is listed with archived_at from then on
@@ -367,6 +370,7 @@ type agentBank interface {
 	ResumeAgent(ctx context.Context, workspaceID, agentID string) error
 	ResumeChallenge(ctx context.Context, workspaceID, agentID string) (challenge string, credentialIDs []string, err error)
 	AuthorizeResume(ctx context.Context, workspaceID, agentID string, a *passkey.Assertion) error
+	EndDateChallenge(ctx context.Context, workspaceID, agentID string, endsAt *time.Time) (challenge string, credentialIDs []string, err error)
 	ListAgentSpendAlerts(ctx context.Context, workspaceID string) ([]economy.AgentSpendAlert, error)
 	AgentSpendForecast(ctx context.Context, workspaceID string, at time.Time) (economy.SpendForecast, error)
 	SafeToSpend(ctx context.Context, workspaceID string, at time.Time) (economy.SafeToSpend, error)
@@ -486,8 +490,10 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			RoleWord    *string `json:"role_word"`
 			// B28.311: an RFC 3339 time sets the agent's end date, null clears it.
 			EndsAt json.RawMessage `json:"ends_at"`
+			// A later end date, or none, carries the owner's signature over …/end-date/challenge.
+			Assertion *passkey.Assertion `json:"assertion"`
 		}
-		const usage = `body must be {"name": "<new name>", "description": "<what it is for>", "colour": "<colour>", "face": "<face>", "picture": "<picture>", "role": "<what it does>", "role_word": "<its own word, with role other>", "ends_at": "<RFC 3339 time>" or null}, any of them`
+		const usage = `body must be {"name": "<new name>", "description": "<what it is for>", "colour": "<colour>", "face": "<face>", "picture": "<picture>", "role": "<what it does>", "role_word": "<its own word, with role other>", "ends_at": "<RFC 3339 time>" or null}, any of them; a later ends_at or null with its "assertion"`
 		dec := json.NewDecoder(req.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil || (in.Name == nil && in.Description == nil && in.Colour == nil && in.Face == nil &&
@@ -498,7 +504,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		change := economy.AgentChange{
 			Name: in.Name, Description: in.Description, Colour: in.Colour, Face: in.Face, Picture: in.Picture, Role: in.Role, RoleWord: in.RoleWord}
 		if in.EndsAt != nil {
-			change.SetEndsAt = true
+			change.SetEndsAt, change.Assertion = true, in.Assertion
 			if err := json.Unmarshal(in.EndsAt, &change.EndsAt); err != nil {
 				writeJSONErr(w, http.StatusBadRequest, usage)
 				return
@@ -510,10 +516,30 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, economy.ErrAgentDetails):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown):
+			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:
 			writeJSONOK(w, http.StatusOK, a)
+		}
+	}))
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/end-date/challenge", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in struct {
+			EndsAt *time.Time `json:"ends_at"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"ends_at": "<RFC 3339 time>" or null}`)
+			return
+		}
+		c, creds, err := bank.EndDateChallenge(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), in.EndsAt)
+		switch {
+		case errors.Is(err, economy.ErrAgentNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, map[string]any{"challenge": c, "allow_credentials": creds, "user_verification": "required"})
 		}
 	}))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/archive", ownerOnly(func(w http.ResponseWriter, req *http.Request) {

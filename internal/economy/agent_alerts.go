@@ -237,6 +237,12 @@ func resumePurpose(agentID string) string {
 // ResumeChallenge issues the challenge resuming agentID ("" : every agent) is signed over, and the workspace's
 // passkeys that may sign it.
 func (s *DualTokenStore) ResumeChallenge(ctx context.Context, workspaceID, agentID string) (challenge string, credentialIDs []string, err error) {
+	return s.agentChallenge(ctx, workspaceID, agentID, resumePurpose(agentID))
+}
+
+// agentChallenge issues a challenge for purpose, an act on agentID ("" : every agent), and the workspace's passkeys
+// that may sign it.
+func (s *DualTokenStore) agentChallenge(ctx context.Context, workspaceID, agentID, purpose string) (challenge string, credentialIDs []string, err error) {
 	if agentID != "" {
 		var ok bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = $1 AND workspace_id = $2)`,
@@ -255,7 +261,7 @@ func (s *DualTokenStore) ResumeChallenge(ctx context.Context, workspaceID, agent
 	for _, k := range keys {
 		credentialIDs = append(credentialIDs, k.CredentialID)
 	}
-	c, err := s.newChallenge(ctx, workspaceID, resumePurpose(agentID))
+	c, err := s.newChallenge(ctx, workspaceID, purpose)
 	return c, credentialIDs, err
 }
 
