@@ -1,31 +1,46 @@
-name,listed,want,why
-Andrey Guzun,"GUZUN, Andrei",held,a respelling of the first name
-Andrei Gusun,"GUZUN, Andrei",held,a respelling of the surname: its weakest word (GUSUN to GUZUN) is the lowest score a respelling here has
-Andrei Guzunn,"GUZUN, Andrei",held,a letter doubled
-Andrei Gurzhiy,"GURZHY, Andrei",held,a respelling of the surname
-Andrey Gurzhy,"GURZHY, Andrei",held,a respelling of the first name
-Andrei V Guzun,"GUZUN, Andrei",held,an initial added
-AA ENERGY FZCO LLC,AA ENERGY FZCO,held,a word added to an entity's name
-AA ENERGY FZCO (DUBAI),AA ENERGY FZCO,held,a place added to an entity's name
-AndreiGuzun,"GUZUN, Andrei",held,the two words run together
-AA ENERGYFZCO,AA ENERGY FZCO,held,two words of an entity's name run together
-Andrei Gogu,,clear,shares only the first name
-Andrei Popescu,,clear,shares only the first name
-Andrei Rusu,,clear,shares only the first name
-Andrei Gutu,,clear,shares only the first name
-Andrei Grosu,,clear,shares only the first name
-Andrei Guzman,,clear,shares only the first name: its weakest word (GUZMAN to GUZUN) is the highest score an ordinary name here has
-Andrei Gusan,,clear,shares only the first name
-Andrei Gurau,,clear,shares only the first name
-Andrei Ciobanu,,clear,shares only the first name
-Andrei Cojocaru,,clear,shares only the first name
-Andrei Lungu,,clear,shares only the first name
-Andrei Munteanu,,clear,shares only the first name
-Andrei Turcan,,clear,shares only the first name
-Andrei Sandu,,clear,shares only the first name
-Andrei Moraru,,clear,shares only the first name
-Andrei Rotari,,clear,shares only the first name
-Andrei Ceban,,clear,shares only the first name
-Maria Gogu,,clear,shares no name
-AndreiGogu,,clear,"shares only the first name, the two words run together"
-AA Energy Solutions,,clear,shares only a word of an entity's name
+name,listed,weak,want,why
+Andrey Guzun,"GUZUN, Andrei",,held,a respelling of the first name
+Andrei Gusun,"GUZUN, Andrei",,held,a respelling of the surname: its weakest word (GUSUN to GUZUN) is the lowest score a respelling here has
+Andrei Guzunn,"GUZUN, Andrei",,held,a letter doubled
+Andrei Gurzhiy,"GURZHY, Andrei",,held,a respelling of the surname
+Andrey Gurzhy,"GURZHY, Andrei",,held,a respelling of the first name
+Andrei V Guzun,"GUZUN, Andrei",,held,an initial added
+AA ENERGY FZCO LLC,AA ENERGY FZCO,,held,a word added to an entity's name
+AA ENERGY FZCO (DUBAI),AA ENERGY FZCO,,held,a place added to an entity's name
+AndreiGuzun,"GUZUN, Andrei",,held,the two words run together
+AA ENERGYFZCO,AA ENERGY FZCO,,held,two words of an entity's name run together
+Muhammad Anwari,"ANWARI, Muhammad Taher",,held,a listed three-word name written with its first name and surname only
+Taher Anwari,"ANWARI, Muhammad Taher",,held,a listed three-word name written with its middle name and surname only
+Ramzan Kadyrov,"KADYROV, Ramzan Akhmatovich",,held,the patronymic left out
+Ramzan Kadirov,"KADYROV, Ramzan Akhmatovich",,held,the patronymic left out and the surname respelt
+Igor Sechin,"SECHIN, Igor Ivanovich",,held,the patronymic left out
+Gennady Timchenko,"TIMCHENKO, Gennady Nikolayevich",,held,the patronymic left out
+Arkady Rotenberg,"ROTENBERG, Arkady Romanovich",,held,the patronymic left out
+Arkadi Rotenberg,"ROTENBERG, Arkady Romanovich",,held,the patronymic left out and the first name respelt
+Rosneft Trading,ROSNEFT,,held,a listed one-word entity name with a word added
+Rosnefft,ROSNEFT,,held,a listed one-word name respelt
+Andrei Gogu,,,clear,shares only the first name
+Andrei Popescu,,,clear,shares only the first name
+Andrei Rusu,,,clear,shares only the first name
+Andrei Gutu,,,clear,shares only the first name
+Andrei Grosu,,,clear,shares only the first name
+Andrei Guzman,,,clear,shares only the first name: its weakest word (GUZMAN to GUZUN) is the highest score an ordinary name here has
+Andrei Gusan,,,clear,shares only the first name
+Andrei Gurau,,,clear,shares only the first name
+Andrei Ciobanu,,,clear,shares only the first name
+Andrei Cojocaru,,,clear,shares only the first name
+Andrei Lungu,,,clear,shares only the first name
+Andrei Munteanu,,,clear,shares only the first name
+Andrei Turcan,,,clear,shares only the first name
+Andrei Sandu,,,clear,shares only the first name
+Andrei Moraru,,,clear,shares only the first name
+Andrei Rotari,,,clear,shares only the first name
+Andrei Ceban,,,clear,shares only the first name
+Maria Gogu,,,clear,shares no name
+AndreiGogu,,,clear,"shares only the first name, the two words run together"
+AA Energy Solutions,,,clear,shares only a word of an entity's name
+Mohammed Ali,MOHAMMED,weak,clear,"shares only a one-word low-quality alias: an exact match on the alias alone is held, a longer name is not"
+Igor Popov,,,clear,shares only the first name with a listed three-word name
+Muhammad Khan,,,clear,shares only the first name with a listed three-word name
+Ramzan Aliev,,,clear,shares only the first name with a listed three-word name
+Andrei Andrei,,,clear,"one word of a listed name, twice"
