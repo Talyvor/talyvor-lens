@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +182,98 @@ func TestB28347_AnEditedSchedulePaysTheNewAmountToTheNewPayeeOnTheNewCadence(t *
 	}
 	if code, body := call(http.MethodPost, base+"/schedules/"+sc.ID+"/resume", ""); code != http.StatusNotFound {
 		t.Fatalf("resuming a stopped schedule = %d %s, want 404", code, body)
+	}
+}
+
+// B28.347 — only the schedule's own owner edits, pauses or resumes it. Mounted behind workspaceIsolationMiddleware as
+// main.go mounts it: another workspace's owner is refused this workspace's path and finds no such schedule through its
+// own, the paying agent's own key is refused, and the schedule is left exactly as it was and still pays as before.
+func TestB28347_OnlyTheSchedulesOwnerEditsPausesOrResumesIt(t *testing.T) {
+	ctx := context.Background()
+	const wsA, wsB = "ws-b28347-auth-a", "ws-b28347-auth-b"
+	pool, store, ownerCall, payer, payee, other := b28347Routes(t, wsA)
+	if err := store.AttachAgentKey(ctx, wsA, payer, "key-b28347-payer"); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Group(func(authed chi.Router) {
+		authed.Use(workspaceIsolationMiddleware)
+		mountAgentAccountRoutes(authed, store, tenant.NewStore(pool))
+	})
+	ownerB := &auth.AuthContext{WorkspaceID: wsB, AuthMethod: auth.MethodJWT, UserID: "user-bea", Scopes: []string{auth.ScopeKeys}}
+	agentKey := &auth.AuthContext{WorkspaceID: wsA, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "key-b28347-payer", Scopes: []string{auth.ScopeProxy}}
+	call := func(who *auth.AuthContext, method, path, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(auth.WithAuthContext(req.Context(), who))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+
+	t0 := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	code, body := ownerCall(http.MethodPost, "/v1/workspaces/"+wsA+"/agents/"+payer+"/schedules",
+		`{"to_agent_id":"`+payee+`","amount_ulxc":1000000,"memo":"daily","every":"day","first_run_at":"`+t0.Format(time.RFC3339)+`"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create schedule = %d %s", code, body)
+	}
+	var sc economy.AgentSchedule
+	if err := json.Unmarshal([]byte(body), &sc); err != nil {
+		t.Fatal(err)
+	}
+	schedule := func() economy.AgentSchedule {
+		t.Helper()
+		all, err := store.ListAgentSchedules(ctx, wsA)
+		if err != nil || len(all) != 1 {
+			t.Fatalf("A's schedules = %v, %v; want the one", all, err)
+		}
+		return all[0]
+	}
+	onA := "/v1/workspaces/" + wsA + "/agents/schedules/" + sc.ID
+	onB := "/v1/workspaces/" + wsB + "/agents/schedules/" + sc.ID
+	edit := `{"to_agent_id":"` + other + `","amount_ulxc":5000000,"every":"hour"}`
+	refused := func(when string) {
+		t.Helper()
+		before := schedule()
+		for _, c := range []struct{ method, suffix, body string }{
+			{http.MethodPatch, "", edit}, {http.MethodPost, "/pause", ""}, {http.MethodPost, "/resume", ""},
+		} {
+			if code, body := call(ownerB, c.method, onA+c.suffix, c.body); code != http.StatusForbidden {
+				t.Fatalf("%s, B's owner %s A's schedule%s through A's path = %d %s, want 403", when, c.method, c.suffix, code, body)
+			}
+			if code, body := call(ownerB, c.method, onB+c.suffix, c.body); code != http.StatusNotFound {
+				t.Fatalf("%s, B's owner %s A's schedule%s through B's path = %d %s, want 404", when, c.method, c.suffix, code, body)
+			}
+			if code, body := call(agentKey, c.method, onA+c.suffix, c.body); code != http.StatusForbidden {
+				t.Fatalf("%s, the payer's own key %s its schedule%s = %d %s, want 403", when, c.method, c.suffix, code, body)
+			}
+		}
+		if after := schedule(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s, after B's owner and the agent's key, the schedule is %+v, want %+v unchanged", when, after, before)
+		}
+	}
+
+	refused("running")
+	if code, body := ownerCall(http.MethodPost, onA+"/pause", ""); code != http.StatusOK {
+		t.Fatalf("A's owner pause = %d %s", code, body)
+	}
+	refused("paused")
+	if _, err := store.RunAgentSchedules(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := b28347PaidTo(t, pool, payee); len(got) != 0 {
+		t.Fatalf("still paused after B's owner and the agent's key tried to resume it, its tick wrote %v, want nothing", got)
+	}
+	if code, body := ownerCall(http.MethodPost, onA+"/resume", ""); code != http.StatusOK {
+		t.Fatalf("A's owner resume = %d %s", code, body)
+	}
+	if _, err := store.RunAgentSchedules(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := b28347PaidTo(t, pool, payee); len(got) != 1 || got[0] != 1_000_000 {
+		t.Fatalf("resumed by its owner, its tick paid the payee %v, want one of 1,000,000 as before", got)
+	}
+	if got := b28347PaidTo(t, pool, other); len(got) != 0 {
+		t.Fatalf("the payee B's owner and the agent's key tried to set was paid %v, want nothing", got)
 	}
 }
