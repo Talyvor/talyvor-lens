@@ -28,6 +28,7 @@ type ListStatus struct {
 	List        string     `json:"list"`
 	SourceURL   string     `json:"source_url"`
 	Entries     int        `json:"entries"`
+	Addresses   int        `json:"addresses"`           // B48.55: the crypto addresses it flags
 	Published   string     `json:"published,omitempty"` // the date the list prints
 	LoadedAt    *time.Time `json:"loaded_at,omitempty"`
 	AttemptedAt *time.Time `json:"attempted_at,omitempty"`
@@ -45,10 +46,14 @@ type Store struct {
 	threshold int // basis points
 	maxAge    time.Duration
 
+	mixers    []Address // mixers.csv (B48.55)
+	mixersErr error
+
 	mu      sync.Mutex
 	version string
 	idx     []indexed
 	exact   map[string][]int
+	addrs   map[string][]Address // AddressKey → the listed addresses it is
 }
 
 type indexed struct {
@@ -60,8 +65,9 @@ type indexed struct {
 // threshold (0 to 1: LENS_SCREENING_FUZZY_THRESHOLD), and calls the lists stale once one was last downloaded more than
 // maxAge ago (LENS_SCREENING_MAX_AGE_HOURS).
 func NewStore(pool *pgxpool.Pool, sources []Source, threshold float64, maxAge time.Duration) *Store {
+	mixers, err := Mixers()
 	return &Store{pool: pool, client: &http.Client{Timeout: 5 * time.Minute}, sources: sources, threshold: int(threshold*10_000 + 0.5),
-		maxAge: maxAge}
+		maxAge: maxAge, mixers: mixers, mixersErr: err}
 }
 
 // ThresholdBPS is the similarity, in basis points, at which a name is held for review.
@@ -142,17 +148,23 @@ func (s *Store) refresh(ctx context.Context, src Source) error {
 	if len(entries) == 0 {
 		return fmt.Errorf("%w: it holds no names", ErrNotTheList)
 	}
+	var addrs []Address
+	if src.Addresses != nil {
+		if addrs, err = src.Addresses(files); err != nil {
+			return err
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `INSERT INTO screening_lists (list, source_url, version, entries, published, loaded_at, attempted_at)
-		VALUES ($1, $2, 1, $3, $4, now(), now())
+	if _, err := tx.Exec(ctx, `INSERT INTO screening_lists (list, source_url, version, entries, addresses, published, loaded_at, attempted_at)
+		VALUES ($1, $2, 1, $3, $5, $4, now(), now())
 		ON CONFLICT (list) DO UPDATE SET source_url = EXCLUDED.source_url, version = screening_lists.version + 1,
-			entries = EXCLUDED.entries, published = EXCLUDED.published, loaded_at = now(), attempted_at = now(),
+			entries = EXCLUDED.entries, addresses = EXCLUDED.addresses, published = EXCLUDED.published, loaded_at = now(), attempted_at = now(),
 			last_error = '', failed_at = NULL`,
-		src.List, strings.Join(src.URLs, " "), len(entries), published); err != nil {
+		src.List, strings.Join(src.URLs, " "), len(entries), published, len(addrs)); err != nil {
 		return fmt.Errorf("store: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM screening_entries WHERE list = $1`, src.List); err != nil {
@@ -163,6 +175,17 @@ func (s *Store) refresh(ctx context.Context, src Source) error {
 		rows[i] = []any{src.List, e.EntryID, e.Name, Normalise(e.Name), e.Alias, e.Weak, e.Kind}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"screening_entries"}, []string{"list", "entry_id", "name", "norm", "alias", "weak", "kind"},
+		pgx.CopyFromRows(rows)); err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM screening_addresses WHERE list = $1`, src.List); err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	rows = make([][]any, len(addrs))
+	for i, a := range addrs {
+		rows[i] = []any{src.List, a.EntryID, a.Asset, a.Address, AddressKey(a.Address), a.Name}
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"screening_addresses"}, []string{"list", "entry_id", "asset", "address", "match_key", "name"},
 		pgx.CopyFromRows(rows)); err != nil {
 		return fmt.Errorf("store: %w", err)
 	}
@@ -195,9 +218,10 @@ func (s *Store) download(ctx context.Context, url string) ([]byte, error) {
 	return b, nil
 }
 
-// Lists is every list as the operator sees it, a list never downloaded included.
+// Lists is every list as the operator sees it, a list never downloaded included, and mixers.csv, published the
+// latest date one of its rows was checked.
 func (s *Store) Lists(ctx context.Context) ([]ListStatus, error) {
-	rows, err := s.pool.Query(ctx, `SELECT list, source_url, entries, published, loaded_at, attempted_at, last_error, failed_at
+	rows, err := s.pool.Query(ctx, `SELECT list, source_url, entries, addresses, published, loaded_at, attempted_at, last_error, failed_at
 		FROM screening_lists ORDER BY list`)
 	if err != nil {
 		return nil, fmt.Errorf("screening: lists: %w", err)
@@ -207,7 +231,7 @@ func (s *Store) Lists(ctx context.Context) ([]ListStatus, error) {
 	out := []ListStatus{}
 	for rows.Next() {
 		var l ListStatus
-		if err := rows.Scan(&l.List, &l.SourceURL, &l.Entries, &l.Published, &l.LoadedAt, &l.AttemptedAt, &l.LastError, &l.FailedAt); err != nil {
+		if err := rows.Scan(&l.List, &l.SourceURL, &l.Entries, &l.Addresses, &l.Published, &l.LoadedAt, &l.AttemptedAt, &l.LastError, &l.FailedAt); err != nil {
 			return nil, fmt.Errorf("screening: lists: %w", err)
 		}
 		l.Stale = l.LastError != ""
@@ -222,7 +246,11 @@ func (s *Store) Lists(ctx context.Context) ([]ListStatus, error) {
 			out = append(out, ListStatus{List: src.List, SourceURL: strings.Join(src.URLs, " "), Stale: true, LastError: "not downloaded yet"})
 		}
 	}
-	return out, nil
+	mixers := ListStatus{List: ListMixers, SourceURL: "internal/screening/mixers.csv", Addresses: len(s.mixers)}
+	if s.mixersErr != nil {
+		mixers.Stale, mixers.LastError = true, s.mixersErr.Error()
+	}
+	return append(out, mixers), nil
 }
 
 // load brings the index up to the copy in force, when a list has been loaded since it was built. It answers
@@ -238,6 +266,9 @@ func (s *Store) load(ctx context.Context) error {
 		if !contains(loaded, src.List) {
 			return fmt.Errorf("%w: the %s sanctions list has not been downloaded yet", partners.ErrScreeningUnavailable, src.List)
 		}
+	}
+	if s.mixersErr != nil {
+		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, s.mixersErr)
 	}
 	if version == s.version {
 		return nil
@@ -259,7 +290,27 @@ func (s *Store) load(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
 	}
-	s.version, s.idx, s.exact = version, idx, exact
+	addrs := map[string][]Address{}
+	for _, a := range s.mixers {
+		addrs[AddressKey(a.Address)] = append(addrs[AddressKey(a.Address)], a)
+	}
+	arows, err := s.pool.Query(ctx, `SELECT list, entry_id, asset, address, match_key, name FROM screening_addresses`)
+	if err != nil {
+		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
+	}
+	defer arows.Close()
+	for arows.Next() {
+		var a Address
+		var k string
+		if err := arows.Scan(&a.List, &a.EntryID, &a.Asset, &a.Address, &k, &a.Name); err != nil {
+			return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
+		}
+		addrs[k] = append(addrs[k], a)
+	}
+	if err := arows.Err(); err != nil {
+		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
+	}
+	s.version, s.idx, s.exact, s.addrs = version, idx, exact, addrs
 	return nil
 }
 
@@ -273,7 +324,8 @@ func contains(xs []string, x string) bool {
 }
 
 // Match is every listed entry name is close to — exact on the normalised name (score 10,000), or at least the
-// threshold similar — one match per entry, the closest first. It is partners.ScreeningList.
+// threshold similar — and, when name is a crypto address, every listed address it is (score 10,000, B48.55): one
+// match per entry, the closest first. It is partners.ScreeningList.
 func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMatch, error) {
 	n := Normalise(name)
 	if n == "" {
@@ -295,6 +347,10 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 	}
 	for _, i := range s.exact[n] {
 		consider(s.idx[i], 10_000)
+	}
+	for _, a := range s.addrs[AddressKey(name)] {
+		best[key{a.List, a.EntryID}] = partners.ScreeningMatch{Name: name, List: a.List, Entry: a.EntryID, ScoreBPS: 10_000,
+			Listed: a.Name + ": " + a.Asset + " address " + a.Address}
 	}
 	for _, e := range s.idx {
 		if e.norm == n || !couldReach(len(n), len(e.norm), s.threshold) {

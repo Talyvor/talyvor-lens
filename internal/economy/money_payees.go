@@ -187,7 +187,8 @@ func ibanChecks(iban string) bool {
 }
 
 // CreateOutsidePayee saves a payee for workspaceID: it checks the name against the account at the payee's bank, keeps
-// the answer, and screens the name. A name on a sanctions list is refused and nothing is saved. A USDC address is
+// the answer, and screens the name and any crypto address. A name or an address on a sanctions or mixer list is
+// refused and nothing is saved. A USDC address is
 // saved waiting for the owner's approval (PayeeAddress).
 func (s *DualTokenStore) CreateOutsidePayee(ctx context.Context, workspaceID string, in OutsidePayee) (OutsidePayee, error) {
 	p, err := payeeDetails(in)
@@ -222,6 +223,13 @@ func (s *DualTokenStore) CreateOutsidePayee(ctx context.Context, workspaceID str
 	held := s.payeeScreener.ScreenPayee(ctx, workspaceID, p.ID, p.Name, CapabilityPaymentsOut)
 	if held != nil && !errors.Is(held, screening.ErrHeld) {
 		return OutsidePayee{}, held
+	}
+	if p.Address != "" { // B48.55: and its address, against the lists' addresses and the mixers'
+		if err := s.payeeScreener.ScreenPayee(ctx, workspaceID, p.ID, p.Address, CapabilityPaymentsOut); errors.Is(err, screening.ErrHeld) {
+			held = err
+		} else if err != nil {
+			return OutsidePayee{}, err
+		}
 	}
 	saved, err := scanOutsidePayee(s.pool.QueryRow(ctx, `INSERT INTO money_payees (id, workspace_id, name, country, sort_code, account_number,
 		iban, bic, routing_number, check_result, suggested_name, checked_by, network, address, own)
