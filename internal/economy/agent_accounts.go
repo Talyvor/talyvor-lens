@@ -61,6 +61,12 @@ type Agent struct {
 	// keys revoked, and refused every movement of its own from then on (agent_lifecycle.go).
 	Description string     `json:"description"`
 	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
+	// B28.311: when the agent ends, if its owner gave it an end date, and when the sweep ended it — paused, its balance
+	// back to the workspace in one withdraw entry (agent_end_dates.go).
+	EndsAt  *time.Time `json:"ends_at,omitempty"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	// EndLeft is what the sweep could not move at its end date and its owner still has to (B28.311).
+	EndLeft []AgentEndLeft `json:"end_left,omitempty"`
 	// Kind is agent, or room for a room's wallet (B32.32): its owner funds it and sets its rules as any agent's.
 	Kind string `json:"kind"`
 	// B48.1: fiat, crypto or both — the wallets it owns — and the currency its fiat wallet is in.
@@ -710,7 +716,7 @@ func (s *DualTokenStore) AgentBook(ctx context.Context, workspaceID string) (Age
 		}
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT a.id, a.name, a.kind, a.wallet_kind, a.wallet_fiat_currency, a.description, a.archived_at, a.created_at, a.paused_at, a.paused_reason, a.owner_user_id, COALESCE(a.handle, ''), a.colour, a.face, a.role, a.role_word, COALESCE(a.picture, a.colour), a.sandbox_key IS NOT NULL,
+		SELECT a.id, a.name, a.kind, a.wallet_kind, a.wallet_fiat_currency, a.description, a.archived_at, a.created_at, a.paused_at, a.paused_reason, a.owner_user_id, COALESCE(a.handle, ''), a.colour, a.face, a.role, a.role_word, COALESCE(a.picture, a.colour), a.sandbox_key IS NOT NULL, a.ends_at, a.ended_at, COALESCE(a.end_left, '[]'::jsonb),
 		       COALESCE((SELECT b.balance_ulxc FROM agent_account_balances b WHERE b.workspace_id = a.workspace_id AND b.account = 'agent:' || a.id), 0)::bigint,
 		       COALESCE((SELECT sum(amount_ulxc) FROM agent_postings p WHERE p.workspace_id = a.workspace_id AND p.account = 'agent:' || a.id
 		                   AND p.kind IN ('spend', 'hold', 'settle', 'release', 'card', 'platform_fee')), 0)::bigint,
@@ -725,7 +731,7 @@ func (s *DualTokenStore) AgentBook(ctx context.Context, workspaceID string) (Age
 	for rows.Next() {
 		var a Agent
 		var spendLegs int64
-		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &a.WalletKind, &a.FiatCurrency, &a.Description, &a.ArchivedAt, &a.CreatedAt, &a.PausedAt, &a.PausedReason, &a.OwnerUserID, &a.Handle, &a.Colour, &a.Face, &a.Role, &a.RoleWord, &a.Picture, &a.Sandbox, &a.BalanceULXC, &spendLegs, &a.Keys, &a.PotsULXC); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &a.WalletKind, &a.FiatCurrency, &a.Description, &a.ArchivedAt, &a.CreatedAt, &a.PausedAt, &a.PausedReason, &a.OwnerUserID, &a.Handle, &a.Colour, &a.Face, &a.Role, &a.RoleWord, &a.Picture, &a.Sandbox, &a.EndsAt, &a.EndedAt, &a.EndLeft, &a.BalanceULXC, &spendLegs, &a.Keys, &a.PotsULXC); err != nil {
 			return book, err
 		}
 		a.SpentULXC = -spendLegs

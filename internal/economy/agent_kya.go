@@ -133,7 +133,7 @@ func (s *DualTokenStore) AgentKYAFacts(ctx context.Context, workspaceID, agentID
 func agentKYAFacts(ctx context.Context, q pgxDB, workspaceID, agentID string) (AgentKYAFacts, error) {
 	f := AgentKYAFacts{Agent: KYAAgent{ID: agentID}, Owner: KYAOwner{WorkspaceID: workspaceID}, Capabilities: []KYACapability{}}
 	var paused, allPaused, archived bool
-	err := q.QueryRow(ctx, `SELECT a.name, a.paused_at IS NOT NULL, w.paused_at IS NOT NULL, a.archived_at IS NOT NULL
+	err := q.QueryRow(ctx, `SELECT a.name, a.paused_at IS NOT NULL OR (a.ends_at <= now()) IS TRUE, w.paused_at IS NOT NULL, a.archived_at IS NOT NULL
 		FROM agent_accounts a LEFT JOIN agent_workspace_pauses w ON w.workspace_id = a.workspace_id
 		WHERE a.id = $1 AND a.workspace_id = $2`, agentID, workspaceID).Scan(&f.Agent.Name, &paused, &allPaused, &archived)
 	if errors.Is(err, pgx.ErrNoRows) {

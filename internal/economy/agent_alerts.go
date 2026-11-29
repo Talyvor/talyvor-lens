@@ -53,14 +53,16 @@ type AgentSpendAlert struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
-// refuseIfPaused refuses any movement of an agent that is archived (B28.298) or paused, on its own or with
-// every agent in its workspace (B19.7).
+// refuseIfPaused refuses any movement of an agent that is archived (B28.298), past its end date (B28.311) or paused,
+// on its own or with every agent in its workspace (B19.7).
 func refuseIfPaused(ctx context.Context, tx pgx.Tx, agentID string) error {
-	var pausedAt, allPausedAt, archivedAt *time.Time
+	var pausedAt, allPausedAt, archivedAt, endsAt *time.Time
 	var reason, allReason string
-	if err := tx.QueryRow(ctx, `SELECT a.paused_at, a.paused_reason, w.paused_at, COALESCE(w.reason, ''), a.archived_at
+	var ended bool
+	if err := tx.QueryRow(ctx, `SELECT a.paused_at, a.paused_reason, w.paused_at, COALESCE(w.reason, ''), a.archived_at,
+		a.ends_at, COALESCE(a.ends_at <= now(), false)
 		FROM agent_accounts a LEFT JOIN agent_workspace_pauses w ON w.workspace_id = a.workspace_id WHERE a.id = $1`,
-		agentID).Scan(&pausedAt, &reason, &allPausedAt, &allReason, &archivedAt); err != nil {
+		agentID).Scan(&pausedAt, &reason, &allPausedAt, &allReason, &archivedAt, &endsAt, &ended); err != nil {
 		return fmt.Errorf("economy: agent paused: %w", err)
 	}
 	if archivedAt != nil {
@@ -71,6 +73,9 @@ func refuseIfPaused(ctx context.Context, tx pgx.Tx, agentID string) error {
 			allReason = "paused by the workspace's owner"
 		}
 		return ruleRefusal("every agent in this workspace is paused (%s) — the workspace's owner can resume them", allReason)
+	}
+	if ended {
+		return ruleRefusal("the agent has ended (%s) — the workspace's owner can give it a new end date", endedReason(*endsAt))
 	}
 	if pausedAt == nil {
 		return nil
@@ -232,6 +237,12 @@ func resumePurpose(agentID string) string {
 // ResumeChallenge issues the challenge resuming agentID ("" : every agent) is signed over, and the workspace's
 // passkeys that may sign it.
 func (s *DualTokenStore) ResumeChallenge(ctx context.Context, workspaceID, agentID string) (challenge string, credentialIDs []string, err error) {
+	return s.agentChallenge(ctx, workspaceID, agentID, resumePurpose(agentID))
+}
+
+// agentChallenge issues a challenge for purpose, an act on agentID ("" : every agent), and the workspace's passkeys
+// that may sign it.
+func (s *DualTokenStore) agentChallenge(ctx context.Context, workspaceID, agentID, purpose string) (challenge string, credentialIDs []string, err error) {
 	if agentID != "" {
 		var ok bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = $1 AND workspace_id = $2)`,
@@ -250,7 +261,7 @@ func (s *DualTokenStore) ResumeChallenge(ctx context.Context, workspaceID, agent
 	for _, k := range keys {
 		credentialIDs = append(credentialIDs, k.CredentialID)
 	}
-	c, err := s.newChallenge(ctx, workspaceID, resumePurpose(agentID))
+	c, err := s.newChallenge(ctx, workspaceID, purpose)
 	return c, credentialIDs, err
 }
 

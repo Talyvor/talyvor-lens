@@ -391,15 +391,27 @@ func (s *DualTokenStore) AgentSweepCall(ctx context.Context, workspaceID, agentI
 
 // requireSwept refuses to archive agentID while its account holds anything on an EVM network this server reads.
 func (s *DualTokenStore) requireSwept(ctx context.Context, workspaceID, agentID string) error {
+	network, err := s.walletHeldOn(ctx, workspaceID, agentID)
+	if err != nil {
+		return err
+	}
+	if network != "" {
+		return fmt.Errorf("%w (on %s)", ErrAgentWalletHeld, network)
+	}
+	return nil
+}
+
+// walletHeldOn is an EVM network this server reads on which agentID's account holds anything, or "".
+func (s *DualTokenStore) walletHeldOn(ctx context.Context, workspaceID, agentID string) (string, error) {
 	if s.cryptoHoldings == nil {
-		return nil
+		return "", nil
 	}
 	smart, err := s.AgentSmartAccount(ctx, workspaceID, agentID)
 	if errors.Is(err, ErrSmartAccountNotFound) || errors.Is(err, ErrAgentNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	for network := range s.cryptoHoldings.readers {
 		if network == "solana" {
@@ -407,13 +419,13 @@ func (s *DualTokenStore) requireSwept(ctx context.Context, workspaceID, agentID 
 		}
 		held, err := s.heldOn(ctx, smart.Address, network)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if len(held) > 0 {
-			return fmt.Errorf("%w (on %s)", ErrAgentWalletHeld, network)
+			return network, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // RevokeCallsOutstanding is a frozen agent whose revoke calls still cannot be built (B54.25).
