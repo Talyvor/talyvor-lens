@@ -172,10 +172,11 @@ func TestPhoneDoorTextsByTwilio(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	status, texted := http.StatusCreated, ""
+	status, texted, texts := http.StatusCreated, "", 0
 	twilioSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		_ = req.ParseForm()
 		texted = req.PostForm.Get("Body")
+		texts++
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"code":21408,"status":400}`))
 	}))
@@ -202,7 +203,7 @@ func TestPhoneDoorTextsByTwilio(t *testing.T) {
 		return rec.Code, out
 	}
 
-	code, out := call("/v1/auth/phone/start", map[string]string{"phone": "+447700900311", "caller_address": "203.0.113.40"})
+	code, out := call("/v1/auth/phone/start", map[string]string{"phone": "+447700958311", "caller_address": "203.0.113.40"})
 	if code != http.StatusOK || out["sender"] != "twilio" || out["sandbox_code"] != nil {
 		t.Fatalf("start by Twilio: %d %v, want 200 from twilio with no code on the screen", code, out)
 	}
@@ -210,17 +211,31 @@ func TestPhoneDoorTextsByTwilio(t *testing.T) {
 	if len(sent) != 6 {
 		t.Fatalf("the text %q carries no 6-digit code", texted)
 	}
-	code, out = call("/v1/auth/phone/finish", map[string]string{"phone": "+447700900311", "code": sent, "caller_address": "203.0.113.40"})
+	code, out = call("/v1/auth/phone/finish", map[string]string{"phone": "+447700958311", "code": sent, "caller_address": "203.0.113.40"})
 	if code != http.StatusOK || out["sandbox"] != false || out["ticket"] == "" {
 		t.Fatalf("finish with the texted code: %d %v, want a ticket that counts live", code, out)
 	}
 
+	// The nightly testers sign up with Ofcom's drama range and read the code from the screen: those numbers go to the
+	// Sandbox sender, never to Twilio, and their confirmation counts for nothing live.
+	before := texts
+	code, out = call("/v1/auth/phone/start", map[string]string{"phone": "+447700900999", "caller_address": "203.0.113.40"})
+	onScreen, _ := out["sandbox_code"].(string)
+	if code != http.StatusOK || out["sender"] != "sandbox" || len(onScreen) != 6 || texts != before {
+		t.Fatalf("start with a drama-range number under Twilio: %d %v, %d texts sent, want the Sandbox sender's code on the screen and no text",
+			code, out, texts-before)
+	}
+	code, out = call("/v1/auth/phone/finish", map[string]string{"phone": "+447700900999", "code": onScreen, "caller_address": "203.0.113.40"})
+	if code != http.StatusOK || out["sandbox"] != true || out["ticket"] == "" {
+		t.Fatalf("finish a drama-range number: %d %v, want a Sandbox ticket", code, out)
+	}
+
 	status = http.StatusBadRequest
-	code, out = call("/v1/auth/phone/start", map[string]string{"phone": "+447700900312", "caller_address": "203.0.113.40"})
+	code, out = call("/v1/auth/phone/start", map[string]string{"phone": "+447700958312", "caller_address": "203.0.113.40"})
 	if code != http.StatusServiceUnavailable || out["reason"] != "text_refused" || out["error"] != textRefusedStart {
 		t.Fatalf("a number Twilio refuses: %d %v", code, out)
 	}
-	for _, s := range []string{sent, "key-secret-never-logged", "+447700900311", "+447700900312"} {
+	for _, s := range []string{sent, "key-secret-never-logged", "+447700958311", "+447700958312"} {
 		if strings.Contains(logs.String(), s) {
 			t.Fatalf("the logs hold %q: %s", s, logs.String())
 		}

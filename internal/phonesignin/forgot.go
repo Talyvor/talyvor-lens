@@ -45,7 +45,7 @@ func (s *Store) ReplaceForgottenPasscode(ctx context.Context, phoneTicket, keyTi
 	if err != nil {
 		return Person{}, err
 	}
-	if sandbox && !s.Sender().Sandbox() {
+	if sandbox && !s.senderFor(phone).Sandbox() {
 		return Person{}, s.refuse(ctx, tx, phone, address, "a new passcode with a Sandbox confirmation under a real sender", ErrTicket)
 	}
 	if err := lock(ctx, tx, "phone:"+phone); err != nil {

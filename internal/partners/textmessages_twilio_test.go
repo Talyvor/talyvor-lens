@@ -112,3 +112,17 @@ func TestTwilioTextSenderNeedsAllFourValues(t *testing.T) {
 		t.Fatalf("configured registry sends with %q (Sandbox %v), want twilio", s.Name(), s.Sandbox())
 	}
 }
+
+// B61.31 — Ofcom's drama range, and only it, goes to the Sandbox sender whatever sender is set.
+func TestTextSenderForDramaRange(t *testing.T) {
+	twilio := NewTwilioTextSender("ACtest", "SKtest", "secret", "MGtest")
+	for phone, sandbox := range map[string]bool{
+		"+447700900000": true, "+447700900999": true, "+447700900123": true,
+		"+447700901000": false, "+447700958311": false, "+44770090012": false, "+4477009001234": false,
+		"+447700900a12": false, "+337700900123": false, "+447911123456": false,
+	} {
+		if got := TextSenderFor(twilio, phone); got.Sandbox() != sandbox {
+			t.Errorf("%s: sender %s, want Sandbox %v", phone, got.Name(), sandbox)
+		}
+	}
+}

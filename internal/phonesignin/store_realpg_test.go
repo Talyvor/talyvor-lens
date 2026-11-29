@@ -302,7 +302,7 @@ func TestPhoneDoorCodeNeverStoredPlain(t *testing.T) {
 func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 	ctx := context.Background()
 	d := newDoor(t, phoneDB(t))
-	const phone = "+447700900109"
+	const phone = "+447700958109"
 	st, _ := d.Start(ctx, phone, "203.0.113.9")
 	sandboxCode := st.SandboxCode
 	fin, _ := d.Finish(ctx, phone, sandboxCode, "203.0.113.9")
@@ -324,7 +324,7 @@ func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 		t.Fatalf("a Sandbox ticket under a real sender: %v, want ErrTicket", err)
 	}
 	d.later(time.Minute)
-	sandboxPending, _ := d.Start(ctx, "+447700900110", "203.0.113.9")
+	sandboxPending, _ := d.Start(ctx, "+447700958110", "203.0.113.9")
 	_ = sandboxPending // sent by the real stand-in, so no code comes back
 	if sandboxPending.SandboxCode != "" {
 		t.Fatal("a real sender's code must never come back in the answer")
@@ -361,7 +361,7 @@ func TestPhoneDoorSandboxNumberAskedAgainUnderRealSender(t *testing.T) {
 func TestPhoneDoorSandboxCodeEndsUnderRealSender(t *testing.T) {
 	ctx := context.Background()
 	d := newDoor(t, phoneDB(t))
-	const phone = "+447700900111"
+	const phone = "+447700958111"
 	st, _ := d.Start(ctx, phone, "203.0.113.11")
 	d.sender = &recordingSender{}
 	if _, err := d.Finish(ctx, phone, st.SandboxCode, "203.0.113.11"); !errors.Is(err, ErrNoCode) {
@@ -422,7 +422,7 @@ func TestPhoneDoorRefusedTextCountsAgainstLimits(t *testing.T) {
 	ctx := context.Background()
 	d := newDoor(t, phoneDB(t))
 	d.sender = refusingSender{}
-	const phone = "+447700900105"
+	const phone = "+447700958105"
 	if _, err := d.Start(ctx, phone, "203.0.113.5"); !errors.Is(err, partners.ErrTextRefused) {
 		t.Fatalf("a refused text: %v, want ErrTextRefused", err)
 	}
