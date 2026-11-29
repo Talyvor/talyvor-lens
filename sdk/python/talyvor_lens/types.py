@@ -9,7 +9,7 @@ X-Talyvor-* header, mirror it here so SDK users can set it via kwargs.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, TypedDict
+from typing import Dict, Optional, TypedDict
 
 HEADER_AUTHORIZATION = "Authorization"
 HEADER_WORKSPACE = "X-Talyvor-Workspace"
@@ -101,6 +101,8 @@ class AgentRules(TypedDict, total=False):
     active_until: str
     quiet_from: str
     quiet_until: str
+    payee_countries: Dict[str, str]
+    payee_currencies: Dict[str, str]
     timezone: str
     pause_on_unusual_spend: bool
 

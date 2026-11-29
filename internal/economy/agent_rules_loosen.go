@@ -310,6 +310,8 @@ func rulesChanges(was, now AgentRules) []ruleChange {
 	nowFrom, nowUntil := now.quietHours()
 	add("Quiet hours from", cmp.Or(wasFrom, "none"), cmp.Or(nowFrom, "none"), quiet)
 	add("Quiet hours until", cmp.Or(wasUntil, "none"), cmp.Or(nowUntil, "none"), quiet)
+	add("Payees in", placesText(was.PayeeCountries), placesText(now.PayeeCountries), payeeCountriesLoosened(was, now))
+	add("Payees paid in", placesText(was.PayeeCurrencies), placesText(now.PayeeCurrencies), payeeCurrenciesLoosened(was, now))
 	onOff := map[bool]string{true: "on", false: "off"}
 	add("Pause on unusual spend", onOff[was.PauseOnUnusualSpend], onOff[now.PauseOnUnusualSpend], was.PauseOnUnusualSpend)
 	yesNo := map[bool]string{true: "yes", false: "no"}

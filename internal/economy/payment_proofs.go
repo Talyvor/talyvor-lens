@@ -44,11 +44,13 @@ const (
 	ProofRulePrepared      = "prepared"       // an assistant's payment, always prepared for the owner (B52.41)
 	// ProofRuleSecondApprover: a Business's payment over its second-approver line, approved by two people (B28.315).
 	ProofRuleSecondApprover = "second_approver"
-	ProofRuleWithinRules    = "within_rules" // inside every rule: no approval needed
-	ProofRuleAlwaysAllow    = "always_allow" // inside an "always allow" of its payee (B41.104)
-	ProofRuleMandate        = "mandate"      // within a mandate the owner signed in advance (B55.24)
-	ProofRuleNoRules        = "no_rules"     // the agent has no rules
-	ProofRuleQuietHours     = "quiet_hours"  // started in the agent's quiet hours, whatever its amount (B41.109)
+	ProofRuleWithinRules    = "within_rules"   // inside every rule: no approval needed
+	ProofRuleAlwaysAllow    = "always_allow"   // inside an "always allow" of its payee (B41.104)
+	ProofRuleMandate        = "mandate"        // within a mandate the owner signed in advance (B55.24)
+	ProofRuleNoRules        = "no_rules"       // the agent has no rules
+	ProofRuleQuietHours     = "quiet_hours"    // started in the agent's quiet hours, whatever its amount (B41.109)
+	ProofRulePayeeCountry   = "payee_country"  // to a payee in a country the rules ask about, whatever its amount (B41.110)
+	ProofRulePayeeCurrency  = "payee_currency" // to a payee paid in a currency the rules ask about, whatever its amount (B41.110)
 )
 
 // ProofShown is one approval as the owner was shown it and signed it.
