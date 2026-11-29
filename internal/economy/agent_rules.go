@@ -276,6 +276,22 @@ func denyReasonFrom(ctx context.Context) string {
 	return r
 }
 
+type decisionKey struct{}
+
+type decision struct{ by, note string }
+
+// WithDecision carries the decision record (B28.317) to every decision on an approval made with ctx: who decides it, as
+// the audit rows name a caller, and the note they wrote for the record, if any. The approval keeps both as decided_by
+// and decision_note.
+func WithDecision(ctx context.Context, by, note string) context.Context {
+	return context.WithValue(ctx, decisionKey{}, decision{by: by, note: note})
+}
+
+func decisionFrom(ctx context.Context) decision {
+	d, _ := ctx.Value(decisionKey{}).(decision)
+	return d
+}
+
 func agentRequestFrom(ctx context.Context) AgentRequest {
 	req, _ := ctx.Value(agentRequestKey{}).(AgentRequest)
 	if req.At.IsZero() {
@@ -1527,6 +1543,11 @@ type AgentApproval struct {
 	// ApprovedByAgentID is the approver agent that approved it within its own limits (B45.28); empty for the owner.
 	ApprovedByAgentID string `json:"approved_by_agent_id,omitempty"`
 	DenyReason        string `json:"deny_reason,omitempty"` // what the owner wrote when declining (B55.18)
+	// DecidedBy is who approved or declined it (B28.317), as the audit rows name a caller: "jwt:user:<id>", with
+	// ":role:<role>" for a member deciding by their role, or "agent:<id>" for an approver agent; DecisionNote is the note
+	// they wrote for the record. Both absent until it is decided, and on one decided before they were kept.
+	DecidedBy    string `json:"decided_by,omitempty"`
+	DecisionNote string `json:"decision_note,omitempty"`
 	// PaidFrom is what pays it, with its balance now (B57.11); null on one filed before it was kept.
 	PaidFrom *PaidFrom `json:"paid_from"`
 	// AsksAboveULXC is the approval amount it was above, and BudgetLeftAfterULXC the monthly limit less the month's
@@ -1580,7 +1601,7 @@ const agentApprovalColumns = `id, agent_id, amount_ulxc, model, reason, payee_ki
 	(SELECT changed[1] FROM stopped_payments WHERE approval_id = agent_approvals.id AND workspace_id = agent_approvals.workspace_id
 		AND agent_approvals.status <> 'used' ORDER BY created_at DESC, id DESC LIMIT 1) AS stopped_changed,
 	(SELECT created_at FROM stopped_payments WHERE approval_id = agent_approvals.id AND workspace_id = agent_approvals.workspace_id
-		AND agent_approvals.status <> 'used' ORDER BY created_at DESC, id DESC LIMIT 1) AS stopped_at`
+		AND agent_approvals.status <> 'used' ORDER BY created_at DESC, id DESC LIMIT 1) AS stopped_at, decided_by, decision_note`
 
 func scanAgentApproval(row pgx.Row) (AgentApproval, error) {
 	var a AgentApproval
@@ -1595,7 +1616,7 @@ func scanAgentApproval(row pgx.Row) (AgentApproval, error) {
 		&a.ApprovedByAgentID, &a.ExpiresAt, &a.DenyReason, &kind, &from.AccountID, &from.Currency, &amountMinor, &agent, &from.BalanceMinor,
 		&a.AsksAboveULXC, &a.BudgetLeftAfterULXC, &a.Kind, &a.ConnectClientID, &a.RulesCurrency, &a.AsksAboveMinor, &a.BudgetLeftAfterMinor, &a.Task,
 		&a.PaymentRequestID, &a.Currency, &a.AmountMinor, &a.Trust, &a.FirstApprovedBy, &a.SecondApprovedBy, &a.OverSecondApproverLine,
-		&stoppedChanged, &stoppedAt)
+		&stoppedChanged, &stoppedAt, &a.DecidedBy, &a.DecisionNote)
 	if stoppedChanged != nil && stoppedAt != nil {
 		a.Stopped = &ApprovalStopped{Changed: *stoppedChanged, At: *stoppedAt}
 	}
