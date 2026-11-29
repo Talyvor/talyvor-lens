@@ -102,6 +102,7 @@ var identityOpenRoutes = map[string]string{
 	"POST /v1/money/permission-mandates/{}/evaluate":                  "a rule tried on paper",
 	"DELETE /v1/workspaces/{}/agents/schedules/{}":                    "it ends a schedule",
 	"POST /v1/workspaces/{}/agents/schedules/{}/skip":                 "it skips a run",
+	"POST /v1/workspaces/{}/agents/schedules/{}/pause":                "a control: it stops a schedule's money",
 	"POST /v1/workspaces/{}/agents/{}/prompt-schedules":               "a prompt on a timer: no money",
 	"DELETE /v1/workspaces/{}/agents/prompt-schedules/{}":             "a prompt on a timer: no money",
 	"POST /v1/workspaces/{}/agents/{}/pots":                           "a pot is made empty; money into it is asked",

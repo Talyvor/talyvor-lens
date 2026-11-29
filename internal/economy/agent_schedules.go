@@ -52,6 +52,7 @@ type AgentSchedule struct {
 	NextRunAt   time.Time  `json:"next_run_at"`
 	EndAt       *time.Time `json:"end_at,omitempty"` // no tick after it
 	Active      bool       `json:"active"`
+	Paused      bool       `json:"paused"` // B28.347: paused by the owner, its ticks not run until it is resumed
 	// B45.13: a standing order of a recurring plan, paid as payment requests under the plan's mandate; it waits for
 	// the owner to sign that mandate before it runs. Its FromAgentID is "" when the person pays.
 	RecurringPlanID   string    `json:"recurring_plan_id,omitempty"`
@@ -100,12 +101,12 @@ func nextTick(t time.Time, every string) time.Time {
 }
 
 const agentScheduleColumns = `id, COALESCE(from_agent_id, ''), COALESCE(to_agent_id, ''), COALESCE(to_listing_id, ''), COALESCE(to_payee_id, ''), amount_ulxc,
-	amount_minor, currency, memo, every, next_run_at, end_at, active, created_at, COALESCE(recurring_plan_id, ''), awaiting_signature`
+	amount_minor, currency, memo, every, next_run_at, end_at, active, created_at, COALESCE(recurring_plan_id, ''), awaiting_signature, paused`
 
 func scanAgentSchedule(row pgx.Row) (AgentSchedule, error) {
 	var sc AgentSchedule
 	err := row.Scan(&sc.ID, &sc.FromAgentID, &sc.ToAgentID, &sc.ToListingID, &sc.ToPayeeID, &sc.AmountULXC, &sc.AmountMinor, &sc.Currency, &sc.Memo,
-		&sc.Every, &sc.NextRunAt, &sc.EndAt, &sc.Active, &sc.CreatedAt, &sc.RecurringPlanID, &sc.AwaitingSignature)
+		&sc.Every, &sc.NextRunAt, &sc.EndAt, &sc.Active, &sc.CreatedAt, &sc.RecurringPlanID, &sc.AwaitingSignature, &sc.Paused)
 	return sc, err
 }
 
@@ -399,6 +400,163 @@ func (s *DualTokenStore) CancelAgentSchedule(ctx context.Context, workspaceID, s
 	return nil
 }
 
+// ScheduleEdit is what the owner changes on a schedule (B28.347); a nil field is kept. A schedule keeps its kind of
+// payee: an agent's is edited to another agent, a standing order's to another saved payee.
+type ScheduleEdit struct {
+	ToAgentID   *string    `json:"to_agent_id"`
+	ToPayeeID   *string    `json:"to_payee_id"`
+	AmountULXC  *int64     `json:"amount_ulxc"`
+	AmountMinor *int64     `json:"amount_minor"`
+	Memo        *string    `json:"memo"`
+	Every       *string    `json:"every"`
+	NextRunAt   *time.Time `json:"next_run_at"`
+	EndAt       *time.Time `json:"end_at"`
+}
+
+// EditAgentSchedule changes a running or paused schedule's payee, amount, memo, cadence, next tick or end, checked as
+// CreateAgentSchedule and CreateStandingOrder check them. Its next tick is never moved into the past, so an edit pays no
+// missed ticks. A recurring plan's standing order is what its owner signed, and a listing's payee is its listing: neither
+// is edited here.
+func (s *DualTokenStore) EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e ScheduleEdit, now time.Time) (AgentSchedule, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return AgentSchedule{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	sc, err := scanAgentSchedule(tx.QueryRow(ctx, `SELECT `+agentScheduleColumns+` FROM agent_payment_schedules
+		WHERE id = $1 AND workspace_id = $2 AND active FOR UPDATE`, scheduleID, workspaceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sc, ErrScheduleNotFound
+	}
+	if err != nil {
+		return sc, fmt.Errorf("economy: edit schedule: %w", err)
+	}
+	standing := sc.ToPayeeID != ""
+	switch {
+	case sc.RecurringPlanID != "":
+		return sc, fmt.Errorf("%w: a recurring plan's payment changes by a new plan, signed again", ErrAgentRule)
+	case e.ToAgentID != nil && sc.ToAgentID == "", e.ToPayeeID != nil && !standing:
+		return sc, fmt.Errorf("%w: a schedule keeps its kind of payee; stop it and make a new one", ErrAgentRule)
+	case e.AmountULXC != nil && standing, e.AmountMinor != nil && !standing:
+		return sc, fmt.Errorf("%w: a standing order's amount is amount_minor, any other schedule's amount_ulxc", ErrAgentRule)
+	}
+	if e.ToAgentID != nil {
+		sc.ToAgentID = *e.ToAgentID
+		if sc.ToAgentID == sc.FromAgentID {
+			return sc, ErrSameAgent
+		}
+		var payeeWorkspace string
+		err := tx.QueryRow(ctx, `SELECT workspace_id FROM agent_accounts WHERE id = $1`, sc.ToAgentID).Scan(&payeeWorkspace)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sc, ErrAgentNotFound
+		}
+		if err != nil {
+			return sc, fmt.Errorf("economy: edit schedule: %w", err)
+		}
+		if err := workspace.CheckMoneyWall(ctx, s.pool, workspaceID, payeeWorkspace); err != nil {
+			return sc, err
+		}
+	}
+	if e.ToPayeeID != nil {
+		sc.ToPayeeID = *e.ToPayeeID
+		if _, err := s.PayableOutsidePayee(ctx, workspaceID, sc.ToPayeeID); err != nil {
+			return sc, err
+		}
+	}
+	if e.AmountULXC != nil {
+		sc.AmountULXC = *e.AmountULXC
+	}
+	if e.AmountMinor != nil {
+		sc.AmountMinor = *e.AmountMinor
+	}
+	if e.Memo != nil {
+		sc.Memo = *e.Memo
+	}
+	if e.Every != nil {
+		sc.Every = *e.Every
+	}
+	if e.NextRunAt != nil {
+		sc.NextRunAt = e.NextRunAt.UTC()
+	}
+	if e.EndAt != nil {
+		end := e.EndAt.UTC()
+		sc.EndAt = &end
+	}
+	switch {
+	case standing && sc.AmountMinor <= 0:
+		return sc, fmt.Errorf("%w: amount_minor is a positive number of pence or cents", ErrAgentRule)
+	case !standing && sc.AmountULXC <= 0:
+		return sc, fmt.Errorf("%w: the amount must be positive", ErrAgentRule)
+	case sc.Every != "hour" && sc.Every != "day" && sc.Every != "week" && sc.Every != "month":
+		return sc, fmt.Errorf("%w: every must be hour, day, week or month", ErrAgentRule)
+	case e.NextRunAt != nil && sc.NextRunAt.Before(now):
+		return sc, fmt.Errorf("%w: next_run_at is in the past", ErrAgentRule)
+	case sc.EndAt != nil && sc.EndAt.Before(sc.NextRunAt):
+		return sc, fmt.Errorf("%w: end_at is before the next run", ErrAgentRule)
+	}
+	if sc.ToListingID != "" && s.listings != nil && sc.AmountULXC > 0 {
+		price, refusal, err := s.listings.ListingPrice(ctx, workspaceID, sc.ToListingID)
+		if err != nil {
+			return sc, err
+		}
+		if refusal == "" && sc.AmountULXC < price {
+			return sc, fmt.Errorf("%w: the listing costs %s a use, more than %s", ErrListingPayee, LXCMoney(price), LXCMoney(sc.AmountULXC))
+		}
+	}
+	sc, err = scanAgentSchedule(tx.QueryRow(ctx, `UPDATE agent_payment_schedules SET to_agent_id = NULLIF($3, ''), to_payee_id = NULLIF($4, ''),
+		amount_ulxc = $5, amount_minor = $6, memo = $7, every = $8, next_run_at = $9, end_at = $10
+		WHERE id = $1 AND workspace_id = $2 RETURNING `+agentScheduleColumns,
+		sc.ID, workspaceID, sc.ToAgentID, sc.ToPayeeID, sc.AmountULXC, sc.AmountMinor, sc.Memo, sc.Every, sc.NextRunAt, sc.EndAt))
+	if err != nil {
+		return sc, fmt.Errorf("economy: edit schedule: %w", err)
+	}
+	return sc, tx.Commit(ctx)
+}
+
+// PauseAgentSchedule pauses a running schedule (B28.347): its ticks are not run, and nothing is paid, until it is resumed.
+func (s *DualTokenStore) PauseAgentSchedule(ctx context.Context, workspaceID, scheduleID string) (AgentSchedule, error) {
+	sc, err := scanAgentSchedule(s.pool.QueryRow(ctx, `UPDATE agent_payment_schedules SET paused = true
+		WHERE id = $1 AND workspace_id = $2 AND active RETURNING `+agentScheduleColumns, scheduleID, workspaceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sc, ErrScheduleNotFound
+	}
+	if err != nil {
+		return sc, fmt.Errorf("economy: pause schedule: %w", err)
+	}
+	return sc, nil
+}
+
+// ResumeAgentSchedule runs a paused schedule again from its next tick still to come at now: the ticks it missed while
+// paused are never paid. One past its end_at ends it.
+func (s *DualTokenStore) ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time) (AgentSchedule, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return AgentSchedule{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	sc, err := scanAgentSchedule(tx.QueryRow(ctx, `SELECT `+agentScheduleColumns+` FROM agent_payment_schedules
+		WHERE id = $1 AND workspace_id = $2 AND active FOR UPDATE`, scheduleID, workspaceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sc, ErrScheduleNotFound
+	}
+	if err != nil {
+		return sc, fmt.Errorf("economy: resume schedule: %w", err)
+	}
+	if !sc.Paused {
+		return sc, nil
+	}
+	next := sc.NextRunAt.UTC()
+	for next.Before(now) {
+		next = nextTick(next, sc.Every)
+	}
+	sc, err = scanAgentSchedule(tx.QueryRow(ctx, `UPDATE agent_payment_schedules SET paused = false, next_run_at = $2,
+		active = active AND (end_at IS NULL OR $2 <= end_at) WHERE id = $1 RETURNING `+agentScheduleColumns, sc.ID, next))
+	if err != nil {
+		return sc, fmt.Errorf("economy: resume schedule: %w", err)
+	}
+	return sc, tx.Commit(ctx)
+}
+
 // SetAgentTopUp sets an agent's automatic top-up: below belowULXC, back up to toULXC.
 func (s *DualTokenStore) SetAgentTopUp(ctx context.Context, workspaceID, agentID string, belowULXC, toULXC int64) (AgentTopUp, error) {
 	t := AgentTopUp{AgentID: agentID, BelowULXC: belowULXC, ToULXC: toULXC}
@@ -519,7 +677,7 @@ func (s *DualTokenStore) runScheduleTick(ctx context.Context, now time.Time) (st
 	var sc AgentSchedule
 	err = tx.QueryRow(ctx, `SELECT workspace_id, id, COALESCE(from_agent_id, ''), COALESCE(to_agent_id, ''), COALESCE(to_listing_id, ''), COALESCE(to_payee_id, ''),
 		amount_ulxc, amount_minor, currency, memo, every, next_run_at, COALESCE(recurring_plan_id, '')
-		FROM agent_payment_schedules WHERE active AND next_run_at <= $1 ORDER BY next_run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
+		FROM agent_payment_schedules WHERE active AND NOT paused AND next_run_at <= $1 ORDER BY next_run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
 		Scan(&workspaceID, &sc.ID, &sc.FromAgentID, &sc.ToAgentID, &sc.ToListingID, &sc.ToPayeeID, &sc.AmountULXC, &sc.AmountMinor, &sc.Currency,
 			&sc.Memo, &sc.Every, &sc.NextRunAt, &sc.RecurringPlanID)
 	if errors.Is(err, pgx.ErrNoRows) {

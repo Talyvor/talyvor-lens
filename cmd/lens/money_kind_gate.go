@@ -75,6 +75,8 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/schedules/{}":                 moneySideEither,
 	"/v1/workspaces/{}/agents/schedules/{}/runs":            moneySideEither,
 	"/v1/workspaces/{}/agents/schedules/{}/skip":            moneySideEither,
+	"/v1/workspaces/{}/agents/schedules/{}/pause":           moneySideEither,
+	"/v1/workspaces/{}/agents/schedules/{}/resume":          moneySideEither,
 	"/v1/workspaces/{}/agents/statement":                    moneySideEither,
 	"/v1/workspaces/{}/agents/{}":                           moneySideEither,
 	"/v1/workspaces/{}/agents/{}/analytics":                 moneySideEither,
