@@ -1243,6 +1243,9 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		for i := range list {
+			list[i] = decisionRecordFor(req, list[i])
+		}
 		if wantsCSV(req) {
 			writeListCSV(w, "approvals", list)
 			return
@@ -1258,7 +1261,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:
-			writeJSONOK(w, http.StatusOK, a)
+			writeJSONOK(w, http.StatusOK, decisionRecordFor(req, a))
 		}
 	})
 	decide := func(approve bool) http.HandlerFunc {
@@ -2112,6 +2115,16 @@ func writePendingApproval(w http.ResponseWriter, err error) bool {
 	writeJSONOK(w, http.StatusAccepted, map[string]any{"status": "pending_approval", "approval_id": need.ApprovalID,
 		"amount_ulxc": need.AmountULXC, "message": need.Error()})
 	return true
+}
+
+// decisionRecordFor is a with its decision record (B28.317) only for a person who may decide it — the owner, an admin or
+// an approval role, as declineReason names them; for anyone else, an agent's own key among them, decided_by and
+// decision_note are blank. The decline's reason, which the agent is told (B55.18), stays.
+func decisionRecordFor(req *http.Request, a economy.AgentApproval) economy.AgentApproval {
+	if _, ok := storedanswers.OwnerOrRole(req.Context(), approvalRoles...); !ok {
+		a.DecidedBy, a.DecisionNote = "", ""
+	}
+	return a
 }
 
 // declineReason carries what the owner wrote when declining (B55.18) on req's context, and the decision record (B28.317):

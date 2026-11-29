@@ -175,7 +175,7 @@ func openAPIWalletSchemas() map[string]any {
 				"deny_reason":          map[string]any{"type": "string", "description": "what the owner wrote when declining it, up to 200 characters (B55.18); absent when none"},
 				"approved_by_agent_id": map[string]any{"type": "string", "description": "the approver agent that approved it within its own limits (B45.28); absent when the owner did"},
 				"decided_by":           map[string]any{"type": "string", "description": "who approved or declined it (B28.317): jwt:user:<id>, with :role:<role> for a member deciding by their role, <method>:key:<id> for a key, agent:<id> for an approver agent; absent until decided"},
-				"decision_note":        map[string]any{"type": "string", "description": "the note the person deciding wrote for the record, up to 200 characters (B28.317); never told to the agent; absent when none"},
+				"decision_note":        map[string]any{"type": "string", "description": "the note the person deciding wrote for the record, up to 200 characters (B28.317); never told to the agent: blank, with decided_by, for any caller but the owner, an admin or an approval role; absent when none"},
 				"payee": map[string]any{
 					"type":     "object",
 					"nullable": true,

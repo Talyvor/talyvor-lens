@@ -206,3 +206,57 @@ func TestB28317_ASignedApprovalRecordsWhoDecidedAndTheirNote(t *testing.T) {
 			"\"signed off\", with the owner's mandate", status, by, note, mandate)
 	}
 }
+
+// B28.317 — the decision record is the workspace's, never the agent's: an agent's own key reads the approvals list, its
+// CSV and the one approval without decided_by or decision_note, while the owner's read of the same approval shows both.
+// The decline's reason, which the agent is told (B55.18), still reaches it.
+func TestB28317_AnAgentsKeyNeverReadsTheDecisionRecord(t *testing.T) {
+	pool := agentRoutesDB(t)
+	ctx := context.Background()
+	const ws = "ws-b28317-agent"
+	store, ag := b501Agents(t, pool, ws)
+	if _, err := store.SetAgentRules(ctx, ws, ag[0].ID, economy.AgentRules{ApprovalAboveULXC: 1_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	mountAgentAccountRoutes(r, store, tenant.NewStore(pool))
+	owner := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "user-owner", Scopes: []string{auth.ScopeKeys}}
+	agentKey := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "k-agent", Scopes: []string{auth.ScopeProxy}}
+	call := func(who *auth.AuthContext, method, path, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(auth.WithAuthContext(req.Context(), who))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	base := "/v1/workspaces/" + ws + "/agents/approvals"
+	a, err := store.RequestPaymentApproval(ctx, ws, ag[0].ID, ag[1].ID, 5_000_000, "invoice", "hosting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := call(owner, http.MethodPost, base+"/"+a.ID+"/deny", `{"reason": "not this month", "note": "private note for the books"}`); code != http.StatusOK {
+		t.Fatalf("deny: %d %s", code, body)
+	}
+
+	for _, path := range []string{base, base + "?format=csv", base + "/" + a.ID} {
+		code, body := call(agentKey, http.MethodGet, path, "")
+		if code != http.StatusOK {
+			t.Fatalf("agent's key reads %s: %d %s", path, code, body)
+		}
+		if strings.Contains(body, "private note for the books") || strings.Contains(body, "user-owner") {
+			t.Errorf("agent's key reads %s with the decision record: %s", path, body)
+		}
+		if !strings.Contains(body, "not this month") {
+			t.Errorf("agent's key reads %s without the decline's reason, which it is told: %s", path, body)
+		}
+	}
+	_, body := call(owner, http.MethodGet, base+"/"+a.ID, "")
+	var one economy.AgentApproval
+	if err := json.Unmarshal([]byte(body), &one); err != nil {
+		t.Fatal(err)
+	}
+	if one.DecidedBy != "jwt:user:user-owner" || one.DecisionNote != "private note for the books" {
+		t.Errorf("owner reads decided_by %q, decision_note %q; want the record", one.DecidedBy, one.DecisionNote)
+	}
+}
