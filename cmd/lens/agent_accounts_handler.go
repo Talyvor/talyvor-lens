@@ -66,7 +66,9 @@ import (
 //	                                                           a looser save, rollback, template or boost then carries
 //	                                                           {"assertion"} over the challenge once the workspace has a key
 //	GET  /v1/workspaces/{wsID}/agents/approvals                requests that needed approval, newest first;
-//	                                                           a payment's names its payee and memo (B23.5)
+//	                                                           a payment's names its payee and memo (B23.5);
+//	                                                           B28.476: an agent's own key gets only its own agent's,
+//	                                                           and those of the agent it approves for (B45.28)
 //	POST /v1/workspaces/{wsID}/agents/approvals/{id}/approve   let that request through, once; with
 //	                                                           {"always_allow": {"amount_ulxc", "per": "day"|"month"}} (B41.104)
 //	                                                           also let the agent pay that payee up to it without approval
@@ -369,6 +371,7 @@ type agentBank interface {
 	ListKeys(ctx context.Context, workspaceID string) ([]economy.Key, error)
 	ApprovalChallenge(ctx context.Context, workspaceID, approvalID string, allow *economy.PayeeAllowance) (challenge string, credentialIDs []string, err error)
 	GetAgentApproval(ctx context.Context, workspaceID, approvalID string) (economy.AgentApproval, error)
+	GetAgentApprover(ctx context.Context, workspaceID, agentID string) (economy.AgentApprover, error) // B28.476
 	BatchApprovalChallenge(ctx context.Context, workspaceID string, ids []string, approve bool) (challenge string, credentialIDs []string, err error)
 	DecideAgentApprovals(ctx context.Context, workspaceID string, ids []string, approve bool, a *passkey.Assertion) ([]economy.AgentApproval, error)
 	PushPublicKey() (string, bool)
@@ -1251,9 +1254,21 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		for i := range list {
-			list[i] = decisionRecordFor(req, list[i])
+		readable, err := approvalsReadable(req, bank, chi.URLParam(req, "wsID"))
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
 		}
+		own := make([]economy.AgentApproval, 0, len(list))
+		for _, a := range list {
+			if ok, err := readable(a); err != nil {
+				writeJSONErr(w, http.StatusInternalServerError, err.Error())
+				return
+			} else if ok {
+				own = append(own, decisionRecordFor(req, a))
+			}
+		}
+		list = own
 		if wantsCSV(req) {
 			writeListCSV(w, "approvals", list)
 			return
@@ -1263,6 +1278,9 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 	// B62.9: one approval, with why a payment it approved was stopped; another workspace's is 404.
 	r.Get("/v1/workspaces/{wsID}/agents/approvals/{approvalID}", func(w http.ResponseWriter, req *http.Request) {
 		a, err := bank.GetAgentApproval(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "approvalID"))
+		if err == nil { // B28.476: another agent's approval is not found by an agent's own key
+			err = refuseUnreadableApproval(req, bank, chi.URLParam(req, "wsID"), a)
+		}
 		switch {
 		case errors.Is(err, economy.ErrApprovalNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -2232,7 +2250,7 @@ func unknownRuleTemplate(id string) string {
 
 // keyAgent names the agent whose own key made req, or "" for an owner, a member or any other key (B50.24): an agent's
 // key reads only its own entry on the workspace-wide agent routes.
-func keyAgent(req *http.Request, bank agentBank) (string, error) {
+func keyAgent(req *http.Request, bank keyAgents) (string, error) {
 	actx := auth.GetAuthContext(req.Context())
 	if actx == nil || actx.APIKeyID == "" {
 		return "", nil
@@ -2242,6 +2260,54 @@ func keyAgent(req *http.Request, bank agentBank) (string, error) {
 		return "", nil
 	}
 	return id, err
+}
+
+type keyAgents interface {
+	AgentOfKey(ctx context.Context, scopedKeyID string) (agentID, workspaceID string, err error)
+}
+
+type approvalReaders interface {
+	keyAgents
+	GetAgentApprover(ctx context.Context, workspaceID, agentID string) (economy.AgentApprover, error)
+}
+
+// approvalsReadable says which of wsID's approvals req may read (B28.476). An agent's own key reads its own agent's,
+// and those of the agent it is the approver in force for (B45.28), which it is asked to approve; never another agent's,
+// as it reads only its own entry on the book (B50.23). The owner, a member, a role and any other key read every one.
+func approvalsReadable(req *http.Request, bank approvalReaders, wsID string) (func(economy.AgentApproval) (bool, error), error) {
+	agent, err := keyAgent(req, bank)
+	if err != nil || agent == "" {
+		return func(economy.AgentApproval) (bool, error) { return true, nil }, err
+	}
+	approves := map[string]bool{} // the agents whose approver agent is, one read each
+	return func(a economy.AgentApproval) (bool, error) {
+		if a.AgentID == agent {
+			return true, nil
+		}
+		ok, seen := approves[a.AgentID]
+		if !seen {
+			ap, err := bank.GetAgentApprover(req.Context(), wsID, a.AgentID)
+			if err != nil && !errors.Is(err, economy.ErrNotApprover) {
+				return false, err
+			}
+			ok = err == nil && ap.ApproverAgentID == agent
+			approves[a.AgentID] = ok
+		}
+		return ok, nil
+	}, nil
+}
+
+// refuseUnreadableApproval is economy.ErrApprovalNotFound when req may not read a (approvalsReadable), so another
+// agent's approval is 404 to an agent's own key, as another workspace's is.
+func refuseUnreadableApproval(req *http.Request, bank approvalReaders, wsID string, a economy.AgentApproval) error {
+	readable, err := approvalsReadable(req, bank, wsID)
+	if err != nil {
+		return err
+	}
+	if ok, err := readable(a); err != nil || ok {
+		return err
+	}
+	return economy.ErrApprovalNotFound
 }
 
 // ownerOnly admits the workspace's owner or an admin — the rule stored-answer deletion uses.
