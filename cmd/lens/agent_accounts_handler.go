@@ -2114,7 +2114,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrMoneyAccountNotFound):
 				writeJSONErr(w, http.StatusNotFound, err.Error())
 			case errors.Is(err, economy.ErrPayeeCurrency), errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrIdempotencyKeyReused),
-				errors.Is(err, economy.ErrMoneyAccountNotOpen):
+				errors.Is(err, economy.ErrMoneyAccountNotOpen), errors.Is(err, economy.ErrPayeeCannotBePaid):
 				writeJSONErr(w, http.StatusConflict, err.Error())
 			case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrApprovalRequired), errors.Is(err, economy.ErrCapabilityNotCleared),
 				errors.Is(err, workspace.ErrMoneyWall):
@@ -2139,7 +2139,8 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrPaymentMemo):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrAgentOwnerless), errors.Is(err, economy.ErrIdempotencyKeyReused):
+		case errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrAgentOwnerless), errors.Is(err, economy.ErrIdempotencyKeyReused),
+			errors.Is(err, economy.ErrPayeeCannotBePaid):
 			writeJSONErr(w, http.StatusConflict, err.Error())
 		case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrApprovalRequired), errors.Is(err, economy.ErrWashTrade),
 			errors.Is(err, economy.ErrCapabilityNotCleared), errors.Is(err, workspace.ErrMoneyWall):

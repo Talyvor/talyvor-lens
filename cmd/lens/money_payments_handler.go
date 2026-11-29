@@ -235,7 +235,7 @@ func writePaymentErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrPayeeUnconfirmed), errors.Is(err, economy.ErrPayeeCoolingOff), errors.Is(err, economy.ErrAddressProofNeeded), errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrIdempotencyKeyReused),
 		errors.Is(err, economy.ErrMoneyAccountNotOpen), errors.Is(err, economy.ErrQuote), errors.Is(err, economy.ErrPayeeNameShared),
-		errors.Is(err, economy.ErrPaymentNotPosted):
+		errors.Is(err, economy.ErrPaymentNotPosted), errors.Is(err, economy.ErrPayeeCannotBePaid):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrApprovalRequired), errors.Is(err, economy.ErrCapabilityNotCleared),
 		errors.Is(err, economy.ErrPaymentUnsigned), errors.Is(err, economy.ErrKeyBeforeLivePayment), errors.Is(err, passkey.ErrInvalid),

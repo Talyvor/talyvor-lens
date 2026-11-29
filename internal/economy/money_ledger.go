@@ -439,7 +439,7 @@ func postMoneyTx(ctx context.Context, tx pgx.Tx, e MoneyEntry, screener PaymentS
 		return MoneyEntry{}, err
 	}
 	if e.payeeWorkspaceID != "" {
-		if err := refuseFrozen(ctx, tx, e.payeeWorkspaceID, c); err != nil {
+		if err := refusePayeeFrozen(ctx, tx, e.payeeWorkspaceID, c); err != nil {
 			return MoneyEntry{}, err
 		}
 	}

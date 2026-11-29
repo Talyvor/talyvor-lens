@@ -12,6 +12,10 @@ import (
 // ErrWorkspaceFrozen: an operator froze the workspace's money capabilities on a compliance case (B30.8).
 var ErrWorkspaceFrozen = errors.New("economy: refused: an operator has frozen this workspace's money capabilities")
 
+// ErrPayeeCannotBePaid: the account being paid is frozen, held for review or held after a number move, which the payer
+// is not told more of (B30.149).
+var ErrPayeeCannotBePaid = errors.New("economy: this account cannot be paid just now")
+
 // Freeze is an operator's freeze on a workspace's money capabilities, on a compliance case: while it stands every
 // AMBER and RED capability refuses the workspace's money, test or live, and the GREEN ones — Talyvor's own
 // services — go on.
@@ -89,6 +93,19 @@ func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 // refuseFrozen is frozenRefusal as an error: nil when c may move workspaceID's money.
 func refuseFrozen(ctx context.Context, q pgxDB, workspaceID string, c Capability) error {
 	return refusalErr(frozenRefusal(ctx, q, workspaceID, c))
+}
+
+// refusePayeeFrozen is refuseFrozen for the workspace being paid: any refusal is ErrPayeeCannotBePaid, so the payer
+// reads nothing of the payee's case, review or hold, nor a refusal worded as if it were about their own account.
+func refusePayeeFrozen(ctx context.Context, q pgxDB, payeeWorkspaceID string, c Capability) error {
+	r, err := frozenRefusal(ctx, q, payeeWorkspaceID, c)
+	if err != nil {
+		return err
+	}
+	if r != nil {
+		return ErrPayeeCannotBePaid
+	}
+	return nil
 }
 
 // refuseFrozenAnyClass is freezeRefusal as an error: money a GREEN capability would move into or out of a frozen

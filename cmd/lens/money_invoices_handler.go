@@ -221,7 +221,7 @@ func writeInvoiceErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &refusal), errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrApprovalRequired):
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrInvoiceState), errors.Is(err, economy.ErrInvoiceShort), errors.Is(err, economy.ErrInvoicePayerPaused),
-		errors.Is(err, economy.ErrMoneyAccountNotOpen), errors.Is(err, economy.ErrIdempotencyKeyReused):
+		errors.Is(err, economy.ErrMoneyAccountNotOpen), errors.Is(err, economy.ErrIdempotencyKeyReused), errors.Is(err, economy.ErrPayeeCannotBePaid):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	default:
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
