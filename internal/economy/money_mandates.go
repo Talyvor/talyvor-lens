@@ -437,7 +437,7 @@ func (s *DualTokenStore) PullMandate(ctx context.Context, mandateID string, paye
 	}
 	// The agent's row is held too, as every movement of its money holds it, and Pause every agent is read after the lock.
 	var paused, allPaused bool
-	if err := tx.QueryRow(ctx, `SELECT paused_at IS NOT NULL OR archived_at IS NOT NULL FROM agent_accounts WHERE id = $1 FOR UPDATE`,
+	if err := tx.QueryRow(ctx, `SELECT paused_at IS NOT NULL OR archived_at IS NOT NULL OR (ends_at <= now()) IS TRUE FROM agent_accounts WHERE id = $1 FOR UPDATE`,
 		m.AgentID).Scan(&paused); err != nil {
 		return MandatePull{}, fmt.Errorf("economy: pull mandate: %w", err)
 	}

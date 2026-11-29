@@ -167,6 +167,20 @@ func TestMandateRoutes_APayeePullsWithinTheMandateAndNotAfterIt(t *testing.T) {
 		t.Errorf("the payee's mandates = %d %v, want the one received, £40.00 pulled this month", code, out)
 	}
 
+	// B28.311 — once the agent's end date has passed it pulls nothing, before the sweep has paused it.
+	if _, err := pool.Exec(ctx, `UPDATE agent_accounts SET ends_at = now() - interval '1 second' WHERE id = $1`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := call(payeeWS, "", http.MethodPost, pullPath, `{"amount_minor":500,"idempotency_key":"inv-ended"}`); code != http.StatusConflict {
+		t.Fatalf("a pull past the agent's end date = %d %v, want 409", code, out)
+	}
+	if got := postings(); len(got) != 4 {
+		t.Fatalf("a pull past the agent's end date posted %v; want still the four", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_accounts SET ends_at = NULL WHERE id = $1`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Revoked by the owner, it pulls nothing.
 	if code, out := call(ws, "", http.MethodPost, "/v1/money/mandates/"+m["id"].(string)+"/revoke", ""); code != http.StatusOK || out["status"] != "revoked" {
 		t.Fatalf("revoke = %d %v, want 200 revoked", code, out)
