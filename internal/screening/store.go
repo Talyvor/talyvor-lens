@@ -355,12 +355,12 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 		best[key{a.List, a.EntryID}] = partners.ScreeningMatch{Name: name, List: a.List, Entry: a.EntryID, ScoreBPS: 10_000,
 			Listed: a.Name + ": " + a.Asset + " address " + a.Address}
 	}
-	words := strings.Fields(n)
+	screened := newScreened(n)
 	for _, e := range s.idx {
 		if e.norm == n {
 			continue
 		}
-		if score := closeness(words, e.words, s.threshold); score > 0 {
+		if score := screened.closeness(e.words, s.threshold); score > 0 {
 			consider(e, score)
 		}
 	}

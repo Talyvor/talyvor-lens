@@ -494,19 +494,40 @@ const DefaultFuzzyThreshold = 0.89
 // thresholdBPS similar — its initials (one-letter words) excepted, as a name is often written without them — and a
 // listed name of one word needs the reverse too: every word of the screened name, initials excepted, close to it. So
 // a first name shared with a listed person counts for nothing on its own, and "AA ENERGY FZCO (DUBAI)" is still held
-// against AA ENERGY FZCO.
+// against AA ENERGY FZCO. Two words run together on either side are one word of the other when they are exactly it
+// ("ALQAIDA" is AL QAIDA, "Abu Bakr" is ABUBAKR); a pair joined and respelt at once is left to the operator, as
+// scoring two words joined as one close word is the whole-name score again.
 //
 // The whole name scored as one string, as it was until B30.152, let a shared first name carry most of the score: it
 // held Andrei Gogu, Andrei Rusu and 8 of 18 such names against GUZUN, Andrei and GURZHY, Andrei.
 func Closeness(name, listed string, thresholdBPS int) int {
-	return closeness(strings.Fields(name), strings.Fields(listed), thresholdBPS)
+	return newScreened(name).closeness(strings.Fields(listed), thresholdBPS)
 }
 
-func closeness(name, listed []string, thresholdBPS int) int {
-	if len(name) == 0 || len(listed) == 0 {
+// screened is a normalised name being screened: its words, and each two of them run together.
+type screened struct {
+	words  []string
+	set    map[string]bool
+	joined map[string]bool
+}
+
+func newScreened(norm string) screened {
+	s := screened{words: strings.Fields(norm), set: map[string]bool{}, joined: map[string]bool{}}
+	for i, w := range s.words {
+		s.set[w] = true
+		for j, v := range s.words {
+			if i != j {
+				s.joined[w+v] = true
+			}
+		}
+	}
+	return s
+}
+
+func (s screened) closeness(listed []string, thresholdBPS int) int {
+	if len(s.words) == 0 || len(listed) == 0 {
 		return 0
 	}
-	score := 9_999
 	// best is the similarity of w to its closest word in ws, or 0 when none is at least thresholdBPS similar.
 	best := func(w string, ws []string) int {
 		b := 0
@@ -520,38 +541,51 @@ func closeness(name, listed []string, thresholdBPS int) int {
 		}
 		return b
 	}
-	needed := 0
-	for _, w := range listed {
-		if len(w) == 1 && len(listed) > 1 {
-			continue
-		}
-		needed++
-		b := best(w, name)
-		if b == 0 {
-			return 0
-		}
-		score = min(score, b)
-	}
-	if needed == 0 { // a listed name of initials alone: every one of them is needed
-		for _, w := range listed {
-			b := best(w, name)
-			if b == 0 {
-				return 0
-			}
-			score = min(score, b)
-		}
-	}
-	if len(listed) == 1 {
-		for _, w := range name {
-			if len(w) == 1 && len(name) > 1 {
+	// cover is the weakest of a's words each matched in b: closely, or exactly with two of the one run together
+	// (inSet: a word of b; inJoined: two of b's run together); 0 when one is not matched. initials says whether a's
+	// one-letter words may go unmatched.
+	cover := func(a, b []string, inSet, inJoined func(string) bool, initials bool) int {
+		score, done := 9_999, make([]bool, len(a))
+		for i, w := range a {
+			if done[i] || initials && len(w) == 1 {
 				continue
 			}
-			b := best(w, listed)
-			if b == 0 {
+			if inJoined(w) {
+				done[i] = true
+				continue
+			}
+			if sc := best(w, b); sc > 0 {
+				done[i], score = true, min(score, sc)
+				continue
+			}
+			for j, v := range a {
+				if j != i && (inSet(w+v) || inSet(v+w)) {
+					done[i], done[j] = true, true
+					break
+				}
+			}
+			if !done[i] {
 				return 0
 			}
-			score = min(score, b)
 		}
+		return score
+	}
+	listedSet := func(x string) bool { return slices.Contains(listed, x) }
+	listedJoined := func(x string) bool {
+		for i, w := range listed {
+			for j, v := range listed {
+				if i != j && len(w)+len(v) == len(x) && strings.HasPrefix(x, w) && strings.HasSuffix(x, v) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// initials: a name's one-letter words may go unmatched when it has a longer one.
+	initials := func(ws []string) bool { return slices.ContainsFunc(ws, func(w string) bool { return len(w) > 1 }) }
+	score := cover(listed, s.words, func(x string) bool { return s.set[x] }, func(x string) bool { return s.joined[x] }, initials(listed))
+	if score > 0 && len(listed) == 1 {
+		score = min(score, cover(s.words, listed, listedSet, listedJoined, initials(s.words)))
 	}
 	return score
 }
