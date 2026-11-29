@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/talyvor/lens/internal/passkey"
 )
 
 // agent_fund_requests.go — B28.73: THE OWNER'S SDK AND MCP TOOLS ASK TO FUND AN AGENT; A PERSON FUNDS IT.
@@ -18,7 +20,9 @@ import (
 // LXC to one of its agents, under an Idempotency-Key, and gets back an approval link. Nothing moves while it is
 // pending. A person signed in to the workspace approves it from the link, and FundAgent then moves it: one posting,
 // its ref the request's key, so the same key is one posting however often it is sent or approved. A declined request
-// moves nothing. Class: rules_approvals_statements_pots, GREEN — the request moves nothing; the approval is FundAgent's.
+// moves nothing. Once the workspace has a passkey or the phone's key (B50.67), the approval is signed by one of them over
+// FundRequestChallenge's challenge, as an agent's approval is: a workspace whose only key is the phone's approves on the
+// phone only. Class: rules_approvals_statements_pots, GREEN — the request moves nothing; the approval is FundAgent's.
 
 var (
 	// ErrFundRequest: arguments a fund request cannot have.
@@ -117,11 +121,38 @@ func (s *DualTokenStore) AgentFundRequestByID(ctx context.Context, workspaceID, 
 	  WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
 }
 
+// fundRequestPurpose (B50.67) is the purpose approving fund request id is signed for.
+func fundRequestPurpose(id string) string { return "fund_request:" + id }
+
+// FundRequestChallenge (B50.67) issues the challenge approving workspaceID's fund request id is signed over, and the
+// workspace's passkeys that may sign it. A declined request is ErrFundRequestDecided.
+func (s *DualTokenStore) FundRequestChallenge(ctx context.Context, workspaceID, id string) (challenge string, credentialIDs []string, err error) {
+	r, err := s.AgentFundRequestByID(ctx, workspaceID, id)
+	if err != nil {
+		return "", nil, err
+	}
+	if r.Status == FundRequestDeclined {
+		return "", nil, fmt.Errorf("%w: it was declined", ErrFundRequestDecided)
+	}
+	keys, err := s.ListPasskeys(ctx, workspaceID)
+	if err != nil {
+		return "", nil, err
+	}
+	credentialIDs = []string{}
+	for _, k := range keys {
+		credentialIDs = append(credentialIDs, k.CredentialID)
+	}
+	c, err := s.newChallenge(ctx, workspaceID, fundRequestPurpose(id))
+	return c, credentialIDs, err
+}
+
 // ApproveAgentFundRequest is by's approval of workspaceID's fund request id: FundAgent moves its amount to its agent
-// under its key, and it is approved. An approved request approved again moves nothing more; a declined one is
+// under its key, and it is approved. Once the workspace has a passkey or device key, only with a's assertion by one of
+// them over FundRequestChallenge's challenge, which it spends; else ErrPasskeyRequired or passkey.ErrInvalid, and
+// nothing moves (B50.67). An approved request approved again moves nothing more; a declined one is
 // ErrFundRequestDecided. A refusal of FundAgent's — the workspace cannot cover it, the agent has no owner — leaves it
-// pending, to be approved once that is put right.
-func (s *DualTokenStore) ApproveAgentFundRequest(ctx context.Context, workspaceID, id, by string) (AgentFundRequest, error) {
+// pending, and its challenge open, to be approved once that is put right.
+func (s *DualTokenStore) ApproveAgentFundRequest(ctx context.Context, workspaceID, id, by string, a *passkey.Assertion) (AgentFundRequest, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return AgentFundRequest{}, err
@@ -136,6 +167,9 @@ func (s *DualTokenStore) ApproveAgentFundRequest(ctx context.Context, workspaceI
 	if r.Status == FundRequestDeclined {
 		return r, fmt.Errorf("%w: it was declined", ErrFundRequestDecided)
 	}
+	if err := s.authorizeSignedTx(ctx, tx, workspaceID, fundRequestPurpose(id), a, ErrPasskeyRequired); err != nil {
+		return r, err
+	}
 	// Approved or not, the move is FundAgent's under the request's key: a key already posted moves nothing again, so a
 	// second approval, or one after a first whose mark was lost, answers the balance and posts nothing.
 	bal, err := s.FundAgent(WithMoveKey(ctx, r.IdempotencyKey), workspaceID, r.AgentID, r.AmountULXC)
@@ -144,7 +178,7 @@ func (s *DualTokenStore) ApproveAgentFundRequest(ctx context.Context, workspaceI
 	}
 	r.BalanceULXC = &bal
 	if r.Status == FundRequestApproved {
-		return r, nil
+		return r, tx.Commit(ctx) // the signature is spent all the same
 	}
 	if err := tx.QueryRow(ctx, `UPDATE agent_fund_requests SET status = 'approved', decided_at = now(), decided_by = $2
 	  WHERE id = $1 RETURNING status, decided_at, decided_by`, id, by).Scan(&r.Status, &r.DecidedAt, &r.DecidedBy); err != nil {
