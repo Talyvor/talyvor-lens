@@ -27,7 +27,7 @@ starting value.
 
 | Setting | Starting value | What it means |
 |---|---|---|
-| `LENS_SCREENING_FUZZY_THRESHOLD` | `0.9` | A name at least this similar (Jaro-Winkler, 0 to 1) to one on a sanctions list holds its payee or payment for an operator. |
+| `LENS_SCREENING_FUZZY_THRESHOLD` | `0.89` | A name whose words are this similar (Jaro-Winkler, 0 to 1, word by word) to a listed name's — every word of the shorter of the two names, at least two words — holds its payee or payment for an operator. `internal/screening/testdata/name_matches.csv` sets it (B30.152). |
 
 ## Money in from outside (B30.15)
 
