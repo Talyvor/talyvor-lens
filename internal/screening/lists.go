@@ -542,10 +542,11 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 	}
 	// cover is the weakest similarity of a's words each matched to a word of b — closely, exactly as two of b's run
 	// together, or run together with another of a's exactly as one of b's — or 0 when one is not matched, or when fewer
-	// than two of b's words are matched and a and b are not one word each.
+	// than two words are matched and a and b are not one word each. Two of a's words run together as one of b's count
+	// as two words matched, as two of b's run together as one of a's do.
 	cover := func(a, b []string) int {
 		initials := slices.ContainsFunc(a, func(w string) bool { return len(w) > 1 })
-		score, words, done, hit := 9_999, 0, make([]bool, len(a)), map[int]bool{}
+		score, words, joins, done, hit := 9_999, 0, 0, make([]bool, len(a)), map[int]bool{}
 		for i, w := range a {
 			if done[i] || initials && len(w) == 1 {
 				continue
@@ -564,7 +565,7 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 					continue
 				}
 				if k := max(slices.Index(b, w+v), slices.Index(b, v+w)); k >= 0 {
-					done[i], done[j], hit[k] = true, true, true
+					done[i], done[j], hit[k], joins = true, true, true, joins+1
 					break
 				}
 			}
@@ -572,7 +573,7 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 				return 0
 			}
 		}
-		if len(hit) < 2 && !(words == 1 && len(b) == 1) {
+		if len(hit)+joins < 2 && !(words == 1 && len(b) == 1) {
 			return 0
 		}
 		return score
