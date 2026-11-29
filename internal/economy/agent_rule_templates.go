@@ -26,7 +26,8 @@ func ruleTemplate(id, name, summary string, set func(*AgentRules)) RuleTemplate 
 		PayeeMonthlyLimitsULXC: map[string]int64{}, PayeeAllowances: map[string]PayeeAllowance{},
 		AllowedCurrencies: []string{}, FXDailyLimitULXC: &fxDaily, MayInstantTransfer: &mayInstant,
 		PayeeDailyLimitsMinor: map[string]int64{}, PayeeMonthlyLimitsMinor: map[string]int64{}, FXDailyLimitMinor: new(int64),
-		AllowedMerchantCategories: []string{}, BlockedMerchantCategories: []string{}, QuietFrom: new(string), QuietUntil: new(string)}
+		AllowedMerchantCategories: []string{}, BlockedMerchantCategories: []string{}, QuietFrom: new(string), QuietUntil: new(string),
+		PayeeCountries: map[string]string{}, PayeeCurrencies: map[string]string{}}
 	set(&r)
 	// B61.12: the same limits held in dollars at the peg, the currency the rules are judged in.
 	r.Currency, r.MaxPerPaymentMinor, r.DailyLimitMinor = CurrencyUSD, centsAtPeg(r.MaxPerRequestULXC), centsAtPeg(r.DailyLimitULXC)
