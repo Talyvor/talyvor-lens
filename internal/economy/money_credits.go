@@ -92,7 +92,8 @@ func (s *DualTokenStore) BuyCredits(ctx context.Context, workspaceID string, in 
 	}
 	e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: workspaceID, Capability: CapabilityCurrencyAccounts, Kind: "credit_purchase",
 		IdempotencyKey: "credits:" + p.IdempotencyKey, Funding: p.Funding, Memo: "credits", Postings: []MoneyPosting{
-			{AccountID: p.AccountID, AmountMinor: -p.AmountMinor}, {AccountID: revenue, AmountMinor: p.AmountMinor}}}, s.screener)
+			{AccountID: p.AccountID, AmountMinor: -p.AmountMinor}, {AccountID: revenue, AmountMinor: p.AmountMinor}}},
+		noPartnerPostings) // between Talyvor's own accounts: nothing to screen, no second connection (B50.54)
 	if err != nil {
 		return CreditPurchase{}, err
 	}

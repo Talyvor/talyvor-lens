@@ -23,6 +23,7 @@ func TestMoneyCreditRoutes_ATestPurchasePostsOneEntryAndOneMatchingCreditRow(t *
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3025-credits"
+	confirmedAccounts(t, pool, ws) // B61.52
 	reg := partners.NewRegistry(nil)
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	store.SetAccountPartners(reg)
