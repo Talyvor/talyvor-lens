@@ -152,8 +152,9 @@ func (a *sanctionsListAlert) failed(ctx context.Context, err error, now time.Tim
 }
 
 // refreshSanctionsLists keeps the sanctions lists current: each is downloaded once a day, and a failed download keeps
-// the copy in force, alerts the operator, and is shown stale at GET /v1/admin/screening until one succeeds.
-func refreshSanctionsLists(ctx context.Context, store *screening.Store, alert *sanctionsListAlert) {
+// the copy in force, alerts the operator, and is shown stale at GET /v1/admin/screening until one succeeds. While the
+// lists are fresh, the account holders queued for them are screened (B30.149) — the first run, every account there was.
+func refreshSanctionsLists(ctx context.Context, store *screening.Store, alert *sanctionsListAlert, holders *screening.Screener) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for {
@@ -164,6 +165,10 @@ func refreshSanctionsLists(ctx context.Context, store *screening.Store, alert *s
 			slog.Error("screening: could not read how old the sanctions lists are", "err", err)
 		} else if stale {
 			alert.tooOld(ctx, age, time.Now())
+		} else if holders != nil {
+			if _, err := holders.ScreenPendingAccounts(ctx); err != nil {
+				slog.Error("screening: the queued account holders were not screened", "err", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

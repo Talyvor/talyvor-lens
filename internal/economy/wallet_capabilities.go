@@ -206,6 +206,7 @@ type CapabilityRefusal struct {
 	Level      *LevelRefusal
 	Freeze     *Freeze
 	Hold       *NumberMoveHold
+	Review     *ReviewHold // B30.149: the account is held for review
 	Terms      *TermsNeeded
 	Country    *CountryRefusal
 	Identity   *IdentityNeeded // B61.52: the account has not confirmed who it is
@@ -231,6 +232,8 @@ func (e *CapabilityRefusal) Error() string {
 	switch {
 	case e.Identity != nil:
 		return ConfirmIdentitySentence
+	case e.Review != nil:
+		return AccountReviewSentence
 	case e.Freeze != nil:
 		// The workspace is told it is frozen and on which case, never the operator's reason.
 		return fmt.Sprintf("%s is refused: an operator has frozen this workspace's money capabilities on compliance case %s. "+
@@ -254,12 +257,13 @@ func (e *CapabilityRefusal) Error() string {
 }
 
 // Is makes a refusal an ErrCapabilityNotCleared, a verification level's an ErrVerificationNeeded too, a freeze's
-// an ErrWorkspaceFrozen, a number move's hold an ErrNumberMoveHold, unaccepted terms' an ErrTermsNotAccepted, and an
+// an ErrWorkspaceFrozen, a number move's hold an ErrNumberMoveHold, a review's hold an ErrAccountUnderReview, unaccepted terms' an ErrTermsNotAccepted, and an
 // unconfirmed account's an ErrIdentityUnconfirmed.
 func (e *CapabilityRefusal) Is(target error) bool {
 	return target == ErrCapabilityNotCleared || (target == ErrVerificationNeeded && e.Level != nil) ||
 		(target == ErrIdentityUnconfirmed && e.Identity != nil) ||
 		(target == ErrWorkspaceFrozen && e.Freeze != nil) || (target == ErrNumberMoveHold && e.Hold != nil) ||
+		(target == ErrAccountUnderReview && e.Review != nil) ||
 		(target == ErrTermsNotAccepted && e.Terms != nil)
 }
 

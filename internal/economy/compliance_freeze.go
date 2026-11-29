@@ -56,7 +56,7 @@ func frozenRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 	return freezeRefusal(ctx, q, workspaceID, c)
 }
 
-// freezeRefusal refuses c for workspaceID while it is frozen, or held after a number move (B61.30), whatever c's class. In a transaction it holds the
+// freezeRefusal refuses c for workspaceID while it is frozen, held for review (B30.149), or held after a number move (B61.30), whatever c's class. In a transaction it holds the
 // freeze lock shared until the transaction ends (FreezeLockSQL).
 func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capability) (*CapabilityRefusal, error) {
 	if _, ok := q.(pgx.Tx); ok {
@@ -70,6 +70,13 @@ func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 	}
 	if f != nil {
 		return &CapabilityRefusal{Capability: c, Freeze: f}, nil
+	}
+	// B30.149: nor does an account held for review, its holder having matched a sanctions list exactly.
+	if r, err := reviewHold(ctx, q, workspaceID); err != nil || r != nil {
+		if err != nil {
+			return nil, err
+		}
+		return &CapabilityRefusal{Capability: c, Review: r}, nil
 	}
 	// B61.30: for a day after the person's number was moved, the account cannot move money either.
 	h, err := numberMoveHold(ctx, q, workspaceID)
