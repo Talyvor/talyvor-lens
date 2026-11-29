@@ -1250,6 +1250,9 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		for i := range list {
+			list[i] = decisionRecordFor(req, list[i])
+		}
 		if wantsCSV(req) {
 			writeListCSV(w, "approvals", list)
 			return
@@ -1265,7 +1268,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:
-			writeJSONOK(w, http.StatusOK, a)
+			writeJSONOK(w, http.StatusOK, decisionRecordFor(req, a))
 		}
 	})
 	decide := func(approve bool) http.HandlerFunc {
@@ -1276,12 +1279,13 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 				Assertion   *passkey.Assertion      `json:"assertion"`
 				AlwaysAllow *economy.PayeeAllowance `json:"always_allow"` // B41.104: approve, and make it a rule
 				Reason      string                  `json:"reason"`       // B55.18: why the owner declined; the agent is told
+				Note        string                  `json:"note"`         // B28.317: for the record, with either decision; never told to the agent
 			}
 			_ = json.NewDecoder(req.Body).Decode(&in)
 			if !mayAlwaysAllow(w, req, in.AlwaysAllow) {
 				return
 			}
-			ctx, ok := declineReason(w, req, in.Reason, approve)
+			ctx, ok := declineReason(w, req, in.Reason, in.Note, approve)
 			if !ok {
 				return
 			}
@@ -1947,6 +1951,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		Decision  string             `json:"decision"`
 		Assertion *passkey.Assertion `json:"assertion"`
 		Reason    string             `json:"reason"` // B55.18: why the owner declined them all; each agent is told
+		Note      string             `json:"note"`   // B28.317: for the record of each, with either decision
 	}
 	readBatch := func(w http.ResponseWriter, req *http.Request) (batchDecision, bool) {
 		var in batchDecision
@@ -1976,7 +1981,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		if !ok {
 			return
 		}
-		ctx, ok := declineReason(w, req, in.Reason, in.Decision == "approve")
+		ctx, ok := declineReason(w, req, in.Reason, in.Note, in.Decision == "approve")
 		if !ok {
 			return
 		}
@@ -2159,16 +2164,31 @@ func writePendingApproval(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// declineReason carries what the owner wrote when declining (B55.18) on req's context; false, after a 400, when it goes
-// with approve or is over 200 characters.
-func declineReason(w http.ResponseWriter, req *http.Request, reason string, approve bool) (context.Context, bool) {
+// decisionRecordFor is a with its decision record (B28.317) only for a person who may decide it — the owner, an admin or
+// an approval role, as declineReason names them; for anyone else, an agent's own key among them, decided_by and
+// decision_note are blank. The decline's reason, which the agent is told (B55.18), stays.
+func decisionRecordFor(req *http.Request, a economy.AgentApproval) economy.AgentApproval {
+	if _, ok := storedanswers.OwnerOrRole(req.Context(), approvalRoles...); !ok {
+		a.DecidedBy, a.DecisionNote = "", ""
+	}
+	return a
+}
+
+// declineReason carries what the owner wrote when declining (B55.18) on req's context, and the decision record (B28.317):
+// who decides, and note; false, after a 400, when the reason goes with approve or is over 200 characters, or the note is.
+func declineReason(w http.ResponseWriter, req *http.Request, reason, note string, approve bool) (context.Context, bool) {
 	if reason = strings.TrimSpace(reason); reason != "" && (approve || utf8.RuneCountInString(reason) > 200) {
 		writeJSONErr(w, http.StatusBadRequest, `reason goes with deny, up to 200 characters`)
 		return nil, false
 	}
+	if note = strings.TrimSpace(note); utf8.RuneCountInString(note) > 200 {
+		writeJSONErr(w, http.StatusBadRequest, `note is up to 200 characters`)
+		return nil, false
+	}
+	who, _ := storedanswers.OwnerOrRole(req.Context(), approvalRoles...) // as ownerOrRole admitted them
 	// B28.315: and who decides, so a payment over the second-approver line counts two different people's approvals.
 	// Only a person signed in on their own session counts.
-	ctx := economy.WithDenyReason(req.Context(), reason)
+	ctx := economy.WithDecision(economy.WithDenyReason(req.Context(), reason), who, note)
 	if actx := auth.GetAuthContext(ctx); actx != nil && actx.AuthMethod == auth.MethodJWT && !actx.IsAdmin {
 		ctx = economy.WithApprover(ctx, actx.UserID)
 	}
