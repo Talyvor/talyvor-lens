@@ -660,8 +660,8 @@ type Config struct {
 	TwilioAPIKeySID           string
 	TwilioAPIKeySecret        string
 	TwilioMessagingServiceSID string
-	// ScreeningFuzzyThreshold is how similar each word of a listed name must be to a word of a payee's or payment's name
-	// for it to be held for an operator (B30.6, word by word since B30.152), above 0 and at most 1. Env:
+	// ScreeningFuzzyThreshold is how similar each word of the shorter of a listed name and a payee's or payment's name
+	// must be to a word of the longer for it to be held for an operator (B30.6, word by word since B30.152), above 0 and at most 1. Env:
 	// LENS_SCREENING_FUZZY_THRESHOLD, which Nicolai sets; until he does, 0.89, screening.DefaultFuzzyThreshold, which
 	// internal/screening/testdata/name_matches.csv sets.
 	ScreeningFuzzyThreshold float64

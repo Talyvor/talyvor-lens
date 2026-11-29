@@ -62,9 +62,9 @@ type indexed struct {
 	words []string // norm's words, which Closeness scores one by one
 }
 
-// NewStore keeps sources' lists in pool, calls a name close to a listed one when every word of the listed name is at
-// least threshold similar to one of the name's (0 to 1: LENS_SCREENING_FUZZY_THRESHOLD, Closeness), and calls the lists stale once one was last downloaded more than
-// maxAge ago (LENS_SCREENING_MAX_AGE_HOURS).
+// NewStore keeps sources' lists in pool, calls a name close to a listed one when every word of the shorter of the two
+// is at least threshold similar to one of the longer's (0 to 1: LENS_SCREENING_FUZZY_THRESHOLD, Closeness), and calls
+// the lists stale once one was last downloaded more than maxAge ago (LENS_SCREENING_MAX_AGE_HOURS).
 func NewStore(pool *pgxpool.Pool, sources []Source, threshold float64, maxAge time.Duration) *Store {
 	mixers, err := Mixers()
 	return &Store{pool: pool, client: &http.Client{Timeout: 5 * time.Minute}, sources: sources, threshold: int(threshold*10_000 + 0.5),
@@ -360,7 +360,7 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 		if e.norm == n {
 			continue
 		}
-		if score := screened.closeness(e.words, s.threshold); score > 0 {
+		if score := screened.closeness(e.words, e.Weak, s.threshold); score > 0 {
 			consider(e, score)
 		}
 	}

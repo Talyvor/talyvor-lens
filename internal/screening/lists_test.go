@@ -241,5 +241,5 @@ func TestCloseness_TheNameListHoldsAndClears(t *testing.T) {
 }
 
 func closenessOf(name, listed string, weak bool, bps int) int {
-	return Closeness(Normalise(name), Normalise(listed), bps)
+	return Closeness(Normalise(name), Normalise(listed), weak, bps)
 }
