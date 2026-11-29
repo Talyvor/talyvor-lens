@@ -131,6 +131,10 @@ import (
 //	GET    /v1/workspaces/{wsID}/agents/schedules                  the workspace's schedules
 //	GET    /v1/workspaces/{wsID}/agents/schedules/{sid}/runs       each tick, paid, refused or skipped, newest first
 //	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/skip       skip its next tick
+//	PATCH  /v1/workspaces/{wsID}/agents/schedules/{sid}  {"to_agent_id" | "to_payee_id", "amount_ulxc" | "amount_minor", "memo",
+//	       "every", "next_run_at", "end_at"}   B28.347: edit it; an absent field is kept, the next tick never moved into the past
+//	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/pause      B28.347: no tick runs, nothing is paid, until it is resumed
+//	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/resume     from its next tick still to come; the ones missed are not paid
 //	DELETE /v1/workspaces/{wsID}/agents/schedules/{sid}            stop it
 //	PUT    /v1/workspaces/{wsID}/agents/{id}/topup  {"below_ulxc", "to_ulxc"}   below one, back up to the other
 //	GET    /v1/workspaces/{wsID}/agents/{id}/topup
@@ -343,6 +347,9 @@ type agentBank interface {
 	CreateAgentListingSchedule(ctx context.Context, workspaceID, fromAgentID, listingID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateStandingOrder(ctx context.Context, workspaceID, fromAgentID, payeeID string, amountMinor int64, currency, memo, every string, firstRunAt time.Time, endAt *time.Time) (economy.AgentSchedule, error)
 	SkipAgentScheduleTick(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
+	EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e economy.ScheduleEdit, now time.Time) (economy.AgentSchedule, error)
+	PauseAgentSchedule(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
+	ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time) (economy.AgentSchedule, error)
 	ListAgentSchedules(ctx context.Context, workspaceID string) ([]economy.AgentSchedule, error)
 	ListAgentScheduleRuns(ctx context.Context, workspaceID, scheduleID string) ([]economy.AgentScheduleRun, error)
 	CancelAgentSchedule(ctx context.Context, workspaceID, scheduleID string) error
@@ -1686,6 +1693,46 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		default:
 			writeJSONOK(w, http.StatusOK, sc)
 		}
+	}))
+	r.Patch("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in economy.ScheduleEdit
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"to_agent_id" or "to_payee_id", "amount_ulxc" or "amount_minor", "memo", "every": "hour|day|week|month", "next_run_at", "end_at"}`)
+			return
+		}
+		sc, err := bank.EditAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), in, time.Now())
+		switch {
+		case errors.Is(err, economy.ErrScheduleNotFound), errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrPayeeNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrListingPayee):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, economy.ErrPayeeUnconfirmed):
+			writeJSONErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, workspace.ErrMoneyWall):
+			writeJSONErr(w, http.StatusForbidden, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, sc)
+		}
+	}))
+	pauseOrResume := func(w http.ResponseWriter, sc economy.AgentSchedule, err error) {
+		switch {
+		case errors.Is(err, economy.ErrScheduleNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, sc)
+		}
+	}
+	r.Post("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}/pause", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		sc, err := bank.PauseAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"))
+		pauseOrResume(w, sc, err)
+	}))
+	r.Post("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}/resume", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		sc, err := bank.ResumeAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), time.Now())
+		pauseOrResume(w, sc, err)
 	}))
 	r.Delete("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
 		err := bank.CancelAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"))

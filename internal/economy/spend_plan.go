@@ -440,7 +440,7 @@ func (s *DualTokenStore) planPayments(ctx context.Context, workspaceID, cur stri
 	}
 	rows, err = s.pool.Query(ctx, `SELECT s.id, p.name, s.from_agent_id, s.amount_minor, s.every, s.next_run_at, s.end_at
 		FROM agent_payment_schedules s JOIN money_payees p ON p.id = s.to_payee_id AND p.workspace_id = s.workspace_id
-		WHERE s.workspace_id = $1 AND s.active AND s.currency = $2 AND s.amount_minor > 0 ORDER BY s.next_run_at, s.id`, workspaceID, cur)
+		WHERE s.workspace_id = $1 AND s.active AND NOT s.paused AND s.currency = $2 AND s.amount_minor > 0 ORDER BY s.next_run_at, s.id`, workspaceID, cur)
 	if err != nil {
 		return nil, fmt.Errorf("economy: plan standing orders: %w", err)
 	}

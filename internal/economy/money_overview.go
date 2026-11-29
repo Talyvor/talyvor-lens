@@ -205,7 +205,7 @@ func (s *DualTokenStore) upcomingPayments(ctx context.Context, workspaceID, agen
 		return nil, err
 	}
 	for _, sc := range schedules {
-		if !sc.Active || sc.AwaitingSignature || sc.ToPayeeID == "" || sc.FromAgentID == "" || (agentID != "" && sc.FromAgentID != agentID) {
+		if !sc.Active || sc.Paused || sc.AwaitingSignature || sc.ToPayeeID == "" || sc.FromAgentID == "" || (agentID != "" && sc.FromAgentID != agentID) {
 			continue
 		}
 		u := UpcomingPayment{Kind: "standing_order", ID: sc.ID, AgentID: sc.FromAgentID, Payee: sc.ToPayeeID, Currency: sc.Currency,
