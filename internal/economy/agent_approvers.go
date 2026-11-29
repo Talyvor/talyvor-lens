@@ -325,7 +325,7 @@ func (s *DualTokenStore) ApproveAsAgent(ctx context.Context, workspaceID, approv
 	}
 	a, err = scanAgentApproval(tx.QueryRow(ctx, `UPDATE agent_approvals SET status = 'approved', decided_at = now(),
 		expires_at = now() + $6 * interval '1 microsecond',
-		approved_by_agent_id = $3, approver_mandate_id = $4, agent_evidence = $5 WHERE id = $1 AND workspace_id = $2
+		approved_by_agent_id = $3, approver_mandate_id = $4, agent_evidence = $5, decided_by = 'agent:' || $3 WHERE id = $1 AND workspace_id = $2
 		RETURNING `+agentApprovalColumns, approvalID, workspaceID, approverID, mandateID, evidence, s.approvalLife().Microseconds()))
 	if err != nil {
 		return a, fmt.Errorf("economy: approve: %w", err)
@@ -383,11 +383,13 @@ func (s *DualTokenStore) decideInTx(ctx context.Context, tx pgx.Tx, workspaceID,
 			return ap, err
 		}
 	}
+	// B28.317: who decides, and their note.
+	d := decisionFrom(ctx)
 	if !approve || a == nil || s.mandateSigner == nil { // no signer: only a store built without one, as older tests build it
 		ap, err := scanAgentApproval(tx.QueryRow(ctx, `UPDATE agent_approvals SET status = $3, decided_at = now(), expires_at = now() + $4 * interval '1 microsecond',
-			deny_reason = CASE WHEN $3 = 'denied' THEN $5 ELSE '' END
+			deny_reason = CASE WHEN $3 = 'denied' THEN $5 ELSE '' END, decided_by = $6, decision_note = $7
 			WHERE id = $1 AND workspace_id = $2 AND status = 'pending' AND expires_at > now() AND kind = '' RETURNING `+agentApprovalColumns, approvalID, workspaceID,
-			map[bool]string{true: "approved", false: "denied"}[approve], s.approvalLife().Microseconds(), denyReasonFrom(ctx)))
+			map[bool]string{true: "approved", false: "denied"}[approve], s.approvalLife().Microseconds(), denyReasonFrom(ctx), d.by, d.note))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ap, ErrApprovalNotFound
 		}
@@ -396,9 +398,10 @@ func (s *DualTokenStore) decideInTx(ctx context.Context, tx pgx.Tx, workspaceID,
 		}
 		return ap, nil
 	}
-	ap, err := scanAgentApproval(tx.QueryRow(ctx, `UPDATE agent_approvals SET status = 'approved', decided_at = now(), expires_at = now() + $3 * interval '1 microsecond'
+	ap, err := scanAgentApproval(tx.QueryRow(ctx, `UPDATE agent_approvals SET status = 'approved', decided_at = now(), expires_at = now() + $3 * interval '1 microsecond',
+		decided_by = $4, decision_note = $5
 		WHERE id = $1 AND workspace_id = $2 AND status = 'pending' AND expires_at > now() AND kind = '' RETURNING `+agentApprovalColumns, approvalID, workspaceID,
-		s.approvalLife().Microseconds()))
+		s.approvalLife().Microseconds(), d.by, d.note))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ap, ErrApprovalNotFound
 	}

@@ -206,9 +206,9 @@ func (s *DualTokenStore) DecideCardChallenge(ctx context.Context, workspaceID, a
 		return AgentApproval{}, fmt.Errorf("economy: card challenge: %w", err)
 	}
 	ap, err := scanAgentApproval(tx.QueryRow(ctx, `UPDATE agent_approvals SET status = $3, decided_at = now(),
-		deny_reason = CASE WHEN $3 = 'denied' THEN $4 ELSE '' END
+		deny_reason = CASE WHEN $3 = 'denied' THEN $4 ELSE '' END, decided_by = $5, decision_note = $6
 		WHERE id = $1 AND workspace_id = $2 AND status = 'pending' AND kind = '`+ApprovalCardChallenge+`' RETURNING `+agentApprovalColumns,
-		approvalID, workspaceID, approval, denyReasonFrom(ctx)))
+		approvalID, workspaceID, approval, denyReasonFrom(ctx), decisionFrom(ctx).by, decisionFrom(ctx).note))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ap, ErrApprovalNotFound
 	}
