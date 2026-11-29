@@ -15,7 +15,7 @@
 // screening_addresses with their asset and SDN entry, replaced with the names on each download, so their age is the
 // OFAC list's. Mixers whose addresses are public but are not on the SDN list — Tornado Cash's contracts, which OFAC
 // removed on 21 March 2025 — are kept in mixers.csv, each row with its source (Mixers). An address is compared as its
-// network does (AddressKey): an EVM address whatever its case, any other exactly.
+// network does (AddressKey): an EVM or bech32 address whatever its case, any other exactly.
 //
 // Names are compared normalised (Normalise). An exact match on a listed name or a good alias is a hit: the money does
 // not move and a compliance case is opened. A close match — a Jaro-Winkler similarity at or above
@@ -111,14 +111,67 @@ func Sources() []Source {
 // evmAddress is an address on Ethereum and the chains that share its addresses.
 var evmAddress = regexp.MustCompile(`^0[xX][0-9a-fA-F]{40}$`)
 
-// AddressKey is address as it is compared: an EVM address in lower case, as its case is only a checksum; any other —
-// Bitcoin's, Tron's, Monero's — exactly as written.
+// AddressKey is address as it is compared: an EVM address in lower case, as its case is only a checksum; a bech32 or
+// bech32m address (Bitcoin's bc1…, Litecoin's ltc1… and the other segwit forms) in lower case, as BIP 173 makes it the
+// same address in all lower or all upper case (B48.56); any other — base58 (Bitcoin's 1… and 3…, Tron's, Solana's),
+// Monero's, and a string in mixed case, which is not bech32 — exactly as written.
 func AddressKey(address string) string {
 	a := strings.TrimSpace(address)
-	if evmAddress.MatchString(a) {
+	if evmAddress.MatchString(a) || isBech32(a) {
 		return strings.ToLower(a)
 	}
 	return a
+}
+
+// bech32Values is BIP 173's data alphabet, "qpzry9x8gf2tvdw0s3jn54khce6mua7l": each character's 5-bit value plus one,
+// so 0 is a character outside it.
+var bech32Values = func() (m [128]byte) {
+	const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+	for v := byte(0); v < 32; v++ {
+		m[charset[v]] = v + 1
+	}
+	return m
+}()
+
+// isBech32 reports whether s is a valid bech32 (BIP 173) or bech32m (BIP 350) string: at most 90 characters, all in
+// one case, a human-readable part of printable ASCII, the last "1", then at least six data characters whose checksum
+// over both parts holds.
+func isBech32(s string) bool {
+	if len(s) > 90 || (strings.ToLower(s) != s && strings.ToUpper(s) != s) {
+		return false
+	}
+	s = strings.ToLower(s)
+	sep := strings.LastIndexByte(s, '1')
+	if sep < 1 || len(s)-sep-1 < 6 {
+		return false
+	}
+	chk := uint32(1)
+	step := func(v byte) {
+		top := chk >> 25
+		chk = (chk&0x1ffffff)<<5 ^ uint32(v)
+		for i, g := range [5]uint32{0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3} {
+			if top>>i&1 == 1 {
+				chk ^= g
+			}
+		}
+	}
+	for i := 0; i < sep; i++ {
+		if s[i] < 33 || s[i] > 126 {
+			return false
+		}
+		step(s[i] >> 5)
+	}
+	step(0)
+	for i := 0; i < sep; i++ {
+		step(s[i] & 31)
+	}
+	for i := sep + 1; i < len(s); i++ {
+		if s[i] >= 128 || bech32Values[s[i]] == 0 {
+			return false
+		}
+		step(bech32Values[s[i]] - 1)
+	}
+	return chk == 1 || chk == 0x2bc830a3
 }
 
 // digitalCurrencyAddress is how OFAC's remarks name one address: "Digital Currency Address - <asset> <address>".

@@ -114,6 +114,29 @@ func TestAddressKey_EVMWhateverItsCaseOthersExactly(t *testing.T) {
 	}
 }
 
+// B48.56: a bech32 or bech32m address (BIP 173, BIP 350) is the same address in all lower or all upper case; a string
+// in mixed case, or one whose checksum fails, is not bech32 and is compared exactly.
+func TestAddressKey_Bech32InEitherCaseMixedCaseExactly(t *testing.T) {
+	for _, a := range []string{
+		"bc1qq7p0es3dv5hcynjjf40f2xjjr6qp5py47d2f6n847vduuq9gvnyq7y9ecd", // Sinbad's, in mixers.csv
+		"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",                     // BIP 173's testnet vector
+		"bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", // BIP 350's bech32m vector
+		"ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea",                    // a Litecoin segwit address
+	} {
+		if AddressKey(a) != AddressKey(" "+strings.ToUpper(a)) {
+			t.Fatalf("%s in upper case is another address", a)
+		}
+	}
+	mixed := "bc1qq7p0es3dv5hcynjjf40f2xjjr6qp5py47d2f6n847vduuq9gvnyq7y9eCD"
+	if AddressKey(mixed) != mixed || AddressKey(mixed) == AddressKey(strings.ToLower(mixed)) {
+		t.Fatalf("a mixed-case bc1 string is keyed %q; want it exactly as written", AddressKey(mixed))
+	}
+	bad := "BC1QQ7P0ES3DV5HCYNJJF40F2XJJR6QP5PY47D2F6N847VDUUQ9GVNYQ7Y9ECQ" // the last character changed: no checksum
+	if AddressKey(bad) != bad {
+		t.Fatalf("a bc1 string whose checksum fails is keyed %q; want it exactly as written", AddressKey(bad))
+	}
+}
+
 // Every row of mixers.csv says what it is and where that is published.
 func TestMixers_EveryRowIsCited(t *testing.T) {
 	ms, err := Mixers()
