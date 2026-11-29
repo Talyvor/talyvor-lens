@@ -573,7 +573,7 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 				return 0
 			}
 		}
-		if len(hit)+joins < 2 && !(words == 1 && len(b) == 1) {
+		if len(hit)+joins < 2 && (words != 1 || len(b) != 1) {
 			return 0
 		}
 		return score
