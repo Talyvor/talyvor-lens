@@ -33,6 +33,7 @@ type moneyTaskBudgetBank interface {
 }
 
 func mountMoneyTaskBudgetRoutes(r chi.Router, bank moneyTaskBudgetBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	owner := func(w http.ResponseWriter, req *http.Request) (string, bool) {
 		ws, _ := auth.WorkspaceIdentity(req.Context())
 		if _, ok := storedanswers.OwnerOrAdmin(req.Context()); ws == "" || !ok {

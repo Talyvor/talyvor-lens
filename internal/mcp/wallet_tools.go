@@ -72,7 +72,7 @@ func (s *Server) SetCredentials(c CredentialIssuer) { s.credentials = c }
 
 // walletRefusals are the store's answers that say no to what the agent asked, rather than that Lens failed.
 var walletRefusals = []error{
-	economy.ErrAgentRule, economy.ErrApprovalRequired, economy.ErrAgentFunds, economy.ErrAgentNotFound, economy.ErrSameAgent,
+	economy.ErrAgentRule, economy.ErrApprovalRequired, economy.ErrAgentFunds, economy.ErrAgentNotFound, economy.ErrSameAgent, economy.ErrPaymentMemo,
 	economy.ErrAgentOwnerless, economy.ErrCapabilityNotCleared, economy.ErrOwnerUnverified, economy.ErrRequestNotFound,
 	economy.ErrTransferNotFound, economy.ErrAlreadyRefunded, economy.ErrNoCreditLine, economy.ErrCreditLineCompaniesOnly,
 	economy.ErrLoanNotFound, economy.ErrLoanTerms, economy.ErrLoanCompaniesOnly, economy.ErrEscrowNotFound, economy.ErrEscrowTerms,

@@ -62,6 +62,7 @@ func signedInOwner(req *http.Request) (string, bool) {
 }
 
 func mountAgentCryptoSendRoutes(r chi.Router, bank agentCryptoSendBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// caller is who may move the agent's money: its owner, signed in, or the agent's own key.
 	caller := func(w http.ResponseWriter, req *http.Request, agentID string) (by string, owner, ok bool) {
 		if by, owner := signedInOwner(req); owner {

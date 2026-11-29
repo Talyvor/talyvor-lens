@@ -51,6 +51,7 @@ type instantTransferBank interface {
 }
 
 func mountInstantTransferRoutes(r chi.Router, bank instantTransferBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	r.Post("/v1/workspaces/{wsID}/money/instant-transfers/quote", func(w http.ResponseWriter, req *http.Request) {
 		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); !owner {
 			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin may quote an Instant transfer")

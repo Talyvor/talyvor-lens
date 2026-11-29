@@ -71,6 +71,7 @@ func writeApproverErr(w http.ResponseWriter, err error) {
 }
 
 func mountAgentApproverRoutes(r chi.Router, bank approverBank, cards approverCards) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	type body = struct {
 		ApproverAgentID string             `json:"approver_agent_id"`
 		Assertion       *passkey.Assertion `json:"assertion"`

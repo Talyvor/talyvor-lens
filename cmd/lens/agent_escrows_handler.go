@@ -38,6 +38,7 @@ type agentEscrowBank interface {
 }
 
 func mountAgentEscrowRoutes(r chi.Router, bank agentEscrowBank) {
+	r = r.With(moneyBody) // B50.65: a money route's body is small
 	// payerOrOwner lets the paying agent's own key, the workspace's owner or an admin act for it.
 	payerOrOwner := func(w http.ResponseWriter, req *http.Request, agentID string) bool {
 		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); owner {
