@@ -99,6 +99,39 @@ func activeMinutes(r AgentRules) []bool {
 	return in
 }
 
+// quietMinutes are the minutes of the day r's quiet hours hold its payments for approval (B41.109); nil is none.
+func quietMinutes(r AgentRules) []bool {
+	from, until := r.quietHours()
+	if from == "" {
+		return nil
+	}
+	f, _ := clockMinutes(from)
+	u, _ := clockMinutes(until)
+	in := make([]bool, 24*60)
+	for m := f; m != u; m = (m + 1) % (24 * 60) {
+		in[m] = true
+	}
+	return in
+}
+
+// quietLoosened: there were quiet hours, and the time zone changed or a minute they held is held no more.
+func quietLoosened(was, now AgentRules) bool {
+	old := quietMinutes(was)
+	if old == nil {
+		return false
+	}
+	if cmp.Or(was.Timezone, "UTC") != cmp.Or(now.Timezone, "UTC") {
+		return true
+	}
+	next := quietMinutes(now)
+	for m, in := range old {
+		if in && (next == nil || !next[m]) {
+			return true
+		}
+	}
+	return false
+}
+
 // hoursLoosened: the time zone changed, or the new active hours do not sit inside the old ones.
 func hoursLoosened(was, now AgentRules) bool {
 	if cmp.Or(was.Timezone, "UTC") != cmp.Or(now.Timezone, "UTC") {
@@ -272,6 +305,11 @@ func rulesChanges(was, now AgentRules) []ruleChange {
 	add("Works from", cmp.Or(was.ActiveFrom, "any time"), cmp.Or(now.ActiveFrom, "any time"), hours)
 	add("Works until", cmp.Or(was.ActiveUntil, "any time"), cmp.Or(now.ActiveUntil, "any time"), hours)
 	add("Time zone", cmp.Or(was.Timezone, "UTC"), cmp.Or(now.Timezone, "UTC"), hours)
+	quiet := quietLoosened(was, now)
+	wasFrom, wasUntil := was.quietHours()
+	nowFrom, nowUntil := now.quietHours()
+	add("Quiet hours from", cmp.Or(wasFrom, "none"), cmp.Or(nowFrom, "none"), quiet)
+	add("Quiet hours until", cmp.Or(wasUntil, "none"), cmp.Or(nowUntil, "none"), quiet)
 	onOff := map[bool]string{true: "on", false: "off"}
 	add("Pause on unusual spend", onOff[was.PauseOnUnusualSpend], onOff[now.PauseOnUnusualSpend], was.PauseOnUnusualSpend)
 	yesNo := map[bool]string{true: "yes", false: "no"}

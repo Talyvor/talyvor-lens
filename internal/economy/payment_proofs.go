@@ -48,6 +48,7 @@ const (
 	ProofRuleAlwaysAllow    = "always_allow" // inside an "always allow" of its payee (B41.104)
 	ProofRuleMandate        = "mandate"      // within a mandate the owner signed in advance (B55.24)
 	ProofRuleNoRules        = "no_rules"     // the agent has no rules
+	ProofRuleQuietHours     = "quiet_hours"  // started in the agent's quiet hours, whatever its amount (B41.109)
 )
 
 // ProofShown is one approval as the owner was shown it and signed it.

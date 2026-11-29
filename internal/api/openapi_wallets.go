@@ -114,6 +114,8 @@ func openAPIWalletSchemas() map[string]any {
 				"blocked_merchant_categories": map[string]any{"type": "array", "items": str, "description": "the merchant categories it may never pay in by card, named as allowed_merchant_categories names them; a card payment in one, or where the merchant reports none, is refused and posts nothing. Absent keeps the stored list"},
 				"active_from":                 map[string]any{"type": "string", "example": "09:00", "description": "HH:MM in timezone; with active_until, the hours it may spend"},
 				"active_until":                map[string]any{"type": "string", "example": "18:00", "description": "exclusive; earlier than active_from crosses midnight"},
+				"quiet_from":                  map[string]any{"type": "string", "example": "22:00", "description": "HH:MM in timezone; with quiet_until, the quiet hours: every payment the agent starts in them waits for a person's approval, whatever its amount. Both empty is none; absent keeps the stored quiet hours"},
+				"quiet_until":                 map[string]any{"type": "string", "example": "07:00", "description": "exclusive; earlier than quiet_from crosses midnight"},
 				"timezone":                    map[string]any{"type": "string", "example": "Europe/Berlin", "description": "IANA name; UTC when empty"},
 				"pause_on_unusual_spend":      map[string]any{"type": "boolean"},
 			},

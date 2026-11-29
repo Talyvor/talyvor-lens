@@ -99,6 +99,8 @@ class AgentRules(TypedDict, total=False):
     fx_daily_limit_ulxc: int
     active_from: str
     active_until: str
+    quiet_from: str
+    quiet_until: str
     timezone: str
     pause_on_unusual_spend: bool
 
