@@ -2251,6 +2251,8 @@ func run() error {
 		p.SetOwnKeys(byokStore)
 		approvalChat = approvalchat.New(pool, cfg.ProviderSecretKeyring, nil)
 		dualToken.SetApprovalChat(approvalChat)
+		// B28.472 — wallet webhooks' signing secrets are sealed under the same KEK.
+		dualToken.SetWalletWebhookKeyring(cfg.ProviderSecretKeyring)
 		// B56.18 — a workspace's single sign-on connection, its client secret sealed under the same KEK.
 		ssoStore = sso.New(pool, cfg.ProviderSecretKeyring)
 	}
@@ -2702,6 +2704,8 @@ func run() error {
 	r.Use(middleware.Recoverer)
 	// B50.2 — no request may send more than the largest upload Lens takes; routes cap themselves lower.
 	r.Use(api.BodyLimitMiddleware(api.MaxRequestBody))
+	// B50.66 — a NUL character in any name, note or other text is refused 400 here, before it can reach Postgres.
+	r.Use(api.RefuseNULMiddleware)
 	// B27.11: every request is in /healthz's "requests" section while it runs and for five minutes
 	// after, by route template and phase; one past ten seconds is logged as it crosses and as it ends.
 	requestTracker := reqtrack.New(10*time.Second, logger)

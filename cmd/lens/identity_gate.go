@@ -178,6 +178,9 @@ var identityOpenRoutes = map[string]string{
 	"POST /v1/money/webhooks/{}":                           "a partner's callback, not a person; outside the authed group",
 	"POST /v1/agent-cards/authorizations":                  "the card issuer's callback, not a person; outside the authed group",
 	"POST /v1/pay/{}/card":                                 "a payer outside Talyvor paying an invoice; outside the authed group",
+
+	// B28.319: declining an agent's request for a higher daily limit, or any rules proposal, applies nothing.
+	"POST /v1/workspaces/{}/agents/{}/rules/proposals/{}/decline": "a refusal: nothing moves",
 }
 
 // identityReader is what identityGate asks; *economy.DualTokenStore answers it.
