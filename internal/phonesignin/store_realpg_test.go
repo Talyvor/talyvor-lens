@@ -406,3 +406,36 @@ func TestPhoneDoorTwoPeopleCannotHoldOneNumber(t *testing.T) {
 		t.Fatalf("counts: %+v %v", c, err)
 	}
 }
+
+// refusingSender is a real sender that will not carry the text.
+type refusingSender struct{}
+
+func (refusingSender) Name() string  { return "real-stand-in" }
+func (refusingSender) Sandbox() bool { return false }
+func (refusingSender) SendCode(context.Context, string, string) error {
+	return &partners.TextRefusedError{Status: 400, Code: 21408}
+}
+
+// B61.31 — a text the sender refused still counts against the limits, so a refused or lost send cannot be asked for
+// again and again, and its code is ended.
+func TestPhoneDoorRefusedTextCountsAgainstLimits(t *testing.T) {
+	ctx := context.Background()
+	d := newDoor(t, phoneDB(t))
+	d.sender = refusingSender{}
+	const phone = "+447700900105"
+	if _, err := d.Start(ctx, phone, "203.0.113.5"); !errors.Is(err, partners.ErrTextRefused) {
+		t.Fatalf("a refused text: %v, want ErrTextRefused", err)
+	}
+	var limit *LimitError
+	if _, err := d.Start(ctx, phone, "203.0.113.5"); !errors.As(err, &limit) {
+		t.Fatalf("asked again inside 30 seconds after a refusal: %v, want a limit", err)
+	}
+	var open int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM phone_checks WHERE phone = $1 AND ended_at IS NULL`, phone).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("a refused text's check is still open: %d (%v)", open, err)
+	}
+	var refused int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM phone_signin_events WHERE event = 'refused' AND detail LIKE '%sender refused%'`).Scan(&refused); err != nil || refused != 1 {
+		t.Fatalf("the refusal is audited: %d rows (%v), want 1", refused, err)
+	}
+}

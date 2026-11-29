@@ -269,7 +269,19 @@ func (s *Store) Start(ctx context.Context, phone, address string) (Started, erro
 	if err := audit(ctx, tx, phone, address, "started", "sender "+sender.Name()); err != nil {
 		return Started{}, err
 	}
+	// B61.31 — a real text costs money: once asked for, the send and its row finish even if the caller goes, and a
+	// send that fails is kept, ended, so it counts against the limits like one that went.
+	ctx = context.WithoutCancel(ctx)
 	if err := sender.SendCode(ctx, phone, code); err != nil {
+		if _, uerr := tx.Exec(ctx, `UPDATE phone_checks SET ended_at = $2 WHERE phone = $1 AND ended_at IS NULL`, phone, now); uerr != nil {
+			return Started{}, uerr
+		}
+		if aerr := audit(ctx, tx, phone, address, "refused", "the sender refused the text"); aerr != nil {
+			return Started{}, aerr
+		}
+		if cerr := tx.Commit(ctx); cerr != nil {
+			return Started{}, cerr
+		}
 		return Started{}, fmt.Errorf("phonesignin: send the code: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

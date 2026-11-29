@@ -250,10 +250,6 @@ func phoneStart(w http.ResponseWriter, req *http.Request, s phoneSignIn) {
 		return
 	case errors.Is(err, partners.ErrTextRefused):
 		// B61.31 — the text sender would not carry it: Lens's own words, never the supplier's.
-		if aerr := s.Refused(req.Context(), phone, in.Address, "the text sender refused the text"); aerr != nil {
-			writeJSONErr(w, http.StatusServiceUnavailable, "the code could not be sent; try again")
-			return
-		}
 		writePhoneRefusal(w, http.StatusServiceUnavailable, "text_refused", textRefusedStart)
 		return
 	case err != nil:
