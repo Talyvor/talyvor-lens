@@ -259,6 +259,10 @@ var credentialExemptions = map[string]string{
 		"LENS_PERSONA_API_KEY and for the same reason: an environment: entry would arrive as \"\" and override the " +
 		"lens.env value, so every passcode would answer 503 and nobody who has one could sign in by phone.",
 
+	"LENS_TWILIO_API_KEY_SECRET": "B61.31's Twilio API key secret reaches the process through env_file: lens.env, " +
+		"like LENS_PASSCODE_SECRET and for the same reason: an environment: entry would arrive as \"\" and override the " +
+		"lens.env value, so no code would be texted and the Sandbox sender would show it on the screen.",
+
 	"LENS_MONEY_SANDBOX_WEBHOOK_SECRET": "B46.3's money-layer sandbox webhook secret reaches the process through " +
 		"env_file: lens.env, like LENS_STRIPE_ISSUING_WEBHOOK_SECRET and for the same reason: an environment: entry " +
 		"would arrive as \"\" and override the lens.env value, so the sandbox would take no webhook.",

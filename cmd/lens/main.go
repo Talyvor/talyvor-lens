@@ -2052,6 +2052,14 @@ func run() error {
 	if cfg.CompaniesHouseAPIKey != "" {
 		partnerRegistry.UseVerifier(partners.KYCCompany, &partners.CompaniesHouseKYC{Key: cfg.CompaniesHouseAPIKey}, "GB")
 	}
+	// B61.31 — with all four Twilio values set, the door's codes are texted by Twilio; otherwise the Sandbox sender
+	// shows them on the screen.
+	if twilio := partners.NewTwilioTextSender(cfg.TwilioAccountSID, cfg.TwilioAPIKeySID, cfg.TwilioAPIKeySecret, cfg.TwilioMessagingServiceSID); twilio != nil {
+		if err := partnerRegistry.Configure(partners.ServiceTextMessages, twilio); err != nil {
+			return err
+		}
+	}
+	logger.Info("phone door: codes are texted by " + partnerRegistry.TextMessages().Name())
 	// B61.22 — the front door by phone number: codes texted by the registry's text sender (the Sandbox one until a
 	// real sender is configured, B61.31), each hashed under the provision secret the door's routes are mounted on.
 	phoneDoor := &phonesignin.Store{DB: pool, Sender: partnerRegistry.TextMessages, Key: []byte(cfg.ProvisionSecret),
