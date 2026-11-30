@@ -110,6 +110,11 @@ func TestB2872_EveryMoneyRouteSentTwiceWithOneKeyWritesOneRowAndOnePosting(t *te
 			func(store *economy.DualTokenStore, reg *partners.Registry) *money.Registry {
 				return sandboxMoneyLayer(t, pool, store, reg)
 			})
+		// The payer's placeholder device key cannot sign, and a keyed workspace signs a new schedule (B28.477): this
+		// test is about one Idempotency-Key making one row, so the workspace holds no key.
+		if _, err := pool.Exec(context.Background(), `DELETE FROM workspace_device_keys WHERE workspace_id = $1`, ws); err != nil {
+			t.Fatal(err)
+		}
 		r := chi.NewRouter()
 		mountAgentAccountRoutes(r, b.store, tenant.NewStore(pool))
 		path := "/v1/workspaces/" + ws + "/agents/" + b.acct.AgentID + "/schedules"

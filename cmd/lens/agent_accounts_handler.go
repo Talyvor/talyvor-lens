@@ -137,6 +137,10 @@ import (
 //	       "every", "next_run_at", "end_at"}   B28.347: edit it; an absent field is kept, the next tick never moved into the past
 //	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/pause      B28.347: no tick runs, nothing is paid, until it is resumed
 //	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/resume     from its next tick still to come; the ones missed are not paid
+//	POST   /v1/workspaces/{wsID}/agents/{id}/schedules/challenge   B28.477: once the workspace has a passkey or device key,
+//	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/challenge  creating a schedule, an edit that lets it pay more
+//	POST   /v1/workspaces/{wsID}/agents/schedules/{sid}/resume/challenge   (another payee, a bigger amount, a faster
+//	       cadence, a later end) and resuming one take {"assertion"} over the challenge for that same body
 //	DELETE /v1/workspaces/{wsID}/agents/schedules/{sid}            stop it
 //	PUT    /v1/workspaces/{wsID}/agents/{id}/topup  {"below_ulxc", "to_ulxc"}   below one, back up to the other
 //	GET    /v1/workspaces/{wsID}/agents/{id}/topup
@@ -349,9 +353,14 @@ type agentBank interface {
 	CreateAgentListingSchedule(ctx context.Context, workspaceID, fromAgentID, listingID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateStandingOrder(ctx context.Context, workspaceID, fromAgentID, payeeID string, amountMinor int64, currency, memo, every string, firstRunAt time.Time, endAt *time.Time) (economy.AgentSchedule, error)
 	SkipAgentScheduleTick(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
-	EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e economy.ScheduleEdit, now time.Time) (economy.AgentSchedule, error)
+	EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e economy.ScheduleEdit, now time.Time, a *passkey.Assertion) (economy.AgentSchedule, error)
 	PauseAgentSchedule(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
-	ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time) (economy.AgentSchedule, error)
+	ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time, a *passkey.Assertion) (economy.AgentSchedule, error)
+	// B28.477: creating a schedule, an edit that lets it pay more and resuming one are signed once the workspace has a key.
+	AuthorizeScheduleCreate(ctx context.Context, workspaceID, fromAgentID string, in economy.ScheduleCreate, a *passkey.Assertion) error
+	ScheduleCreateChallenge(ctx context.Context, workspaceID, fromAgentID string, in economy.ScheduleCreate) (challenge string, credentialIDs []string, err error)
+	ScheduleEditChallenge(ctx context.Context, workspaceID, scheduleID string, e economy.ScheduleEdit) (challenge string, credentialIDs []string, err error)
+	ScheduleResumeChallenge(ctx context.Context, workspaceID, scheduleID string) (challenge string, credentialIDs []string, err error)
 	ListAgentSchedules(ctx context.Context, workspaceID string) ([]economy.AgentSchedule, error)
 	ListAgentScheduleRuns(ctx context.Context, workspaceID, scheduleID string) ([]economy.AgentScheduleRun, error)
 	CancelAgentSchedule(ctx context.Context, workspaceID, scheduleID string) error
@@ -1625,17 +1634,10 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		// B19.17: to_listing_id pays a marketplace listing instead of another agent — each tick one use, on the
 		// company's monthly marketplace bill; amount_ulxc is then the most a tick pays (0: the price now).
 		// B30.18: to_payee_id is a standing order to a saved outside payee, amount_minor of currency a tick until end_at.
+		// B28.477: once the workspace has a key, {"assertion"} over …/schedules/challenge's challenge for this same body.
 		var in struct {
-			ToAgentID   string     `json:"to_agent_id"`
-			ToListingID string     `json:"to_listing_id"`
-			ToPayeeID   string     `json:"to_payee_id"`
-			AmountULXC  int64      `json:"amount_ulxc"`
-			AmountMinor int64      `json:"amount_minor"`
-			Currency    string     `json:"currency"`
-			Memo        string     `json:"memo"`
-			Every       string     `json:"every"`
-			FirstRunAt  *time.Time `json:"first_run_at"`
-			EndAt       *time.Time `json:"end_at"`
+			economy.ScheduleCreate
+			Assertion *passkey.Assertion `json:"assertion"`
 		}
 		err := json.NewDecoder(req.Body).Decode(&in)
 		payees := 0
@@ -1655,6 +1657,10 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		wsID, agentID := chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID")
 		ctx, ok := keyedMove(w, req) // B28.72: a schedule to an agent or a payee is made once per Idempotency-Key
 		if !ok {
+			return
+		}
+		if err := bank.AuthorizeScheduleCreate(ctx, wsID, agentID, in.ScheduleCreate, in.Assertion); err != nil {
+			writeScheduleUnsigned(w, err)
 			return
 		}
 		var sc economy.AgentSchedule
@@ -1682,6 +1688,15 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		default:
 			writeJSONOK(w, http.StatusCreated, sc)
 		}
+	}))
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/schedules/challenge", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in economy.ScheduleCreate
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "body must be the schedule to be created, as POST …/schedules takes it")
+			return
+		}
+		c, creds, err := bank.ScheduleCreateChallenge(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), in)
+		writeScheduleChallenge(w, c, creds, err)
 	}))
 	r.Get("/v1/workspaces/{wsID}/agents/schedules", func(w http.ResponseWriter, req *http.Request) {
 		list, err := bank.ListAgentSchedules(req.Context(), chi.URLParam(req, "wsID"))
@@ -1718,13 +1733,18 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		}
 	}))
 	r.Patch("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
-		var in economy.ScheduleEdit
+		var in struct {
+			economy.ScheduleEdit
+			Assertion *passkey.Assertion `json:"assertion"` // B28.477: an edit that lets it pay more, once the workspace has a key
+		}
 		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 			writeJSONErr(w, http.StatusBadRequest, `body must be {"to_agent_id" or "to_payee_id", "amount_ulxc" or "amount_minor", "memo", "every": "hour|day|week|month", "next_run_at", "end_at"}`)
 			return
 		}
-		sc, err := bank.EditAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), in, time.Now())
+		sc, err := bank.EditAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), in.ScheduleEdit, time.Now(), in.Assertion)
 		switch {
+		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrScheduleNotFound), errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrPayeeNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrListingPayee):
@@ -1739,8 +1759,23 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONOK(w, http.StatusOK, sc)
 		}
 	}))
+	r.Post("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}/challenge", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in economy.ScheduleEdit
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "body must be the edit to be signed, as PATCH …/schedules/{sid} takes it")
+			return
+		}
+		c, creds, err := bank.ScheduleEditChallenge(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), in)
+		writeScheduleChallenge(w, c, creds, err)
+	}))
+	r.Post("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}/resume/challenge", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		c, creds, err := bank.ScheduleResumeChallenge(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"))
+		writeScheduleChallenge(w, c, creds, err)
+	}))
 	pauseOrResume := func(w http.ResponseWriter, sc economy.AgentSchedule, err error) {
 		switch {
+		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrScheduleNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case err != nil:
@@ -1754,7 +1789,11 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		pauseOrResume(w, sc, err)
 	}))
 	r.Post("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}/resume", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
-		sc, err := bank.ResumeAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), time.Now())
+		var in struct {
+			Assertion *passkey.Assertion `json:"assertion"` // B28.477: once the workspace has a key
+		}
+		_ = json.NewDecoder(req.Body).Decode(&in)
+		sc, err := bank.ResumeAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), time.Now(), in.Assertion)
 		pauseOrResume(w, sc, err)
 	}))
 	r.Delete("/v1/workspaces/{wsID}/agents/schedules/{scheduleID}", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
@@ -2669,5 +2708,27 @@ func endAgentsDue(ctx context.Context, store *economy.DualTokenStore) {
 					slog.Int64("swept_ulxc", e.SweptULXC))
 			}
 		}
+	}
+}
+
+// writeScheduleChallenge answers a B28.477 schedule challenge.
+func writeScheduleChallenge(w http.ResponseWriter, challenge string, creds []string, err error) {
+	switch {
+	case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrScheduleNotFound):
+		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case err != nil:
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSONOK(w, http.StatusOK, map[string]any{"challenge": challenge, "allow_credentials": creds, "user_verification": "required"})
+	}
+}
+
+// writeScheduleUnsigned refuses a B28.477 schedule act its signature did not let through.
+func writeScheduleUnsigned(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
+	default:
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 	}
 }
