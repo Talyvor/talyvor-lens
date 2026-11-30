@@ -342,6 +342,8 @@ func (s *DualTokenStore) StartVerification(ctx context.Context, verifiers partne
 		return VerificationCheck{}, err
 	}
 	c.StartedAt = c.CheckedAt
+	// B30.149: the names the check is asked for are screened, as the account's name was when it opened.
+	s.screenCheckedHolders(ctx, workspaceID, in)
 	return c, nil
 }
 

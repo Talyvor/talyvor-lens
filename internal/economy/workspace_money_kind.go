@@ -62,6 +62,9 @@ type WorkspaceAccount struct {
 	MoneyKind          string `json:"money_kind"`
 	Country            string `json:"country"`
 	RegistrationNumber string `json:"registration_number"`
+	// B30.149: the account is held for review and moves no money; Notice is all it is told (AccountReviewSentence).
+	UnderReview bool   `json:"under_review"`
+	Notice      string `json:"notice,omitempty"`
 }
 
 // MoneyKindRefusal refuses a change of kind, or an agent's wallet kind, that the workspace's kind does not allow: Field
@@ -217,6 +220,12 @@ func (s *DualTokenStore) WorkspaceAccount(ctx context.Context, workspaceID strin
 	}
 	if err != nil {
 		return WorkspaceAccount{}, fmt.Errorf("economy: workspace account: %w", err)
+	}
+	if out.UnderReview, err = s.AccountUnderReview(ctx, workspaceID); err != nil {
+		return WorkspaceAccount{}, err
+	}
+	if out.UnderReview {
+		out.Notice = AccountReviewSentence
 	}
 	return out, nil
 }
