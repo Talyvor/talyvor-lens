@@ -190,9 +190,14 @@ func threadLimit(w http.ResponseWriter, req *http.Request) (int, bool) {
 
 func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier) {
 	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
-		limit, ok := threadLimit(w, req)
-		if !ok {
-			return
+		limit := economy.ThreadPageMax
+		if q := req.URL.Query().Get("limit"); q != "" {
+			n, err := strconv.Atoi(q)
+			if err != nil || n < 1 || n > economy.ThreadPageMax {
+				writeJSONErr(w, http.StatusBadRequest, "limit must be between 1 and 100")
+				return
+			}
+			limit = n
 		}
 		page, err := bank.ThreadMessages(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"),
 			threadPerson(req), req.URL.Query().Get("cursor"), limit)
