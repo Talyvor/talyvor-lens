@@ -429,6 +429,7 @@ var Manifest = map[string]Entry{
 	"pattern_mine_credits":          {Delete, ""},
 	"number_move_holds":             {Delete, "B61.30: until when the account cannot move money after its person's number was moved"},
 	"account_screenings_pending":    {Delete, "B30.149: an account holder's name still to be screened against the sanctions lists, kept until it is; the cases it opens are compliance_cases'"},
+	"account_holder_screenings":     {Delete, "B30.154: each name an account holder was screened by, and its country, screened again whenever the sanctions lists change"},
 	"workspace_roles":               {Delete, "B28.342: keys `workspace_id`: the roles its owner gave people in the workspace, by email"},
 	"person_accounts":               {Delete, "B61.7: which person (a hash of their identity) opened this workspace after their first account"},
 	"person_lookups":                {Delete, "B61.32: when the account looked a person up, for its limit an hour"},
