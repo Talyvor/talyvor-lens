@@ -18,7 +18,9 @@ import (
 
 // B30.25 — a £50.00 test purchase from the company's GBP account posts one money entry to Talyvor's revenue account
 // and one lxc_ledger purchase row for the credits £50.00 buys at list, and the two reconcile. The same key again buys
-// nothing twice; a purchase the account cannot cover, and a live one before currency_accounts is cleared, move nothing.
+// nothing twice; a purchase the account cannot cover, a live one before currency_accounts is cleared, the same key for
+// another amount, credits too many to count, an agent's key, a role session and an account held for review (B30.149)
+// move nothing.
 func TestMoneyCreditRoutes_ATestPurchasePostsOneEntryAndOneMatchingCreditRow(t *testing.T) {
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
@@ -36,18 +38,22 @@ func TestMoneyCreditRoutes_ATestPurchasePostsOneEntryAndOneMatchingCreditRow(t *
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	mountMoneyAccountRoutes(r, store)
+	r.Group(func(g chi.Router) {
+		g.Use(reviewGate(store)) // as main.go mounts it
+		mountMoneyAccountRoutes(g, store)
+	})
 	owner := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "owner", Scopes: []string{auth.ScopeKeys}}
-	buy := func(body string) (int, map[string]any) {
+	as := func(who *auth.AuthContext, body string) (int, map[string]any) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/v1/money/credits", strings.NewReader(body))
-		req = req.WithContext(auth.WithAuthContext(req.Context(), owner))
+		req = req.WithContext(auth.WithAuthContext(req.Context(), who))
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		var out map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		return w.Code, out
 	}
+	buy := func(body string) (int, map[string]any) { t.Helper(); return as(owner, body) }
 	count := func(q string, args ...any) int {
 		t.Helper()
 		var n int
@@ -107,8 +113,49 @@ func TestMoneyCreditRoutes_ATestPurchasePostsOneEntryAndOneMatchingCreditRow(t *
 	if msg, _ := out["error"].(string); code != http.StatusForbidden || !strings.Contains(msg, "class RED") {
 		t.Errorf("a live purchase = %d %v, want 403 naming class RED", code, out)
 	}
+	// The first purchase's key for another amount is not a replay of it.
+	if code, out := buy(`{"amount_minor":1000,"currency":"GBP","idempotency_key":"b3025-1"}`); code != http.StatusConflict {
+		t.Errorf("the same key for £10.00 = %d %v, want 409", code, out)
+	}
+	// Pounds that would price at more credits than an int64 counts are refused once priced, never wrapped round.
+	if code, out := buy(`{"amount_minor":92233720368547,"currency":"GBP","idempotency_key":"b3025-4"}`); code != http.StatusBadRequest {
+		t.Errorf("buy credits too many to count = %d %v, want 400", code, out)
+	}
+	// Only the owner or an admin buys: an agent's key and a role session, even an admin's, are refused.
+	for name, who := range map[string]*auth.AuthContext{
+		"an agent's key": {WorkspaceID: ws, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "key-agent", Scopes: []string{"proxy"}},
+		"a role session": {WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "finance", Role: "admin", Scopes: []string{auth.ScopeKeys}},
+	} {
+		if code, out := as(who, `{"amount_minor":1000,"currency":"GBP","idempotency_key":"b3025-5"}`); code != http.StatusForbidden {
+			t.Errorf("%s buying = %d %v, want 403", name, code, out)
+		}
+	}
 	if n := count(`SELECT count(*) FROM money_entries WHERE workspace_id = $1 AND kind = 'credit_purchase'`, ws) +
 		count(`SELECT count(*) FROM lxc_ledger WHERE workspace_id = $1`, ws); n != 2 {
 		t.Errorf("the refused purchases left %d entries and credit rows, want the first purchase's 2", n)
+	}
+
+	// An account held for review (B30.149) buys nothing, and is told so in the one neutral sentence.
+	const held = "ws-b3025-credits-held"
+	confirmedAccounts(t, pool, held)
+	hgbp, err := store.OpenCurrencyAccount(ctx, held, "", "GBP", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddTestMoney(ctx, held, hgbp.ID, 8000, "fund-b3025-held"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO compliance_cases (id, workspace_id, kind, subject_kind, subject_id, name, outcome, status)
+		VALUES ($1, $2, 'screening', 'account', $2, 'x', 'hit', 'held')`, "case-review-"+held, held); err != nil {
+		t.Fatal(err)
+	}
+	heldOwner := &auth.AuthContext{WorkspaceID: held, AuthMethod: auth.MethodJWT, UserID: "owner", Scopes: []string{auth.ScopeKeys}}
+	if code, out := as(heldOwner, `{"amount_minor":1000,"currency":"GBP","idempotency_key":"b3025-6"}`); code != http.StatusForbidden ||
+		out["code"] != accountReviewCode {
+		t.Errorf("an account held for review buying = %d %v, want 403 %s", code, out, accountReviewCode)
+	}
+	if n := count(`SELECT count(*) FROM money_entries WHERE workspace_id = $1 AND kind = 'credit_purchase'`, held) +
+		count(`SELECT count(*) FROM lxc_ledger WHERE workspace_id = $1`, held); n != 0 {
+		t.Errorf("the held account's refused purchase left %d entries and credit rows, want 0", n)
 	}
 }

@@ -70,6 +70,9 @@ func (s *DualTokenStore) BuyCredits(ctx context.Context, workspaceID string, in 
 		}
 		cents = q.Buy.Minor
 	}
+	if cents > math.MaxInt64/(10_000*ULXCPerUSDMicro) { // pounds and euros can price past the dollar cap above
+		return CreditPurchase{}, fmt.Errorf("%w: %s buys more credits than can be counted", ErrCreditPurchase, minorString(p.AmountMinor, p.Currency))
+	}
 	p.CreditsULXC = cents * 10_000 * ULXCPerUSDMicro // a cent is 10,000 µUSD
 
 	tx, err := s.pool.Begin(ctx)
