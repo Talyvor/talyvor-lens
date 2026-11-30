@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -103,18 +104,28 @@ func (a threadAsker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, pro
 	return a.p.AskAsKey(proxy.WithAskFeature(ctx, "agent-thread"), workspaceID, scopedKeyID, provider, model, prompt, requestID)
 }
 
-// newThreadReplier runs each reply turn in the background: the agent is issued a key as a scheduled prompt's is when it
-// has none, pick (the model router, as route_model) picks provider's model for the prompt, and ask asks it as that key, so the
-// agent's rules judge the turn and its account pays. Logs the outcome and the charge, never a body.
-func newThreadReplier(bank *economy.DualTokenStore, keys agentKeyIssuer, ask economy.PromptAsker,
+// threadKeys issues and revokes the key a reply turn is asked with when the agent has no live key of its own.
+type threadKeys interface {
+	agentKeyIssuer
+	RevokeAPIKey(ctx context.Context, keyID string) error
+}
+
+// newThreadReplier runs each reply turn in the background: pick (the model router, as route_model) picks provider's
+// model for the prompt, and ask asks it as the agent's own key, so the agent's rules judge the turn and its account
+// pays. An agent with no live key is asked on a key issued for this turn only, as Chat's Paid by is (B17.126): it
+// expires with the turn and is revoked once the turn ends, so a key the owner revoked is never put back. Logs the
+// outcome and the charge, never a body.
+func newThreadReplier(bank *economy.DualTokenStore, keys threadKeys, ask economy.PromptAsker,
 	pick func(ctx context.Context, provider, requestedModel, prompt string) router.RoutingDecision, provider string) threadReplier {
 	return func(workspaceID, agentID, messageID string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), threadTurnTimeout)
 			defer cancel()
-			if err := ensureAgentKey(ctx, bank, keys, workspaceID, agentID, "Replies in its chat"); err != nil {
+			revoke, err := turnKey(ctx, bank, keys, workspaceID, agentID)
+			if err != nil {
 				slog.Warn("agent thread: reply turn has no key", "workspace_id", workspaceID, "agent_id", agentID, "err", err.Error())
 			}
+			defer revoke()
 			route := func(prompt string) (string, string) {
 				d := pick(ctx, provider, "", prompt)
 				if d.Provider == "" {
@@ -131,6 +142,30 @@ func newThreadReplier(bank *economy.DualTokenStore, keys agentKeyIssuer, ask eco
 				"charged_ulxc", turn.ChargedULXC, "request_id", turn.RequestID)
 		}()
 	}
+}
+
+// turnKey makes sure agentID has a live key for one reply turn: its own when it has one, else a proxy key issued now,
+// its plaintext discarded, expiring with the turn; revoke revokes that one and does nothing for the agent's own.
+func turnKey(ctx context.Context, bank *economy.DualTokenStore, keys threadKeys, workspaceID, agentID string) (revoke func(), err error) {
+	revoke = func() {}
+	if key, err := bank.AgentKey(ctx, workspaceID, agentID); err != nil || key != "" {
+		return revoke, err
+	}
+	expires := time.Now().Add(threadTurnTimeout)
+	_, key, err := keys.CreateAPIKey(ctx, workspaceID, "Reply in its chat", []string{"proxy"}, &expires)
+	if err != nil {
+		return revoke, fmt.Errorf("the agent's key for this reply: %w", err)
+	}
+	revoke = func() {
+		if err := keys.RevokeAPIKey(context.WithoutCancel(ctx), key.ID); err != nil {
+			slog.Warn("agent thread: the reply's key was not revoked; it expires with the turn", "agent_id", agentID, "err", err.Error())
+		}
+	}
+	if err := bank.AttachAgentKey(ctx, workspaceID, agentID, key.ID); err != nil {
+		revoke()
+		return func() {}, err
+	}
+	return revoke, nil
 }
 
 func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier) {
