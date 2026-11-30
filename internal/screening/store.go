@@ -58,8 +58,9 @@ type Store struct {
 
 type indexed struct {
 	Entry
-	norm  string
-	words []string // norm's words, which Closeness scores one by one
+	norm   string
+	words  []string // norm's words, which Closeness scores one by one
+	person listedPerson
 }
 
 // NewStore keeps sources' lists in pool, calls a name close to a listed one when every word of the shorter of the two
@@ -174,9 +175,9 @@ func (s *Store) refresh(ctx context.Context, src Source) error {
 	}
 	rows := make([][]any, len(entries))
 	for i, e := range entries {
-		rows[i] = []any{src.List, e.EntryID, e.Name, Normalise(e.Name), e.Alias, e.Weak, e.Kind}
+		rows[i] = []any{src.List, e.EntryID, e.Name, Normalise(e.Name), e.Alias, e.Weak, e.Kind, e.Born, e.Countries}
 	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"screening_entries"}, []string{"list", "entry_id", "name", "norm", "alias", "weak", "kind"},
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"screening_entries"}, []string{"list", "entry_id", "name", "norm", "alias", "weak", "kind", "born", "countries"},
 		pgx.CopyFromRows(rows)); err != nil {
 		return fmt.Errorf("store: %w", err)
 	}
@@ -275,7 +276,7 @@ func (s *Store) load(ctx context.Context) error {
 	if version == s.version {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT list, entry_id, name, norm, alias, weak, kind FROM screening_entries`)
+	rows, err := s.pool.Query(ctx, `SELECT list, entry_id, name, norm, alias, weak, kind, born, countries FROM screening_entries`)
 	if err != nil {
 		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
 	}
@@ -283,10 +284,10 @@ func (s *Store) load(ctx context.Context) error {
 	idx, exact := []indexed{}, map[string][]int{}
 	for rows.Next() {
 		var e indexed
-		if err := rows.Scan(&e.List, &e.EntryID, &e.Name, &e.norm, &e.Alias, &e.Weak, &e.Kind); err != nil {
+		if err := rows.Scan(&e.List, &e.EntryID, &e.Name, &e.norm, &e.Alias, &e.Weak, &e.Kind, &e.Born, &e.Countries); err != nil {
 			return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
 		}
-		e.words = strings.Fields(e.norm)
+		e.words, e.person = strings.Fields(e.norm), newListedPerson(e.Entry)
 		exact[e.norm] = append(exact[e.norm], len(idx))
 		idx = append(idx, e)
 	}
@@ -328,8 +329,17 @@ func contains(xs []string, x string) bool {
 
 // Match is every listed entry name is close to — exact on the normalised name (score 10,000), or close word by word at
 // the threshold (Closeness, B30.152) — and, when name is a crypto address, every listed address it is (score 10,000, B48.55): one
-// match per entry, the closest first. It is partners.ScreeningList.
+// match per entry, the closest first.
 func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMatch, error) {
+	return s.MatchPerson(ctx, partners.NameScreen{Name: name})
+}
+
+// MatchPerson is Match for who, compared on its date of birth and country where it gives them (B30.153, person.go): a
+// close match whose listed entry's date of birth and country both differ from who's is cleared, an exact one never;
+// the rest are ranked exact first, then by how many agree less how many differ, then by score. It is
+// partners.ScreeningList.
+func (s *Store) MatchPerson(ctx context.Context, who partners.NameScreen) ([]partners.ScreeningMatch, error) {
+	name := who.Name
 	n := Normalise(name)
 	if n == "" {
 		return nil, fmt.Errorf("%w: %q has no letters or digits to screen", partners.ErrInvalid, name)
@@ -344,6 +354,7 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 	consider := func(e indexed, score int) {
 		k := key{e.List, e.EntryID}
 		m := partners.ScreeningMatch{Name: name, List: e.List, Entry: e.EntryID, ScoreBPS: score, Listed: e.Name, Weak: e.Weak}
+		m.DateOfBirth, m.Country = e.person.compare(who.DateOfBirth, who.Country)
 		if b, ok := best[k]; !ok || score > b.ScoreBPS || score == b.ScoreBPS && b.Weak && !e.Weak {
 			best[k] = m
 		}
@@ -366,9 +377,18 @@ func (s *Store) Match(ctx context.Context, name string) ([]partners.ScreeningMat
 	}
 	out := make([]partners.ScreeningMatch, 0, len(best))
 	for _, m := range best {
+		if m.ScoreBPS < 10_000 && m.DateOfBirth == Differs && m.Country == Differs {
+			continue // a different person: born otherwise, and of another country
+		}
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if ei, ej := out[i].ScoreBPS >= 10_000, out[j].ScoreBPS >= 10_000; ei != ej {
+			return ei
+		}
+		if ei, ej := evidence(out[i].DateOfBirth, out[i].Country), evidence(out[j].DateOfBirth, out[j].Country); ei != ej {
+			return ei > ej
+		}
 		if out[i].ScoreBPS != out[j].ScoreBPS {
 			return out[i].ScoreBPS > out[j].ScoreBPS
 		}
