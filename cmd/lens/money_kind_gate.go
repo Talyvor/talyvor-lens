@@ -256,6 +256,8 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/money/overview":                       moneySideEither,
 	"/v1/money/sandbox-agent":                  moneySideFiat, // B28.345: its account is in GBP, EUR or USD
 	"/v1/money/credits":                        moneySideFiat, // B30.25: from the company's GBP, EUR or USD account
+	"/v1/money/credits/bank":                   moneySideFiat, // B30.26: from the customer's own bank, in GBP, EUR or USD
+	"/v1/money/credits/bank/{}":                moneySideFiat,
 
 	// money_allowances_handler.go
 	"/v1/money/allowances":         moneySideEither,
