@@ -92,6 +92,7 @@ type Server struct {
 	areas           AreaReader        // B59.4: the workspace's areas, whose tools it is offered; nil offers none
 	instant         InstantTransferer // B59.18: instant_transfer_quote, instant_transfer_send, to a hybrid workspace; nil leaves them out
 	cryptoRequests  CryptoRequester   // B48.16: wallet_request in USDC; nil refuses it
+	threads         ThreadBank        // B68.3: read_owner_messages, message_owner; nil leaves them out
 
 	sseMu sync.Mutex
 	sse   map[string]*sseSession // the open 2024-11-05 HTTP+SSE streams, by session id
@@ -423,6 +424,9 @@ func (s *Server) tools() []map[string]any {
 	if s.instant != nil {
 		all = append(all, instantToolDefinitions()...)
 	}
+	if s.threads != nil {
+		all = append(all, threadToolDefinitions()...)
+	}
 	if s.market != nil {
 		all = append(all, marketToolDefinitions()...)
 	}
@@ -518,7 +522,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	}
 
 	// B50.4: a model fills the arguments; the agent tools check them in runAgentTool, so the refusal is logged.
-	if !strings.HasPrefix(params.Name, "agent_") && !isWalletTool(params.Name) && !isMarketTool(params.Name) && !isRoomTool(params.Name) && !isInstantTool(params.Name) {
+	if !strings.HasPrefix(params.Name, "agent_") && !isWalletTool(params.Name) && !isMarketTool(params.Name) && !isRoomTool(params.Name) && !isInstantTool(params.Name) && !isThreadTool(params.Name) {
 		if err := s.checkArguments(params.Name, params.Arguments); err != nil {
 			if perr := economy.RefuseAssistantPayeeDetails(params.Arguments); perr != nil {
 				err = perr // B40.3's own words for bank details an assistant wrote
@@ -532,8 +536,8 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	}
 	var result any
 	switch params.Name {
-	case "agent_balance", "agent_request_approval", "agent_request_limit", "agent_pay", "agent_receipt":
-		if s.agentBank == nil {
+	case "agent_balance", "agent_request_approval", "agent_request_limit", "agent_pay", "agent_receipt", "read_owner_messages", "message_owner":
+		if s.agentBank == nil || (isThreadTool(params.Name) && s.threads == nil) {
 			return rpcErr(id, rpcErrMethodNotFnd, "unknown tool: "+params.Name)
 		}
 		result, err = s.callAgentTool(ctx, params.Name, params.Arguments)

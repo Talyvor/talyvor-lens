@@ -14,6 +14,8 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/proxy"
+	"github.com/talyvor/lens/internal/router"
 	"github.com/talyvor/lens/internal/workspace"
 )
 
@@ -29,6 +31,10 @@ import (
 // For the workspace's owner and its role sessions: every role reads and marks read, and every role but Viewer writes
 // (auth.RoleAllows' threadRoutes). An agent's own key, or any other key, gets 403: an agent reads and writes its own
 // thread through its MCP tools (B68.3). An agent of another workspace answers 404. Logs counts only, never a body.
+//
+// B68.3: each message the owner or a role writes starts one reply turn (economy.AnswerInThread), after the message is
+// kept and answered, so the apps show the reply when it lands; a turn the agent's rules or limits refuse leaves the
+// owner's message with its stopped line instead.
 
 type agentThreads interface {
 	keyAgents
@@ -84,7 +90,50 @@ func writeThreadErr(w http.ResponseWriter, err error) {
 	}
 }
 
-func mountAgentThreadRoutes(r chi.Router, bank agentThreads) {
+// threadReplier starts the reply turn of the owner's message messageID in the thread of workspaceID's agent agentID.
+type threadReplier func(workspaceID, agentID, messageID string)
+
+// threadTurnTimeout bounds a reply turn: issuing the agent's key, the model's answer and keeping it.
+const threadTurnTimeout = 3 * time.Minute
+
+// threadAsker asks the reply turn's model through the proxy as the agent's own key, named as the thread's call.
+type threadAsker struct{ p *proxy.Proxy }
+
+func (a threadAsker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, provider, model, prompt, requestID string) (string, error) {
+	return a.p.AskAsKey(proxy.WithAskFeature(ctx, "agent-thread"), workspaceID, scopedKeyID, provider, model, prompt, requestID)
+}
+
+// newThreadReplier runs each reply turn in the background: the agent is issued a key as a scheduled prompt's is when it
+// has none, pick (the model router, as route_model) picks provider's model for the prompt, and ask asks it as that key, so the
+// agent's rules judge the turn and its account pays. Logs the outcome and the charge, never a body.
+func newThreadReplier(bank *economy.DualTokenStore, keys agentKeyIssuer, ask economy.PromptAsker,
+	pick func(ctx context.Context, provider, requestedModel, prompt string) router.RoutingDecision, provider string) threadReplier {
+	return func(workspaceID, agentID, messageID string) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), threadTurnTimeout)
+			defer cancel()
+			if err := ensureAgentKey(ctx, bank, keys, workspaceID, agentID, "Replies in its chat"); err != nil {
+				slog.Warn("agent thread: reply turn has no key", "workspace_id", workspaceID, "agent_id", agentID, "err", err.Error())
+			}
+			route := func(prompt string) (string, string) {
+				d := pick(ctx, provider, "", prompt)
+				if d.Provider == "" {
+					d.Provider = provider
+				}
+				return d.Provider, d.Model
+			}
+			turn, err := bank.AnswerInThread(ctx, ask, route, workspaceID, agentID, messageID)
+			if err != nil {
+				slog.Warn("agent thread: reply turn failed", "workspace_id", workspaceID, "agent_id", agentID, "err", err.Error())
+				return
+			}
+			slog.Info("agent thread: reply turn", "workspace_id", workspaceID, "agent_id", agentID, "outcome", turn.Outcome,
+				"charged_ulxc", turn.ChargedULXC, "request_id", turn.RequestID)
+		}()
+	}
+}
+
+func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier) {
 	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		limit := economy.ThreadPageMax
 		if q := req.URL.Query().Get("limit"); q != "" {
@@ -125,6 +174,9 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads) {
 		slog.Info("agent thread: message kept", "workspace_id", wsID, "agent_id", agentID, "author", m.Author,
 			"chars", utf8.RuneCountInString(m.Body))
 		writeJSONOK(w, http.StatusCreated, m)
+		if reply != nil { // B68.3
+			reply(wsID, agentID, m.ID)
+		}
 	}, threadWriterRoles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/read", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		at, err := bank.MarkThreadRead(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), threadPerson(req))

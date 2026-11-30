@@ -21,6 +21,7 @@ func everyToolServer() *Server {
 	s.SetRecurringPayments(bank)
 	s.SetInstantTransfers(bank)
 	s.SetOwnerBank(bank)
+	s.SetThreads(bank)
 	s.SetMarket(&market.Store{}, nil)
 	s.SetRooms(&rooms.Store{}, nil)
 	return s

@@ -127,7 +127,7 @@ func (s *Server) callAgentTool(ctx context.Context, name string, args json.RawMe
 	case err != nil:
 		outcome, detail = "error", err.Error()
 	}
-	if lerr := s.agentBank.RecordAgentToolCall(ctx, workspaceID, agentID, keyID, name, args, outcome, detail); lerr != nil {
+	if lerr := s.agentBank.RecordAgentToolCall(ctx, workspaceID, agentID, keyID, name, loggedArguments(name, args), outcome, detail); lerr != nil {
 		return nil, lerr // an unlogged call is not answered
 	}
 	if err != nil {
@@ -158,6 +158,9 @@ func (s *Server) runAgentTool(ctx context.Context, name, workspaceID, agentID st
 	}
 	if isInstantTool(name) { // B59.18
 		return s.runInstantTool(ctx, name, workspaceID, agentID, raw)
+	}
+	if isThreadTool(name) { // B68.3
+		return s.runThreadTool(ctx, name, workspaceID, agentID, raw)
 	}
 	var args struct {
 		ToAgentID  string `json:"to_agent_id"`

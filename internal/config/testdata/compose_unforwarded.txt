@@ -14,6 +14,7 @@
 # the curated `environment:` list only if it must be set from .env; then delete its line here and
 # keep it out of lens.env.example.
 LENS_AGENT_CHAINS
+LENS_AGENT_THREAD_PROVIDER
 LENS_ANNOTATION_MINTING_ENABLED
 LENS_ANTIGAMING_AUTO_REVOKE_ENABLED
 LENS_ANTIGAMING_INTERVAL

@@ -1130,6 +1130,9 @@ type Config struct {
 	// ScanWriterModel words Scan's reports around the engine's figures (B52.25). Env: LENS_SCAN_WRITER_MODEL, default
 	// empty: every report is its fixed template.
 	ScanWriterModel string
+	// AgentThreadProvider is the provider whose model answers as an agent in its thread with its owner, the model picked
+	// for each turn by the router as route_model picks it (B68.3). Env: LENS_AGENT_THREAD_PROVIDER, default anthropic.
+	AgentThreadProvider string
 	// CounterModel words Counter's moves around the deal engine's figures and reads counterparties' replies into terms
 	// (B52.11). Env: LENS_COUNTER_MODEL, default empty: every move is its fixed template and every reply goes to the owner.
 	CounterModel string
@@ -2541,6 +2544,10 @@ func Load() (*Config, error) {
 	c.CoachModel = strings.TrimSpace(os.Getenv("LENS_COACH_MODEL"))            // B53.6
 	c.ScanWriterModel = strings.TrimSpace(os.Getenv("LENS_SCAN_WRITER_MODEL")) // B52.25
 	c.CounterModel = strings.TrimSpace(os.Getenv("LENS_COUNTER_MODEL"))        // B52.11
+	// B68.3: the provider whose model answers as an agent in its thread.
+	if c.AgentThreadProvider = strings.TrimSpace(os.Getenv("LENS_AGENT_THREAD_PROVIDER")); c.AgentThreadProvider == "" {
+		c.AgentThreadProvider = "anthropic"
+	}
 	c.ScanCheckModel = strings.TrimSpace(os.Getenv("LENS_SCAN_CHECK_MODEL"))
 	c.ScanConflicts = strings.TrimSpace(os.Getenv("LENS_SCAN_CONFLICTS"))
 	// B53.13 — the open-banking consent reminder. A malformed value is refused.

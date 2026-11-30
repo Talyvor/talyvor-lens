@@ -2632,12 +2632,21 @@ func csvText(s string) string {
 // ensurePromptKey issues agentID a proxy key, its plaintext discarded, when it has no live key to ask a scheduled
 // prompt with.
 func ensurePromptKey(ctx context.Context, bank agentBank, keys agentKeyIssuer, wsID, agentID string) error {
+	return ensureAgentKey(ctx, bank, keys, wsID, agentID, "Scheduled prompts")
+}
+
+// ensureAgentKey issues agentID a proxy key named name, its plaintext discarded, when it has no live key for Lens to
+// ask a model with as the agent (a scheduled prompt, B17.232; a reply in its thread, B68.3).
+func ensureAgentKey(ctx context.Context, bank interface {
+	AgentKey(ctx context.Context, wsID, agentID string) (string, error)
+	AttachAgentKey(ctx context.Context, wsID, agentID, scopedKeyID string) error
+}, keys agentKeyIssuer, wsID, agentID, name string) error {
 	if key, err := bank.AgentKey(ctx, wsID, agentID); err != nil || key != "" {
 		return err
 	}
-	_, key, err := keys.CreateAPIKey(ctx, wsID, "Scheduled prompts", []string{"proxy"}, nil)
+	_, key, err := keys.CreateAPIKey(ctx, wsID, name, []string{"proxy"}, nil)
 	if err != nil {
-		return fmt.Errorf("the agent's key for scheduled prompts: %w", err)
+		return fmt.Errorf("the agent's key for %s: %w", strings.ToLower(name), err)
 	}
 	return bank.AttachAgentKey(ctx, wsID, agentID, key.ID)
 }
