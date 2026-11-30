@@ -22,12 +22,12 @@ import (
 // (B55.13), resuming a paused agent (AuthorizeResume) and a later end date (B28.311) do:
 //
 //   - creating a schedule (ScheduleCreateChallenge), over its payer and everything it was asked with;
-//   - an edit that changes its payee, raises its amount, makes its cadence faster or moves its end later
-//     (ScheduleEditChallenge), over the schedule and the edit exactly as asked;
+//   - an edit that changes its payee, raises its amount, makes its cadence faster, brings its next tick forward or
+//     moves its end later (ScheduleEditChallenge), over the schedule and the edit exactly as asked;
 //   - resuming a paused one (ScheduleResumeChallenge), over the schedule.
 //
-// Pausing, stopping, skipping a tick, a smaller amount, a slower cadence, an earlier end and a new memo tighten control
-// or change nothing it pays, and apply at once. A workspace with no key applies every one at once, as before.
+// Pausing, stopping, skipping a tick, a smaller amount, a slower cadence, a later next tick, an earlier end and a new
+// memo tighten control or change nothing it pays, and apply at once. A workspace with no key applies every one at once, as before.
 
 // ErrScheduleUnsigned refuses a loosening act on a schedule that carried no assertion.
 var ErrScheduleUnsigned = errors.New("creating a scheduled payment, letting one pay more or resuming one is signed with your passkey or your phone: sign this change's challenge")
@@ -102,12 +102,12 @@ func cadenceRank(every string) int {
 	}
 }
 
-// scheduleEditLoosens is whether was edited to now lets it pay more: another payee, a bigger amount, a faster cadence
-// or a later end.
+// scheduleEditLoosens is whether was edited to now lets it pay more or sooner: another payee, a bigger amount, a faster
+// cadence, an earlier next tick or a later end.
 func scheduleEditLoosens(was, now AgentSchedule) bool {
 	return was.ToAgentID != now.ToAgentID || was.ToPayeeID != now.ToPayeeID ||
 		now.AmountULXC > was.AmountULXC || now.AmountMinor > was.AmountMinor ||
-		cadenceRank(now.Every) < cadenceRank(was.Every) ||
+		cadenceRank(now.Every) < cadenceRank(was.Every) || now.NextRunAt.Before(was.NextRunAt) ||
 		(was.EndAt != nil && now.EndAt != nil && now.EndAt.After(*was.EndAt))
 }
 
@@ -142,9 +142,11 @@ func (s *DualTokenStore) scheduleChallenge(ctx context.Context, workspaceID, sch
 
 // AuthorizeScheduleCreate lets creating in for fromAgentID through: at once for a workspace with no passkey or device
 // key, and otherwise only with a's assertion over ScheduleCreateChallenge's challenge, which it spends. A retry under
-// the Idempotency-Key that already made its schedule (B28.72) creates nothing and needs no second signature.
+// the Idempotency-Key that already made its schedule (B28.72) creates nothing (earlierSchedule answers it, or refuses
+// another body under that key) and needs no second signature. A listing's schedule is never made under the key, so it is
+// always signed.
 func (s *DualTokenStore) AuthorizeScheduleCreate(ctx context.Context, workspaceID, fromAgentID string, in ScheduleCreate, a *passkey.Assertion) error {
-	if id, keyed := keyedID(ctx, "sch_", "agent_schedule", workspaceID, fromAgentID); keyed {
+	if id, keyed := keyedID(ctx, "sch_", "agent_schedule", workspaceID, fromAgentID); keyed && in.ToListingID == "" {
 		var made bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_payment_schedules WHERE id = $1 AND workspace_id = $2)`,
 			id, workspaceID).Scan(&made); err != nil {
