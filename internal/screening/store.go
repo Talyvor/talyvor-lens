@@ -351,16 +351,22 @@ func (s *Store) MatchPerson(ctx context.Context, who partners.NameScreen) ([]par
 	}
 	type key struct{ list, entry string }
 	best := map[key]partners.ScreeningMatch{}
-	consider := func(e indexed, score int) {
+	consider := func(e indexed, score int, short bool) {
 		k := key{e.List, e.EntryID}
-		m := partners.ScreeningMatch{Name: name, List: e.List, Entry: e.EntryID, ScoreBPS: score, Listed: e.Name, Weak: e.Weak}
+		m := partners.ScreeningMatch{Name: name, List: e.List, Entry: e.EntryID, ScoreBPS: score, Listed: e.Name, Weak: e.Weak,
+			ShortRespelling: short}
 		m.DateOfBirth, m.Country = e.person.compare(who.DateOfBirth, who.Country)
-		if b, ok := best[k]; !ok || score > b.ScoreBPS || score == b.ScoreBPS && b.Weak && !e.Weak {
-			best[k] = m
+		prior, ok := best[k]
+		b := prior
+		if !ok || score > b.ScoreBPS || score == b.ScoreBPS && b.Weak && !e.Weak {
+			b = m
 		}
+		// B30.155: an entry is matched by a short respelling only when every name of it that matched is one.
+		b.ShortRespelling = short && (!ok || prior.ShortRespelling)
+		best[k] = b
 	}
 	for _, i := range s.exact[n] {
-		consider(s.idx[i], 10_000)
+		consider(s.idx[i], 10_000, false)
 	}
 	for _, a := range s.addrs[AddressKey(name)] {
 		best[key{a.List, a.EntryID}] = partners.ScreeningMatch{Name: name, List: a.List, Entry: a.EntryID, ScoreBPS: 10_000,
@@ -371,16 +377,21 @@ func (s *Store) MatchPerson(ctx context.Context, who partners.NameScreen) ([]par
 		if e.norm == n {
 			continue
 		}
-		if score := screened.closeness(e.words, e.Weak, s.threshold); score > 0 {
-			consider(e, score)
+		if score, short := screened.closeness(e.words, e.Weak, s.threshold); score > 0 {
+			consider(e, score, short)
 		}
 	}
 	out := make([]partners.ScreeningMatch, 0, len(best))
+	allShort := true
 	for _, m := range best {
 		if m.ScoreBPS < 10_000 && m.DateOfBirth == Differs && m.Country == Differs {
 			continue // a different person: born otherwise, and of another country
 		}
-		out = append(out, m)
+		out, allShort = append(out, m), allShort && m.ShortRespelling
+	}
+	// B30.155: a name is a short respelling only when every match it has is one, the matches cut off below included.
+	for i := range out {
+		out[i].ShortRespelling = allShort
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if ei, ej := out[i].ScoreBPS >= 10_000, out[j].ScoreBPS >= 10_000; ei != ej {

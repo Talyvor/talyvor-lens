@@ -63,6 +63,10 @@ type ScreeningMatch struct {
 	// or "" when either does not give one. A close match on which both differ is cleared; an exact one never is.
 	DateOfBirth string `json:"date_of_birth,omitempty"`
 	Country     string `json:"country,omitempty"`
+	// B30.155: a close match only as one word each, respelt, one of them under six letters (Tesco against TEACO), on a
+	// name every match of which is one. It is held as any close match, except for a merchant on a card batch, which
+	// opens an operator case and goes ahead.
+	ShortRespelling bool `json:"short_respelling,omitempty"`
 }
 
 // ScreeningList is the sanctions lists a Test screening provider screens against (internal/screening): each entry a

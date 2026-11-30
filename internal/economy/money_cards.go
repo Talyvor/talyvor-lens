@@ -283,7 +283,7 @@ func (s *DualTokenStore) holdCardBatch(ctx context.Context, b CardBatch, by stri
 	// B50.1: screened before the locks, as a payment out is.
 	for _, c := range b.Cards {
 		if err := s.screener.ScreenPayment(ctx, screening.Payment{WorkspaceID: b.WorkspaceID, ID: "card_issue:" + c.ID, Capability: CapabilityPaymentsOut,
-			Direction: "out", Counterparty: c.Merchant, AmountMinor: c.CapMinor, Currency: c.Currency, Funding: b.Funding}); err != nil {
+			Direction: "out", Counterparty: c.Merchant, AmountMinor: c.CapMinor, Currency: c.Currency, Funding: b.Funding, Merchant: true}); err != nil {
 			return err
 		}
 	}
