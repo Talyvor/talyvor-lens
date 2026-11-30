@@ -347,7 +347,9 @@ func TestRooms_MessagesScannedStreamedEditedDeletedAndLimited(t *testing.T) {
 				&auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "user-" + ws, Scopes: []string{auth.ScopeKeys}})))
 		})
 	})
-	mountRoomRoutes(r, rooms.NewStore(pool, 3000))
+	store := rooms.NewStore(pool, 3000)
+	store.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
+	mountRoomRoutes(r, store)
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 	call := func(ws, method, path, body string) (int, string) {
@@ -516,7 +518,9 @@ func TestRooms_MembersAuthorsAndInvitesCarryWorkspaceNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	mountRoomRoutes(r, rooms.NewStore(pool, 3000))
+	store := rooms.NewStore(pool, 3000)
+	store.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
+	mountRoomRoutes(r, store)
 	call := func(ws, method, path, body string, want int, into any) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

@@ -25,6 +25,7 @@ func TestRooms_InactiveOwnerIsReplacedByAPointsMajorityVote(t *testing.T) {
 	const owner, alice, bob, carol, outsider = "ws-b41148-owner", "ws-b41148-alice", "ws-b41148-bob", "ws-b41148-carol", "ws-b41148-out"
 	marketStore := market.NewStore(pool)
 	store := rooms.NewStore(pool, 3000)
+	store.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
 	store.SetMarket(marketStore)
 	r := chi.NewRouter()
 	mountRoomRoutes(r, store)

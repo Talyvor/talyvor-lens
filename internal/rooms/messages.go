@@ -57,6 +57,14 @@ const (
 	eventsMax   = 200
 )
 
+// ErrMessagesLater is every post, edit or delete of a room message while LENS_ROOM_MESSAGES is off (B68.12): a
+// room's messages are plain text Lens reads, and Talyvor Chat's messages are encrypted, so they wait for encrypted
+// groups (Phase 3). It is ErrForbidden.
+var ErrMessagesLater = fmt.Errorf("%w: %s", ErrForbidden, MessagesLater)
+
+// MessagesLater is what a refused post is told while LENS_ROOM_MESSAGES is off.
+const MessagesLater = "Messages in Rooms come with encrypted groups."
+
 // RateError is a member past LENS_ROOM_MESSAGES_PER_MINUTE in a room.
 type RateError struct {
 	PerMinute  int
@@ -120,6 +128,10 @@ func (s *Store) SetMessagesPerMinute(n int) {
 	}
 	s.perMinute = n
 }
+
+// SetMessages sets LENS_ROOM_MESSAGES: off (the default), a room's messages are neither posted, edited, deleted nor
+// read — a read is an empty page, its events none, its AI reads none of them — and those stored stay as they are.
+func (s *Store) SetMessages(on bool) { s.messages = on }
 
 func (s *Store) messagesPerMinute() int {
 	if s.perMinute < 1 {
@@ -197,6 +209,9 @@ func messageErr(op string, err error) error {
 // Post writes ws's text message to the room, by user: ws must be a live member that is neither a viewer nor muted, the
 // room open (a locked room is read-only), the message within LENS_ROOM_MESSAGES_PER_MINUTE and, in a public room, passed by the scan.
 func (s *Store) Post(ctx context.Context, ws, user, roomID, body string) (Message, error) {
+	if !s.messages {
+		return Message{}, ErrMessagesLater
+	}
 	if err := checkBody(body); err != nil {
 		return Message{}, err
 	}
@@ -278,6 +293,9 @@ func lockMessage(ctx context.Context, tx pgx.Tx, ws, roomID, msgID string) (Room
 // Edit replaces the body of ws's own text message, which in a public room is scanned again. A deleted message, or one
 // in a closed room, is not edited.
 func (s *Store) Edit(ctx context.Context, ws, roomID, msgID, body string) (Message, error) {
+	if !s.messages {
+		return Message{}, ErrMessagesLater
+	}
 	if err := checkBody(body); err != nil {
 		return Message{}, err
 	}
@@ -331,6 +349,9 @@ func (s *Store) Edit(ctx context.Context, ws, roomID, msgID, body string) (Messa
 // Delete empties a message and stamps it deleted, leaving its tombstone: its author deletes its own, and the room's
 // owner or an editor removes any. Deleting a deleted message changes nothing.
 func (s *Store) Delete(ctx context.Context, ws, roomID, msgID string) (Message, error) {
+	if !s.messages {
+		return Message{}, ErrMessagesLater
+	}
 	var out Message
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, m, err := lockMessage(ctx, tx, ws, roomID, msgID)
@@ -395,7 +416,7 @@ func (s *Store) Messages(ctx context.Context, viewer, roomID string, before, aft
 	limit = min(limit, pageMax)
 	p := Page{Messages: []Message{}}
 	err := readTx(ctx, s, func(tx pgx.Tx) error {
-		if err := readable(ctx, tx, viewer, roomID); err != nil {
+		if err := readable(ctx, tx, viewer, roomID); err != nil || !s.messages {
 			return err
 		}
 		q := `SELECT ` + messageCols + ` FROM room_messages m WHERE m.room_id = $1 AND ($2 = 0 OR m.seq < $2)
@@ -450,7 +471,7 @@ func (s *Store) EventsHead(ctx context.Context, viewer, roomID string) (int64, e
 func (s *Store) Events(ctx context.Context, viewer, roomID string, after int64) ([]Event, error) {
 	out := []Event{}
 	err := readTx(ctx, s, func(tx pgx.Tx) error {
-		if err := readable(ctx, tx, viewer, roomID); err != nil {
+		if err := readable(ctx, tx, viewer, roomID); err != nil || !s.messages {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT e.cursor, e.kind, e.ref, e.at, `+messageCols+` FROM room_events e

@@ -24,6 +24,7 @@ func TestRooms_ContributionsProposeForkWithLineageAndVote(t *testing.T) {
 	const owner, member, outsider = "ws-b3231-owner", "ws-b3231-member", "ws-b3231-outsider"
 	marketStore := market.NewStore(pool)
 	roomStore := rooms.NewStore(pool, 3000)
+	roomStore.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
 	roomStore.SetMarket(marketStore)
 	r := chi.NewRouter()
 	mountMarketRoutes(r, marketStore)

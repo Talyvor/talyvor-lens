@@ -1151,6 +1151,9 @@ type Config struct {
 	// RoomMessagesPerMinute is how many messages one member posts in one room in a minute (B32.30). Env:
 	// LENS_ROOM_MESSAGES_PER_MINUTE, default 20 — a proposal for Nicolai.
 	RoomMessagesPerMinute int
+	// RoomMessages turns a room's messages on (B68.12). Env: LENS_ROOM_MESSAGES, default false: they wait for
+	// Talyvor Chat's encrypted groups, and a post is 403 ROOM_MESSAGES_LATER.
+	RoomMessages bool
 	// RoomContextMessages is how many of a room's latest messages its AI reads with a member's question (B32.33). Env:
 	// LENS_ROOM_CONTEXT_MESSAGES, default 30 — a proposal for Nicolai.
 	RoomContextMessages int
@@ -2568,6 +2571,14 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("config: LENS_MARKET_PAYOUT_WEEKDAY must be MON, TUE, WED, THU, FRI, SAT or SUN, got %q", v)
 		}
 		c.MarketPayoutWeekday = d
+	}
+	// B68.12 — a room's messages, off until encrypted groups. A malformed value is refused.
+	if v := os.Getenv("LENS_ROOM_MESSAGES"); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("config: LENS_ROOM_MESSAGES must be true or false, got %q", v)
+		}
+		c.RoomMessages = on
 	}
 	// B32.30 — a member's messages a minute in a room. A malformed value is refused.
 	c.RoomMessagesPerMinute = 20

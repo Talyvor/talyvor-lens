@@ -40,6 +40,7 @@ func TestRoomTools_AnAgentTakesPartInARoomWithinItsRules(t *testing.T) {
 	bank := economy.NewDualTokenStore(nil, pool, nil)
 	marketStore := market.NewStore(pool)
 	store := rooms.NewStore(pool, 3000)
+	store.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
 	store.SetMarket(marketStore)
 
 	room, err := store.Create(ctx, host, "user-host", rooms.Draft{Title: "Release notes", Topic: "writing", Visibility: rooms.Public,
