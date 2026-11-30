@@ -5218,6 +5218,7 @@ func run() error {
 
 		// B19.1 — agent accounts, each with its own balance and keys, on a double-entry ledger.
 		mountAgentAccountRoutes(authed, dualToken, tenantStore)
+		mountAgentThreadRoutes(authed, dualToken)                                       // B68.2: a thread per agent, kept on the server
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
 		mountWorkspaceMoneyKindRoutes(authed, dualToken)                                // B59.6
