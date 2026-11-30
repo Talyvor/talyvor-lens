@@ -3085,6 +3085,7 @@ func run() error {
 	// additionally force the acted-on workspace to the verified caller (effectiveWorkspace).
 	mcpServer := mcp.New(pool, l, alertManager, wsManager, sessionTracker, lensVersion)
 	mcpServer.SetAgentBank(dualToken)         // B19.9: agents use their wallets with their own keys
+	mcpServer.SetThreads(dualToken)           // B68.3: an agent reads and writes its own thread
 	mcpServer.SetOwnerBank(dualToken)         // B28.73: and their owner creates, funds (from an approval link), rules and reads them
 	mcpServer.SetCredentials(kyaSvc)          // B30.5: and show their Know Your Agent credential
 	mcpServer.SetMandates(dualToken)          // B40.2: get_mandates
@@ -5218,7 +5219,9 @@ func run() error {
 
 		// B19.1 — agent accounts, each with its own balance and keys, on a double-entry ledger.
 		mountAgentAccountRoutes(authed, dualToken, tenantStore)
-		mountAgentThreadRoutes(authed, dualToken)                                       // B68.2: a thread per agent, kept on the server
+		// B68.3: each message the owner writes to an agent starts one reply turn, asked as the agent and billed to it.
+		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
+		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
 		mountWorkspaceMoneyKindRoutes(authed, dualToken)                                // B59.6

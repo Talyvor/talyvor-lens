@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,24 @@ import (
 
 // askMaxTokens bounds an answer where the provider requires a bound (Anthropic, Bedrock), as Chat's tasks do.
 const askMaxTokens = 4096
+
+// AskRefusal is a call Lens answered with anything but a 2xx: its sentence, and its status, so a caller tells the
+// agent's rules (403), balance (402) or pace (429) from a failure (B68.3).
+type AskRefusal struct {
+	Status   int
+	Sentence string
+}
+
+func (e *AskRefusal) Error() string   { return e.Sentence }
+func (e *AskRefusal) HTTPStatus() int { return e.Status }
+
+type askFeatureKey struct{}
+
+// WithAskFeature names, for AskAsKey, the feature a call is made for (X-Talyvor-Feature); without it the call is a
+// scheduled prompt's.
+func WithAskFeature(ctx context.Context, feature string) context.Context {
+	return context.WithValue(ctx, askFeatureKey{}, feature)
+}
 
 // AskAsKey asks provider's model the prompt as scopedKeyID of workspaceID, under requestID, and returns the answer.
 // Anything but a 2xx is an error carrying Lens's own sentence.
@@ -51,7 +68,11 @@ func (p *Proxy) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, provider
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Talyvor-Workspace", workspaceID)
 	req.Header.Set("X-Talyvor-Request-ID", requestID)
-	req.Header.Set("X-Talyvor-Feature", "scheduled-prompt")
+	feature, _ := ctx.Value(askFeatureKey{}).(string)
+	if feature == "" {
+		feature = "scheduled-prompt"
+	}
+	req.Header.Set("X-Talyvor-Feature", feature)
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	var out struct {
@@ -68,7 +89,7 @@ func (p *Proxy) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, provider
 	}
 	decodeErr := json.Unmarshal(rec.Body.Bytes(), &out)
 	if rec.Code/100 != 2 {
-		return "", errors.New(lensSentence(rec.Code, out.Error, rec.Body.String()))
+		return "", &AskRefusal{Status: rec.Code, Sentence: lensSentence(rec.Code, out.Error, rec.Body.String())}
 	}
 	if decodeErr != nil {
 		return "", fmt.Errorf("the model's answer could not be read")

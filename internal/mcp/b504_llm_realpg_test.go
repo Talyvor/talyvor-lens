@@ -127,6 +127,7 @@ func newB504World(t *testing.T, model market.Runner) *b504World {
 	w.srv.SetRooms(rs, deps)
 	w.srv.SetInstantTransfers(bank)
 	w.srv.SetOwnerBank(bank)
+	w.srv.SetThreads(bank)
 	if len(w.srv.tools()) != len(toolAnnotations) {
 		t.Fatalf("the server offers %d of %d tools", len(w.srv.tools()), len(toolAnnotations))
 	}

@@ -56,6 +56,8 @@ type ThreadMessage struct {
 	AuthorID  string    `json:"author_id"` // the person's user id, or the agent's id
 	Body      string    `json:"body"`      // plain text
 	CreatedAt time.Time `json:"created_at"`
+	// Stopped is, on an owner's message, the plain line saying why the agent wrote no reply to it (B68.3).
+	Stopped string `json:"stopped,omitempty"`
 }
 
 // ThreadPage is one page of a thread, newest first; NextCursor fetches the older page after it, "" when there is none.
@@ -101,6 +103,13 @@ func threadAgent(ctx context.Context, q interface {
 // written by author (ThreadOwner or ThreadAgent) whose id is authorID. ErrThreadBusy once the thread has taken
 // ThreadPerMinute messages in the last minute.
 func (s *DualTokenStore) PostThreadMessage(ctx context.Context, workspaceID, agentID, author, authorID, body string) (ThreadMessage, error) {
+	return s.postThreadMessage(ctx, workspaceID, agentID, author, authorID, body, true)
+}
+
+// postThreadMessage keeps a message; capped, it is refused ErrThreadBusy once the thread has taken ThreadPerMinute
+// messages in the last minute. An agent's reply turn was admitted under the cap before it was asked (B68.3), so its
+// reply, already paid for, is kept uncapped.
+func (s *DualTokenStore) postThreadMessage(ctx context.Context, workspaceID, agentID, author, authorID, body string, capped bool) (ThreadMessage, error) {
 	m := ThreadMessage{Author: author, AuthorID: authorID, Body: body}
 	if author != ThreadOwner && author != ThreadAgent {
 		return m, fmt.Errorf("economy: a thread's author is %q or %q", ThreadOwner, ThreadAgent)
@@ -126,7 +135,7 @@ func (s *DualTokenStore) PostThreadMessage(ctx context.Context, workspaceID, age
 		WHERE workspace_id = $1 AND agent_id = $2 AND created_at > now() - interval '1 minute'`, workspaceID, agentID).Scan(&recent); err != nil {
 		return m, err
 	}
-	if recent >= ThreadPerMinute {
+	if capped && recent >= ThreadPerMinute {
 		return m, ErrThreadBusy
 	}
 	var id int64
@@ -174,7 +183,7 @@ func (s *DualTokenStore) ThreadMessages(ctx context.Context, workspaceID, agentI
 			return page, err
 		}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, author, author_id, body, created_at FROM agent_thread_messages
+	rows, err := s.pool.Query(ctx, `SELECT id, author, author_id, body, created_at, COALESCE(reply_stopped, '') FROM agent_thread_messages
 		WHERE workspace_id = $1 AND agent_id = $2 AND (created_at, id) < ($3, $4)
 		ORDER BY created_at DESC, id DESC LIMIT $5`, workspaceID, agentID, before, beforeID, limit+1)
 	if err != nil {
@@ -186,7 +195,7 @@ func (s *DualTokenStore) ThreadMessages(ctx context.Context, workspaceID, agentI
 	for rows.Next() {
 		var m ThreadMessage
 		var id int64
-		if err := rows.Scan(&id, &m.Author, &m.AuthorID, &m.Body, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&id, &m.Author, &m.AuthorID, &m.Body, &m.CreatedAt, &m.Stopped); err != nil {
 			return page, err
 		}
 		if len(page.Messages) == limit {
