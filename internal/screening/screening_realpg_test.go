@@ -211,9 +211,14 @@ type payments struct {
 
 func newPayments(t *testing.T) payments {
 	t.Helper()
-	ctx := context.Background()
 	pool := screeningPool(t)
-	store := newListServer(t).store(pool)
+	return newPaymentsOn(t, pool, newListServer(t).store(pool))
+}
+
+// newPaymentsOn is newPayments screening against store's lists.
+func newPaymentsOn(t *testing.T, pool *pgxpool.Pool, store *screening.Store) payments {
+	t.Helper()
+	ctx := context.Background()
 	if err := store.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}

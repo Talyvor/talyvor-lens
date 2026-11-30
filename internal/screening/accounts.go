@@ -79,8 +79,22 @@ func (s *Screener) queueAccountHolder(ctx context.Context, h AccountHolder) erro
 	return nil
 }
 
-// screenAccountHolder screens h now, opening its case on a match.
+// screenAccountHolder screens h now, opening its case on a match, and records that h was screened (B30.154).
 func (s *Screener) screenAccountHolder(ctx context.Context, h AccountHolder) (string, error) {
+	outcome, err := s.screenHolderName(ctx, h)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO account_holder_screenings (workspace_id, name, country) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id, name) DO UPDATE SET screened_at = now(),
+			country = CASE WHEN EXCLUDED.country <> '' THEN EXCLUDED.country ELSE account_holder_screenings.country END`,
+		h.WorkspaceID, h.Name, strings.ToUpper(strings.TrimSpace(h.Country))); err != nil {
+		return "", fmt.Errorf("screening: record an account holder screened: %w", err)
+	}
+	return outcome, nil
+}
+
+func (s *Screener) screenHolderName(ctx context.Context, h AccountHolder) (string, error) {
 	c := Case{WorkspaceID: h.WorkspaceID, SubjectKind: SubjectAccount, SubjectID: h.WorkspaceID, Name: h.Name}
 	prior, err := s.caseFor(ctx, c)
 	switch {
@@ -143,12 +157,23 @@ func AccountHeld(ctx context.Context, q interface {
 	return held, nil
 }
 
-// AccountRun is what one run over the queued account holders did: how many names were checked, how many held their
-// account and how many were flagged for review. Counts only: never a name.
+// AccountRun is what one run over account holders did: how many names were checked, how many held their account, how
+// many were flagged for review, and how many could not be screened now and wait in the queue. Counts only: never a name.
 type AccountRun struct {
 	Checked int `json:"checked"`
 	Held    int `json:"held"`
 	Flagged int `json:"flagged"`
+	Skipped int `json:"skipped"`
+}
+
+func (r *AccountRun) count(outcome string) {
+	r.Checked++
+	switch outcome {
+	case partners.ScreenHit:
+		r.Held++
+	case partners.ScreenReview:
+		r.Flagged++
+	}
 }
 
 // ScreenPendingAccounts screens every queued account holder once the lists are fresh — every account that existed when
@@ -176,21 +201,128 @@ func (s *Screener) ScreenPendingAccounts(ctx context.Context) (AccountRun, error
 		outcome, err := s.screenAccountHolder(ctx, h)
 		if err != nil {
 			slog.Warn("screening: a queued account holder could not be screened; it stays queued", "workspace", h.WorkspaceID, "err", err)
+			run.Skipped++
 			continue
 		}
 		if _, err := s.pool.Exec(ctx, `DELETE FROM account_screenings_pending WHERE workspace_id = $1 AND name = $2`, h.WorkspaceID, h.Name); err != nil {
 			return run, fmt.Errorf("screening: queued account holders: %w", err)
 		}
-		run.Checked++
-		switch outcome {
-		case partners.ScreenHit:
-			run.Held++
-		case partners.ScreenReview:
-			run.Flagged++
+		run.count(outcome)
+	}
+	if run.Checked > 0 || run.Skipped > 0 {
+		slog.Info("screening: queued account holders screened", "checked", run.Checked, "held", run.Held, "flagged", run.Flagged,
+			"skipped", run.Skipped)
+	}
+	return run, nil
+}
+
+// SweepUnscreenedAccounts queues every account holder's name that has no record of being screened, no case and no row
+// in the queue — the name an account opened with, and each name a passed identity or company check verified — so an
+// account whose screening and queueing both failed when it opened is screened on the next run (B30.154). It answers
+// how many names it queued.
+func (s *Screener) SweepUnscreenedAccounts(ctx context.Context) (int, error) {
+	tag, err := s.pool.Exec(ctx, `INSERT INTO account_screenings_pending (workspace_id, name, country)
+		SELECT h.workspace_id, h.name, h.country FROM (
+			SELECT id AS workspace_id, btrim(name) AS name, '' AS country FROM workspaces WHERE btrim(name) <> '' AND btrim(name) <> id
+			UNION ALL
+			(SELECT DISTINCT ON (workspace_id, btrim(verified_name)) workspace_id, btrim(verified_name), country
+			FROM workspace_verifications WHERE level IN (2, 3) AND status = 'completed' AND btrim(verified_name) <> ''
+			ORDER BY workspace_id, btrim(verified_name), created_at DESC)
+		) h
+		WHERE NOT EXISTS (SELECT 1 FROM account_holder_screenings r WHERE r.workspace_id = h.workspace_id AND r.name = h.name)
+		  AND NOT EXISTS (SELECT 1 FROM compliance_cases c WHERE c.workspace_id = h.workspace_id AND c.subject_kind = 'account'
+				AND c.subject_id = h.workspace_id AND c.kind = 'screening' AND c.name = h.name)
+		ON CONFLICT (workspace_id, name) DO NOTHING`)
+	if err != nil {
+		return 0, fmt.Errorf("screening: sweep unscreened account holders: %w", err)
+	}
+	if n := int(tag.RowsAffected()); n > 0 {
+		slog.Info("screening: account holders with no screening queued", "queued", n)
+		return n, nil
+	}
+	return 0, nil
+}
+
+// rescreenBatch is how many account holders one query reads when they are all screened again.
+const rescreenBatch = 500
+
+// listVersions is the version of each list in force, list:version joined by commas: a refresh that succeeds moves it.
+func (s *Screener) listVersions(ctx context.Context) (string, error) {
+	var lists []string
+	if s.lists != nil {
+		for _, src := range s.lists.sources {
+			lists = append(lists, src.List)
 		}
 	}
-	if run.Checked > 0 {
-		slog.Info("screening: queued account holders screened", "checked", run.Checked, "held", run.Held, "flagged", run.Flagged)
+	var v string
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(string_agg(list || ':' || version, ',' ORDER BY list), '') FROM screening_lists
+		WHERE loaded_at IS NOT NULL AND (cardinality($1::text[]) = 0 OR list = ANY($1))`, lists).Scan(&v)
+	if err != nil {
+		return "", fmt.Errorf("screening: the lists' versions: %w", err)
 	}
+	return v, nil
+}
+
+// RescreenAccountHolders screens every account holder's name again once a list refresh has moved the lists in force
+// (B30.154): each name screened before, with its country, through the same matcher and cases as when the account
+// opened — an exact match holds the account, a close one opens a case for review, and a name already in a case reads
+// its case, so a refresh that changed nothing opens nothing. The lists publish no change set, so every name is screened
+// again, in batches, off the request path (the leader's list refresh). It does nothing while the lists are out of date
+// or have not moved since the last run. A name that cannot be screened now is queued (ScreenPendingAccounts).
+func (s *Screener) RescreenAccountHolders(ctx context.Context) (AccountRun, error) {
+	var run AccountRun
+	if s.lists != nil {
+		if _, stale, err := s.lists.ListsAge(ctx); err != nil || stale {
+			return run, err
+		}
+	}
+	versions, err := s.listVersions(ctx)
+	if err != nil || versions == "" {
+		return run, err
+	}
+	var last string
+	if err := s.pool.QueryRow(ctx, `SELECT lists FROM account_rescreen_lists`).Scan(&last); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return run, fmt.Errorf("screening: the lists last screened against: %w", err)
+	}
+	if last == versions {
+		return run, nil
+	}
+	var afterWS, afterName string
+	for {
+		rows, err := s.pool.Query(ctx, `SELECT workspace_id, name, country FROM account_holder_screenings
+			WHERE (workspace_id, name) > ($1, $2) ORDER BY workspace_id, name LIMIT $3`, afterWS, afterName, rescreenBatch)
+		if err != nil {
+			return run, fmt.Errorf("screening: account holders: %w", err)
+		}
+		batch, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (AccountHolder, error) {
+			var h AccountHolder
+			return h, row.Scan(&h.WorkspaceID, &h.Name, &h.Country)
+		})
+		if err != nil {
+			return run, fmt.Errorf("screening: account holders: %w", err)
+		}
+		for _, h := range batch {
+			outcome, err := s.screenAccountHolder(ctx, h)
+			if err != nil {
+				if qerr := s.queueAccountHolder(ctx, h); qerr != nil {
+					return run, errors.Join(err, qerr)
+				}
+				slog.Warn("screening: an account holder could not be screened again now and is queued", "workspace", h.WorkspaceID, "err", err)
+				run.Skipped++
+				continue
+			}
+			run.count(outcome)
+		}
+		if len(batch) < rescreenBatch {
+			break
+		}
+		afterWS, afterName = batch[len(batch)-1].WorkspaceID, batch[len(batch)-1].Name
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO account_rescreen_lists (id, lists) VALUES (true, $1)
+		ON CONFLICT (id) DO UPDATE SET lists = EXCLUDED.lists, rescreened_at = now()`, versions); err != nil {
+		return run, fmt.Errorf("screening: record the lists screened against: %w", err)
+	}
+	slog.Info("screening: account holders screened again after a list refresh", "checked", run.Checked, "held", run.Held,
+		"flagged", run.Flagged, "skipped", run.Skipped)
 	return run, nil
 }
