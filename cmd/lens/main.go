@@ -2140,6 +2140,8 @@ func run() error {
 	dualToken.SetTravelRuleMinor(cfg.TravelRuleMinor)
 	// B30.16 — an outside payee is screened when it is saved and again before it is paid.
 	dualToken.SetPayeeScreener(screener)
+	// B30.149 — the names an identity or company check is asked for are screened, as the account's own name is at sign-up.
+	dualToken.SetAccountHolderScreener(screener)
 	// B30.13 — a company's accounts in pounds, euros and dollars open at the account partner (the Test one until cleared).
 	dualToken.SetAccountPartners(partnerRegistry)
 	dualToken.SetBankInfo(partnerRegistry.AccountInfo)                                          // B53.13
@@ -2158,7 +2160,7 @@ func run() error {
 		sanctionsAlert.sink = sink
 	}
 	go haComps.leader.Run(ctx, "sanctions-lists", 30*time.Second, func(lctx context.Context) {
-		refreshSanctionsLists(lctx, screeningLists, sanctionsAlert)
+		refreshSanctionsLists(lctx, screeningLists, sanctionsAlert, screener)
 	})
 	// B54.25 — a frozen agent whose revoke calls could not be built is retried each minute, and the operator told.
 	go haComps.leader.Run(ctx, "revoke-calls", 30*time.Second, func(lctx context.Context) {
@@ -3333,11 +3335,13 @@ func run() error {
 		roles:    wsManager,
 		roleMint: roleMint,
 	})
-	mountProvisionRoute(limited, cfg.ProvisionSecret, wsManager,
+	mountProvisionRoute(limited, cfg.ProvisionSecret, screenedSignups{wsManager, screener},
 		newWorkspaceStarter(dualToken, cfg.StarterTestMoneyULXC),
 		func(workspaceID, userID string, scopes []string, ttl time.Duration, signedInAt time.Time) (string, error) {
 			return auth.GenerateTokenSignedInAt(workspaceID, userID, scopes, authManager.PrivateKey(), ttl, signedInAt)
 		}, workspaceMembers.MemberID)
+	// B30.149 — above, screenedSignups: an account opened by POST /v1/provision, on the web or the phone, is screened by
+	// the name it is opened with.
 	mountMemberProvisionRoutes(limited, cfg.ProvisionSecret, workspaceMembers)
 	// B28.342 — a person signs in to a workspace they hold a role in, with a session that does what the role may.
 	mountRoleSessionRoute(limited, cfg.ProvisionSecret, wsManager, roleMint)
@@ -3415,6 +3419,9 @@ func run() error {
 		authed.Use(areaGate(areaStore))
 		// B59.7 — a fiat workspace is refused an on-chain money route, and a stablecoin workspace a fiat one.
 		authed.Use(moneyKindGate(dualToken))
+		// B30.149 — an account held for review, its holder matched to a sanctions list, moves no money; it is told one
+		// neutral sentence. Before the identity gate, so a held account is told the same thing whatever it has confirmed.
+		authed.Use(reviewGate(dualToken))
 		// B61.52 — an account that has not confirmed who it is moves no money, Sandbox money included.
 		authed.Use(identityGate(dualToken))
 
@@ -6334,6 +6341,10 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string) {
 	}
 	if msg == api.Refusal(economy.ConfirmIdentitySentence) { // B61.52: the economy's refusal reads as the door's
 		writeJSONOK(w, status, map[string]string{"error": msg, "code": identityNeededCode})
+		return
+	}
+	if strings.Contains(msg, economy.AccountReviewSentence) { // B30.149: the economy's refusal reads as the door's, and only it
+		writeJSONOK(w, status, map[string]string{"error": economy.AccountReviewSentence, "code": accountReviewCode})
 		return
 	}
 	writeJSONOK(w, status, map[string]string{"error": msg})

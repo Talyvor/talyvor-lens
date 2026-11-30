@@ -12,6 +12,10 @@ import (
 // ErrWorkspaceFrozen: an operator froze the workspace's money capabilities on a compliance case (B30.8).
 var ErrWorkspaceFrozen = errors.New("economy: refused: an operator has frozen this workspace's money capabilities")
 
+// ErrPayeeCannotBePaid: the account being paid is frozen, held for review or held after a number move, which the payer
+// is not told more of (B30.149).
+var ErrPayeeCannotBePaid = errors.New("economy: this account cannot be paid just now")
+
 // Freeze is an operator's freeze on a workspace's money capabilities, on a compliance case: while it stands every
 // AMBER and RED capability refuses the workspace's money, test or live, and the GREEN ones — Talyvor's own
 // services — go on.
@@ -56,7 +60,7 @@ func frozenRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 	return freezeRefusal(ctx, q, workspaceID, c)
 }
 
-// freezeRefusal refuses c for workspaceID while it is frozen, or held after a number move (B61.30), whatever c's class. In a transaction it holds the
+// freezeRefusal refuses c for workspaceID while it is frozen, held for review (B30.149), or held after a number move (B61.30), whatever c's class. In a transaction it holds the
 // freeze lock shared until the transaction ends (FreezeLockSQL).
 func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capability) (*CapabilityRefusal, error) {
 	if _, ok := q.(pgx.Tx); ok {
@@ -71,6 +75,13 @@ func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 	if f != nil {
 		return &CapabilityRefusal{Capability: c, Freeze: f}, nil
 	}
+	// B30.149: nor does an account held for review, its holder having matched a sanctions list exactly.
+	if r, err := reviewHold(ctx, q, workspaceID); err != nil || r != nil {
+		if err != nil {
+			return nil, err
+		}
+		return &CapabilityRefusal{Capability: c, Review: r}, nil
+	}
 	// B61.30: for a day after the person's number was moved, the account cannot move money either.
 	h, err := numberMoveHold(ctx, q, workspaceID)
 	if err != nil || h == nil {
@@ -82,6 +93,27 @@ func freezeRefusal(ctx context.Context, q pgxDB, workspaceID string, c Capabilit
 // refuseFrozen is frozenRefusal as an error: nil when c may move workspaceID's money.
 func refuseFrozen(ctx context.Context, q pgxDB, workspaceID string, c Capability) error {
 	return refusalErr(frozenRefusal(ctx, q, workspaceID, c))
+}
+
+// refusePayeeFrozen is refuseFrozen for the workspace being paid: any refusal is ErrPayeeCannotBePaid, so the payer
+// reads nothing of the payee's case, review or hold, nor a refusal worded as if it were about their own account.
+func refusePayeeFrozen(ctx context.Context, q pgxDB, payeeWorkspaceID string, c Capability) error {
+	return payeeRefusalErr(frozenRefusal(ctx, q, payeeWorkspaceID, c))
+}
+
+// refusePayeeFrozenAnyClass is refuseFrozenAnyClass for the workspace being paid, answering ErrPayeeCannotBePaid.
+func refusePayeeFrozenAnyClass(ctx context.Context, q pgxDB, payeeWorkspaceID string, c Capability) error {
+	return payeeRefusalErr(freezeRefusal(ctx, q, payeeWorkspaceID, c))
+}
+
+func payeeRefusalErr(r *CapabilityRefusal, err error) error {
+	if err != nil {
+		return err
+	}
+	if r != nil {
+		return ErrPayeeCannotBePaid
+	}
+	return nil
 }
 
 // refuseFrozenAnyClass is freezeRefusal as an error: money a GREEN capability would move into or out of a frozen
