@@ -42,6 +42,10 @@ import (
 //	                          money in and out this month, the next 30 days of standing orders and mandates, the runway
 //	POST /v1/money/credits    {amount_minor, currency, funding, idempotency_key} — B30.25: the owner or an admin buys
 //	                          credits at list from the company's account in the currency, with no card fee
+//	POST /v1/money/credits/bank {amount_minor, currency, funding, idempotency_key} — B30.26: the owner or an admin tops
+//	                          up credits by a payment from their own bank: answers authorise_url, where they authorise
+//	                          it; the credits land only once the partner's webhook says it settled
+//	GET  /v1/money/credits/bank/{id} — where that top-up stands, for the payer back from their bank
 //
 // B30.24 — the owner freezes, unfreezes and closes an account (economy/account_status.go):
 //
@@ -74,6 +78,8 @@ type moneyAccountBank interface {
 	MoneyOverview(ctx context.Context, workspaceID, agentID string, now time.Time) (economy.MoneyOverview, error)
 	CreateSandboxAgent(ctx context.Context, workspaceID, ownerUserID, currency string, amountMinor int64, key string) (economy.SandboxAgent, error)
 	BuyCredits(ctx context.Context, workspaceID string, in economy.CreditPurchase) (economy.CreditPurchase, error)
+	StartBankTopUp(ctx context.Context, workspaceID, by string, in economy.BankTopUp) (economy.BankTopUp, error)
+	BankTopUpByID(ctx context.Context, workspaceID, id string) (economy.BankTopUp, error)
 }
 
 func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
@@ -307,6 +313,55 @@ func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
 			writePaymentErr(w, err)
 		default:
 			writeJSONOK(w, http.StatusCreated, p)
+		}
+	})
+	// B30.26: the owner's or an admin's, as buying credits is; the agents' keys top up nothing.
+	topUpOwner := func(w http.ResponseWriter, req *http.Request) (ws, by string, ok bool) {
+		ws, _ = auth.WorkspaceIdentity(req.Context())
+		by, owner := storedanswers.OwnerOrAdmin(req.Context())
+		if ws == "" || !owner {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin may top up its credits")
+			return "", "", false
+		}
+		return ws, by, true
+	}
+	r.Post("/v1/money/credits/bank", func(w http.ResponseWriter, req *http.Request) {
+		ws, by, ok := topUpOwner(w, req)
+		if !ok {
+			return
+		}
+		var in economy.BankTopUp
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"amount_minor": <positive>, "currency": "GBP", "idempotency_key": "<key>"}`)
+			return
+		}
+		if k := req.Header.Get("Idempotency-Key"); k != "" {
+			in.IdempotencyKey = k
+		}
+		t, err := bank.StartBankTopUp(req.Context(), ws, by, economy.BankTopUp{AmountMinor: in.AmountMinor, Currency: in.Currency,
+			Funding: in.Funding, IdempotencyKey: in.IdempotencyKey})
+		switch {
+		case errors.Is(err, economy.ErrCreditPurchase):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case err != nil:
+			writePaymentErr(w, err)
+		default:
+			writeJSONOK(w, http.StatusCreated, t)
+		}
+	})
+	r.Get("/v1/money/credits/bank/{id}", func(w http.ResponseWriter, req *http.Request) {
+		ws, _, ok := topUpOwner(w, req)
+		if !ok {
+			return
+		}
+		t, err := bank.BankTopUpByID(req.Context(), ws, chi.URLParam(req, "id"))
+		switch {
+		case errors.Is(err, economy.ErrBankTopUpNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, t)
 		}
 	})
 	r.Get("/v1/money/accounts/{id}/details", func(w http.ResponseWriter, req *http.Request) {

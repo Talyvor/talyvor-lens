@@ -53,27 +53,11 @@ func (s *DualTokenStore) BuyCredits(ctx context.Context, workspaceID string, in 
 	case strings.TrimSpace(p.IdempotencyKey) == "":
 		return CreditPurchase{}, fmt.Errorf("%w: a purchase needs an idempotency_key", ErrCreditPurchase)
 	}
-	cents := p.AmountMinor
-	if p.Currency != CurrencyUSD {
-		if s.accountPartners == nil {
-			return CreditPurchase{}, fmt.Errorf("%w: no account partner is set", ErrAccountNotOpened)
-		}
-		conv, err := s.accountPartners.FX(ctx, CapabilityCurrencyAccounts)
-		if err != nil {
-			return CreditPurchase{}, fmt.Errorf("economy: price the credits: %w", err)
-		}
-		q, err := conv.Quote(partners.WithWorkspace(ctx, workspaceID), partners.FXQuoteRequest{
-			ID:   "credits:" + workspaceID + ":" + p.IdempotencyKey + ":" + strconv.FormatInt(p.AmountMinor, 10) + p.Currency,
-			Sell: partners.Money{Minor: p.AmountMinor, Currency: p.Currency}, Buy: CurrencyUSD})
-		if err != nil {
-			return CreditPurchase{}, fmt.Errorf("economy: price the credits: %w", err)
-		}
-		cents = q.Buy.Minor
+	credits, err := s.priceCredits(ctx, workspaceID, "credits:"+workspaceID+":"+p.IdempotencyKey, p.AmountMinor, p.Currency)
+	if err != nil {
+		return CreditPurchase{}, err
 	}
-	if cents > math.MaxInt64/(10_000*ULXCPerUSDMicro) { // pounds and euros can price past the dollar cap above
-		return CreditPurchase{}, fmt.Errorf("%w: %s buys more credits than can be counted", ErrCreditPurchase, minorString(p.AmountMinor, p.Currency))
-	}
-	p.CreditsULXC = cents * 10_000 * ULXCPerUSDMicro // a cent is 10,000 µUSD
+	p.CreditsULXC = credits
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -129,4 +113,30 @@ func (s *DualTokenStore) BuyCredits(ctx context.Context, workspaceID string, in 
 		return CreditPurchase{}, fmt.Errorf("economy: buy credits: %w", err)
 	}
 	return p, nil
+}
+
+// priceCredits is what amountMinor of currency buys at list, in µLXC: $0.10 a credit, pounds and euros at the
+// conversion partner's rate for dollars, rounded down by it. quoteID keys the quote; the amount and currency end it.
+func (s *DualTokenStore) priceCredits(ctx context.Context, workspaceID, quoteID string, amountMinor int64, currency string) (int64, error) {
+	cents := amountMinor
+	if currency != CurrencyUSD {
+		if s.accountPartners == nil {
+			return 0, fmt.Errorf("%w: no account partner is set", ErrAccountNotOpened)
+		}
+		conv, err := s.accountPartners.FX(ctx, CapabilityCurrencyAccounts)
+		if err != nil {
+			return 0, fmt.Errorf("economy: price the credits: %w", err)
+		}
+		q, err := conv.Quote(partners.WithWorkspace(ctx, workspaceID), partners.FXQuoteRequest{
+			ID:   quoteID + ":" + strconv.FormatInt(amountMinor, 10) + currency,
+			Sell: partners.Money{Minor: amountMinor, Currency: currency}, Buy: CurrencyUSD})
+		if err != nil {
+			return 0, fmt.Errorf("economy: price the credits: %w", err)
+		}
+		cents = q.Buy.Minor
+	}
+	if cents > math.MaxInt64/(10_000*ULXCPerUSDMicro) { // pounds and euros can price past the dollar cap on amount_minor
+		return 0, fmt.Errorf("%w: %s buys more credits than can be counted", ErrCreditPurchase, minorString(amountMinor, currency))
+	}
+	return cents * 10_000 * ULXCPerUSDMicro, nil // a cent is 10,000 µUSD
 }

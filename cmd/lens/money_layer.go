@@ -31,14 +31,19 @@ func (l moneyLedger) PostCredit(ctx context.Context, partner string, e money.Eve
 	return entry.WorkspaceID, err
 }
 
-// SettleTransfer moves the payment out a partner's webhook settles (B46.8), or the earnings payout (B46.11).
+// SettleTransfer moves the payment out a partner's webhook settles (B46.8), the earnings payout (B46.11), or the
+// payment from the customer's own bank that tops up their credits (B30.26).
 func (l moneyLedger) SettleTransfer(ctx context.Context, partner string, e money.Event) (string, string, error) {
 	p, err := l.store.SettleOutsidePayment(ctx, partner, e)
-	if errors.Is(err, money.ErrNotFound) {
-		po, err := l.store.SettleEarningsPayout(ctx, partner, e)
+	if !errors.Is(err, money.ErrNotFound) {
+		return p.WorkspaceID, p.ID, err
+	}
+	po, err := l.store.SettleEarningsPayout(ctx, partner, e)
+	if !errors.Is(err, money.ErrNotFound) {
 		return po.WorkspaceID, po.ID, err
 	}
-	return p.WorkspaceID, p.ID, err
+	t, err := l.store.SettleBankTopUp(ctx, partner, e)
+	return t.WorkspaceID, t.ID, err
 }
 
 // newTravelRule is LENS_TRAVEL_RULE's adapter (B48.7): nil when it is unset, the step off.
