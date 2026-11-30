@@ -574,7 +574,16 @@ const DefaultFuzzyThreshold = 0.89
 // The whole name scored as one string, as it was until B30.152, let a shared first name carry most of the score: it
 // held Andrei Gogu, Andrei Rusu and 8 of 18 such names against GUZUN, Andrei and GURZHY, Andrei.
 func Closeness(name, listed string, weak bool, thresholdBPS int) int {
-	return newScreened(name).closeness(strings.Fields(listed), weak, thresholdBPS)
+	score, _ := newScreened(name).closeness(strings.Fields(listed), weak, thresholdBPS)
+	return score
+}
+
+// ShortRespelling says whether a close match of name to listed rests only on the two being one word each, one of them
+// under minExactWord letters, respelt (B30.155: Tesco against TEACO, Shell against SHELLEST). Its score is Closeness's,
+// unchanged; a merchant on a card batch so matched is not held, but opens an operator case (Screener.ScreenPayment).
+func ShortRespelling(name, listed string, weak bool, thresholdBPS int) bool {
+	score, short := newScreened(name).closeness(strings.Fields(listed), weak, thresholdBPS)
+	return score > 0 && short
 }
 
 // screened is a normalised name being screened: its words, and the set of them.
@@ -594,20 +603,22 @@ func newScreened(norm string) screened {
 // minExactWord is the fewest letters a one-word listed name has for a name to be held on that word alone (Closeness).
 const minExactWord = 6
 
-func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
+// closeness is Closeness, and whether the match rests only on a short one-word respelling (ShortRespelling).
+func (s screened) closeness(listed []string, weak bool, thresholdBPS int) (int, bool) {
 	if len(s.words) == 0 || len(listed) == 0 {
-		return 0
+		return 0, false
 	}
 	if len(listed) == 1 && !weak && utf8.RuneCountInString(listed[0]) >= minExactWord && s.set[listed[0]] {
-		return 9_999
+		return 9_999, false
 	}
 	// cover is the weakest similarity of a's words each matched to a word of b — closely, exactly as two of b's run
 	// together, or run together with another of a's exactly as one of b's — or 0 when one is not matched, or when fewer
 	// than two words are matched and a and b are not one word each. Two of a's words run together as one of b's count
-	// as two words matched, as two of b's run together as one of a's do.
-	cover := func(a, b []string) int {
+	// as two words matched, as two of b's run together as one of a's do. short says a and b matched only as one word
+	// each, respelt, one of the two under minExactWord letters.
+	cover := func(a, b []string) (int, bool) {
 		initials := slices.ContainsFunc(a, func(w string) bool { return len(w) > 1 })
-		score, words, joins, done, hit := 9_999, 0, 0, make([]bool, len(a)), map[int]bool{}
+		score, words, joins, done, hit, short := 9_999, 0, 0, make([]bool, len(a)), map[int]bool{}, false
 		for i, w := range a {
 			if done[i] || initials && len(w) == 1 {
 				continue
@@ -619,6 +630,7 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 			}
 			if j, sc := closest(w, b, thresholdBPS); j >= 0 {
 				done[i], hit[j], score = true, true, min(score, sc)
+				short = short || sc < 10_000 && min(utf8.RuneCountInString(w), utf8.RuneCountInString(b[j])) < minExactWord
 				continue
 			}
 			for j, v := range a {
@@ -631,22 +643,27 @@ func (s screened) closeness(listed []string, weak bool, thresholdBPS int) int {
 				}
 			}
 			if !done[i] {
-				return 0
+				return 0, false
 			}
 		}
-		if len(hit)+joins < 2 && (words != 1 || len(b) != 1) {
-			return 0
+		if len(hit)+joins < 2 {
+			if words != 1 || len(b) != 1 {
+				return 0, false
+			}
+			return score, short
 		}
-		return score
+		return score, false
 	}
-	score := 0
-	if len(s.words) <= len(listed) {
-		score = cover(s.words, listed)
+	score, short := 0, true
+	for _, ab := range [][2][]string{{s.words, listed}, {listed, s.words}} {
+		if len(ab[0]) > len(ab[1]) {
+			continue
+		}
+		if sc, sh := cover(ab[0], ab[1]); sc > 0 {
+			score, short = max(score, sc), short && sh
+		}
 	}
-	if len(listed) <= len(s.words) {
-		score = max(score, cover(listed, s.words))
-	}
-	return score
+	return score, score > 0 && short
 }
 
 // closest is the place in ws of w's closest word and its similarity, or -1 when none is at least thresholdBPS similar.
