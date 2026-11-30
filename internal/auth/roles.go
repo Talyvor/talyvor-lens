@@ -140,6 +140,13 @@ var approverRoutes = []string{
 	"/v1/money/payouts/*/approve/challenge",
 }
 
+// threadWriteRoutes and threadReadRoutes are what roles may do in an agent's thread beside reading it (B68.2): write to the agent, all but
+// Viewer, and mark it read, every role, Viewer included, as it moves only that person's own read marker.
+var (
+	threadWriteRoutes = []string{"/v1/workspaces/*/agents/*/messages"}
+	threadReadRoutes  = []string{"/v1/workspaces/*/agents/*/read"}
+)
+
 // adminRoutes are what Admin may do beside what Finance and Approver may: make an agent, set its rules and pause it.
 // Each is "METHOD path".
 var adminRoutes = []string{
@@ -150,7 +157,8 @@ var adminRoutes = []string{
 }
 
 // RoleAllows reports whether role may make a method request of path. Every role reads (GET and HEAD) everything but
-// the owner's own parts; beside that Viewer does nothing, Finance moves money (financeRoutes), Approver decides
+// the owner's own parts, and marks an agent's thread read (B68.2); beside that Viewer does nothing, Finance, Approver
+// and Admin write in an agent's thread (B68.2), Finance moves money (financeRoutes), Approver decides
 // approvals (approverRoutes), and Admin does both and adminRoutes. Anything not named is refused. This is the first
 // gate: a handler still admits a role session only where it names that role (storedanswers.OwnerOrRole), and
 // storedanswers.OwnerOrAdmin refuses every role session.
@@ -169,6 +177,9 @@ func RoleAllows(role, method, path string) bool {
 	}
 	switch method {
 	case http.MethodGet, http.MethodHead:
+		return true
+	}
+	if method == http.MethodPost && (matchesAny(threadReadRoutes, segs) || role != wsrole.Viewer && matchesAny(threadWriteRoutes, segs)) {
 		return true
 	}
 	switch role {
