@@ -38,10 +38,10 @@ func TestParse_EachListAsItIsPublished(t *testing.T) {
 		t.Fatalf("UK list: %d entries published %q, %v", len(uk), published, err)
 	}
 	for _, want := range []Entry{
-		{List: ListUK, EntryID: "AFG0009", Name: "Muhammad Taher Anwari", Kind: "individual"},
-		{List: ListUK, EntryID: "AFG0009", Name: "Mohammad Tahre Anwari", Alias: true, Kind: "individual"},
-		{List: ListUK, EntryID: "AFG0009", Name: "Mudir", Alias: true, Weak: true, Kind: "individual"},
-		{List: ListUK, EntryID: "AFG0001", Name: "HAJI KHAIRULLAH HAJI SATTAR MONEY EXCHANGE", Kind: "entity"},
+		{List: ListUK, EntryID: "AFG0009", Name: "Muhammad Taher Anwari", Kind: "individual", Born: "1961", Countries: "Afghanistan"},
+		{List: ListUK, EntryID: "AFG0009", Name: "Mohammad Tahre Anwari", Alias: true, Kind: "individual", Born: "1961", Countries: "Afghanistan"},
+		{List: ListUK, EntryID: "AFG0009", Name: "Mudir", Alias: true, Weak: true, Kind: "individual", Born: "1961", Countries: "Afghanistan"},
+		{List: ListUK, EntryID: "AFG0001", Name: "HAJI KHAIRULLAH HAJI SATTAR MONEY EXCHANGE", Kind: "entity", Countries: "United Arab Emirates; Afghanistan; Iran"},
 	} {
 		if got, ok := find(uk, want.EntryID, want.Name); !ok || got != want {
 			t.Fatalf("UK list: %+v, want %+v", got, want)
@@ -56,7 +56,7 @@ func TestParse_EachListAsItIsPublished(t *testing.T) {
 		t.Fatalf("OFSI's consolidated list: %+v in %+v", got, ofsi)
 	}
 
-	ofac, err := ParseOFAC(fixture(t, "ofac_sdn.csv"), fixture(t, "ofac_alt.csv"))
+	ofac, err := ParseOFAC(fixture(t, "ofac_sdn.csv"), fixture(t, "ofac_alt.csv"), fixture(t, "ofac_comments.csv"))
 	if err != nil || len(ofac) != 7 {
 		t.Fatalf("OFAC: %d entries, %v", len(ofac), err)
 	}
@@ -66,12 +66,23 @@ func TestParse_EachListAsItIsPublished(t *testing.T) {
 	if got, ok := find(ofac, "306", "NATIONAL BANK OF CUBA"); !ok || !got.Alias {
 		t.Fatalf("OFAC alias: %+v", got)
 	}
+	// B30.153: an individual's dates of birth and countries, from its remarks and the rest of them in SDN_COMMENTS.
+	person, err := ParseOFAC([]byte(`9647,"PETROV, Ivan",individual,"UKRAINE-EO13660",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"DOB 12 Mar 1958; alt. DOB 1960 to 1962; POB Moscow, Russia; nationality Russia; alt. DOB circa 1955; citizen Ky"`+"\n"),
+		[]byte(`9647,101,"aka","PETROFF, Ivan",-0- `+"\n"), []byte(`9647,"rgyzstan; Gender Male."`+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"PETROV, Ivan", "PETROFF, Ivan"} {
+		if got, ok := find(person, "9647", name); !ok || got.Born != "1958-03-12; 1960..1962; circa 1955" || got.Countries != "Russia; Kyrgyzstan" {
+			t.Fatalf("OFAC individual %s: %+v", name, got)
+		}
+	}
 
 	for name, b := range map[string][]byte{"an error page": []byte("<html><body>Service Unavailable</body></html>"), "nothing": nil} {
 		if _, _, err := ParseUK(b); !errors.Is(err, ErrNotTheList) {
 			t.Fatalf("UK list from %s: %v", name, err)
 		}
-		if _, err := ParseOFAC(b, b); !errors.Is(err, ErrNotTheList) {
+		if _, err := ParseOFAC(b, b, b); !errors.Is(err, ErrNotTheList) {
 			t.Fatalf("OFAC from %s: %v", name, err)
 		}
 	}
@@ -242,4 +253,30 @@ func TestCloseness_TheNameListHoldsAndClears(t *testing.T) {
 
 func closenessOf(name, listed string, weak bool, bps int) int {
 	return Closeness(Normalise(name), Normalise(listed), weak, bps)
+}
+
+// B30.153: a date of birth or a country screened agrees with a listed entry's when it could be one the list gives,
+// differs when it could be none, and is not compared when either side does not say or the list gives one not read.
+func TestListedPerson_ComparesDateOfBirthAndCountry(t *testing.T) {
+	p := newListedPerson(Entry{Born: "1961; 1958-03-12; 1964..1966", Countries: "Afghanistan; Russian Federation"})
+	for _, c := range []struct{ born, country, dob, ctry string }{
+		{"1961-07-30", "AF", Agrees, Agrees},
+		{"1958-03-12", "Russia", Agrees, Agrees},
+		{"1965-01-01", "RU", Agrees, Agrees},
+		{"1958-03-13", "GB", Differs, Differs},
+		{"1975", "United Kingdom", Differs, Differs},
+		{"", "", "", ""},
+		{"not a date", "Atlantis", "", ""},
+	} {
+		if dob, ctry := p.compare(c.born, c.country); dob != c.dob || ctry != c.ctry {
+			t.Errorf("%q, %q: date of birth %q, country %q; want %q, %q", c.born, c.country, dob, ctry, c.dob, c.ctry)
+		}
+	}
+	rough := newListedPerson(Entry{Born: "1961; circa 1955", Countries: "Afghanistan; Korea, North"})
+	if dob, ctry := rough.compare("1975-01-01", "GB"); dob != "" || ctry != Differs {
+		t.Errorf("against a rough date and North Korea: %q, %q; want the date not compared and the country differing", dob, ctry)
+	}
+	if dob, ctry := newListedPerson(Entry{Countries: "Afghanistan; Narnia"}).compare("1975", "GB"); dob != "" || ctry != "" {
+		t.Errorf("against no date and a country not read: %q, %q; want neither compared", dob, ctry)
+	}
 }

@@ -193,3 +193,33 @@ func TestB30149_StaleListsQueueTheHolderAndTheBackfillRunCounts(t *testing.T) {
 		t.Fatal("the run held the wrong accounts")
 	}
 }
+
+// B30.153 — DONE: the identity check's date of birth and country rank or clear a close match on the holder: verified
+// as "Muhammad Taher Anwary", born 1975 and of GB, no case opens against AFG0009 (born 1961, of Afghanistan); born
+// 1961 the case opens for review and says the date of birth agrees.
+func TestB30153_TheIdentityCheckClearsACloseMatchBornOtherwiseAndOfAnotherCountry(t *testing.T) {
+	ctx := context.Background()
+	p := newPayments(t)
+	for ws, born := range map[string]string{"ws-b30153-1975": "1975-04-02", "ws-b30153-1961": "1961-04-02"} {
+		if _, err := p.screener.ScreenAccountHolder(ctx, screening.AccountHolder{WorkspaceID: ws, Name: "Muhammad Taher Anwary",
+			DateOfBirth: born, Country: "GB"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cs := holderCases(t, p, "ws-b30153-1975"); len(cs) != 0 {
+		t.Fatalf("born 1975, of GB: cases %v; want none", cs)
+	}
+	c, err := p.screener.Cases(ctx, screening.CaseHeld, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range c {
+		if k.WorkspaceID == "ws-b30153-1961" {
+			if k.Outcome != partners.ScreenReview || len(k.Matches) == 0 || k.Matches[0].DateOfBirth != screening.Agrees {
+				t.Fatalf("born 1961: %+v; want held for review, the date of birth agreeing", k)
+			}
+			return
+		}
+	}
+	t.Fatalf("born 1961, of GB: no held case; want one for review")
+}
