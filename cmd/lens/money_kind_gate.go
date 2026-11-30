@@ -460,6 +460,11 @@ var moneyRoutes = map[string]moneySide{
 	// agent_accounts_handler.go, B28.319: an agent's own request for a higher daily limit, waiting for a person
 	"/v1/workspaces/{}/agents/rules-proposals":               moneySideEither,
 	"/v1/workspaces/{}/agents/{}/rules/proposals/{}/decline": moneySideEither,
+
+	// B28.477: the challenges creating, loosening and resuming a schedule are signed over.
+	"/v1/workspaces/{}/agents/{}/schedules/challenge":        moneySideEither,
+	"/v1/workspaces/{}/agents/schedules/{}/challenge":        moneySideEither,
+	"/v1/workspaces/{}/agents/schedules/{}/resume/challenge": moneySideEither,
 }
 
 // moneyKindReader is what moneyKindGate asks; *economy.DualTokenStore answers it.
