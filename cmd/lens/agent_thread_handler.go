@@ -28,6 +28,11 @@ import (
 //	                                                        agent; text only, up to 4,000 characters, key-shaped
 //	                                                        strings cut; 60 messages a minute per thread
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/read       the caller has read the thread up to now
+//	GET  /v1/workspaces/{wsID}/agents/{agentID}/thread     B68.4: the thread as the apps draw it, one page oldest first:
+//	                                                        the messages, the agent's approvals as requests and decisions
+//	                                                        and its payments as receipts (economy.ThreadTimeline); the
+//	                                                        newest page first, ?cursor= from next_cursor for the one
+//	                                                        before it, ?limit= (1 to 100)
 //
 // For the workspace's owner and its role sessions: every role reads and marks read, and every role but Viewer writes
 // (auth.RoleAllows' threadRoutes). An agent's own key, or any other key, gets 403: an agent reads and writes its own
@@ -41,6 +46,7 @@ type agentThreads interface {
 	keyAgents
 	PostThreadMessage(ctx context.Context, workspaceID, agentID, author, authorID, body string) (economy.ThreadMessage, error)
 	ThreadMessages(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadPage, error)
+	ThreadTimeline(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadTimelinePage, error)
 	MarkThreadRead(ctx context.Context, workspaceID, agentID, userID string) (time.Time, error)
 }
 
@@ -168,16 +174,25 @@ func turnKey(ctx context.Context, bank *economy.DualTokenStore, keys threadKeys,
 	return revoke, nil
 }
 
+// threadLimit reads a page's ?limit= (1 to ThreadPageMax, that when absent), or answers 400.
+func threadLimit(w http.ResponseWriter, req *http.Request) (int, bool) {
+	q := req.URL.Query().Get("limit")
+	if q == "" {
+		return economy.ThreadPageMax, true
+	}
+	n, err := strconv.Atoi(q)
+	if err != nil || n < 1 || n > economy.ThreadPageMax {
+		writeJSONErr(w, http.StatusBadRequest, "limit must be between 1 and 100")
+		return 0, false
+	}
+	return n, true
+}
+
 func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier) {
 	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
-		limit := economy.ThreadPageMax
-		if q := req.URL.Query().Get("limit"); q != "" {
-			n, err := strconv.Atoi(q)
-			if err != nil || n < 1 || n > economy.ThreadPageMax {
-				writeJSONErr(w, http.StatusBadRequest, "limit must be between 1 and 100")
-				return
-			}
-			limit = n
+		limit, ok := threadLimit(w, req)
+		if !ok {
+			return
 		}
 		page, err := bank.ThreadMessages(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"),
 			threadPerson(req), req.URL.Query().Get("cursor"), limit)
@@ -185,6 +200,20 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier
 			writeThreadErr(w, err)
 			return
 		}
+		writeJSONOK(w, http.StatusOK, page)
+	}, workspace.Roles...))
+	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/thread", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) { // B68.4
+		limit, ok := threadLimit(w, req)
+		if !ok {
+			return
+		}
+		wsID, agentID := chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID")
+		page, err := bank.ThreadTimeline(req.Context(), wsID, agentID, threadPerson(req), req.URL.Query().Get("cursor"), limit)
+		if err != nil {
+			writeThreadErr(w, err)
+			return
+		}
+		slog.Info("agent thread: timeline read", "workspace_id", wsID, "agent_id", agentID, "items", len(page.Items))
 		writeJSONOK(w, http.StatusOK, page)
 	}, workspace.Roles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {

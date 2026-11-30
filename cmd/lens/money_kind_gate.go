@@ -139,6 +139,7 @@ var moneyRoutes = map[string]moneySide{
 	// agent_thread_handler.go (B68.2): messages, never money
 	"/v1/workspaces/{}/agents/{}/messages": moneySideEither,
 	"/v1/workspaces/{}/agents/{}/read":     moneySideEither,
+	"/v1/workspaces/{}/agents/{}/thread":   moneySideEither, // B68.4: reads the thread, moves nothing
 
 	// agent_cards_handler.go
 	"/v1/workspaces/{}/agents/{}/card":               moneySideEither,
