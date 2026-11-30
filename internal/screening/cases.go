@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,9 @@ const (
 	CaseHeld     = "held"     // a close match: the money waits for an operator
 	CaseReleased = "released" // an operator found the close match is not them: the money may move
 	CaseRefused  = "refused"  // an operator found it is: the money does not move
+	// CaseOpen (B30.155): a merchant on a card batch close to a listed name only as a short respelling (ShortRespelling):
+	// the money moves, and an operator reads the case and releases or refuses it as a held one.
+	CaseOpen = "open"
 )
 
 // OutcomeStale is a payment's case opened because the sanctions lists were stale when it was screened (B37.4): held
@@ -85,6 +89,7 @@ type Case struct {
 	DecisionNote string                    `json:"decision_note,omitempty"`
 
 	quarantine bool // B48.7: a hit is held for an operator, not blocked
+	merchant   bool // B30.155: a short respelling opens an open case rather than a held one
 }
 
 const caseCols = `id, workspace_id, kind, subject_kind, subject_id, name, outcome, status, matches, provider, capability, direction,
@@ -138,6 +143,10 @@ type Payment struct {
 	// Quarantine (B48.7): money already in the agent's wallet on a chain, which nothing can refuse: a hit is held,
 	// quarantined for an operator to review, rather than blocked.
 	Quarantine bool
+	// Merchant (B30.155): Counterparty is the merchant a card batch's card is locked to. A close match that is only a
+	// short one-word respelling (Tesco against TEACO) opens an open case and the card goes ahead; any other match is
+	// held or blocked as for every name.
+	Merchant bool
 }
 
 // ScreenPayment screens p's counterparty before any money moves. It answers nil when the money may move, a *Refusal
@@ -149,7 +158,8 @@ func (s *Screener) ScreenPayment(ctx context.Context, p Payment) error {
 	}
 	amount := p.AmountMinor
 	c := Case{WorkspaceID: p.WorkspaceID, SubjectKind: SubjectPayment, SubjectID: p.ID, Name: strings.TrimSpace(p.Counterparty),
-		Capability: p.Capability, Direction: p.Direction, AmountMinor: &amount, Currency: p.Currency, Funding: p.Funding, quarantine: p.Quarantine}
+		Capability: p.Capability, Direction: p.Direction, AmountMinor: &amount, Currency: p.Currency, Funding: p.Funding, quarantine: p.Quarantine,
+		merchant: p.Merchant}
 	return s.screen(ctx, c, func(prov partners.ScreeningProvider) (partners.Screening, error) {
 		req := partners.PaymentScreen{ID: p.ID, Amount: partners.Money{Minor: p.AmountMinor, Currency: p.Currency}}
 		if p.Direction == "in" {
@@ -207,25 +217,31 @@ func (s *Screener) screen(ctx context.Context, c Case, ask func(partners.Screeni
 		}
 		return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
 	}
-	switch res.Outcome {
-	case partners.ScreenClear:
-		if c.SubjectKind != SubjectPayment || s.lists == nil {
+	// B30.155: a merchant close to listed names only as short respellings goes ahead, as a clear one does, on an open case.
+	shortOnly := c.merchant && res.Outcome == partners.ScreenReview && len(res.Matches) > 0 &&
+		!slices.ContainsFunc(res.Matches, func(m partners.ScreeningMatch) bool { return !m.ShortRespelling })
+	switch {
+	case res.Outcome == partners.ScreenClear || shortOnly:
+		stale := false
+		if c.SubjectKind == SubjectPayment && s.lists != nil {
+			if _, stale, err = s.lists.ListsAge(ctx); err != nil {
+				return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
+			}
+		}
+		switch {
+		case stale:
+			c.Outcome, c.Status = OutcomeStale, CaseHeld
+		case shortOnly:
+			c.Outcome, c.Status = partners.ScreenReview, CaseOpen
+		default:
 			return nil
 		}
-		_, stale, err := s.lists.ListsAge(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: %v", partners.ErrScreeningUnavailable, err)
-		}
-		if !stale {
-			return nil
-		}
-		c.Outcome, c.Status = OutcomeStale, CaseHeld
-	case partners.ScreenHit:
+	case res.Outcome == partners.ScreenHit:
 		c.Outcome, c.Status = partners.ScreenHit, CaseBlocked
 		if c.quarantine {
 			c.Status = CaseHeld
 		}
-	case partners.ScreenReview:
+	case res.Outcome == partners.ScreenReview:
 		c.Outcome, c.Status = partners.ScreenReview, CaseHeld
 	default:
 		return fmt.Errorf("%w: the provider answered %q", partners.ErrScreeningUnavailable, res.Outcome)
@@ -270,7 +286,7 @@ func sameMoney(a, b Case) bool {
 
 func refusalFor(c Case) error {
 	switch c.Status {
-	case CaseReleased:
+	case CaseReleased, CaseOpen:
 		return nil
 	case CaseBlocked:
 		return &Refusal{Case: c, err: ErrBlocked}
@@ -349,7 +365,8 @@ func (s *Screener) Decide(ctx context.Context, id string, release bool, by, note
 		}
 	}
 	c, err := scanCase(tx.QueryRow(ctx, `UPDATE compliance_cases SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
-		WHERE id = $1 AND (status = 'held' OR status = 'blocked' AND $2 = 'released') RETURNING `+caseCols, id, status, by, note))
+		WHERE id = $1 AND (status = 'held' OR status = 'open' AND kind = 'screening' OR status = 'blocked' AND $2 = 'released')
+		RETURNING `+caseCols, id, status, by, note))
 	if err == nil {
 		if _, err := operatoraudit.RecordIn(ctx, tx, operatoraudit.Entry{Actor: by, Action: action, Target: AuditTarget(id),
 			Detail: note}); err != nil {

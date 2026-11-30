@@ -280,3 +280,65 @@ func TestListedPerson_ComparesDateOfBirthAndCountry(t *testing.T) {
 		t.Errorf("against no date and a country not read: %q, %q; want neither compared", dob, ctry)
 	}
 }
+
+// B30.155: the card merchants the nightly held, against the entries of the published lists they matched (OFAC SDN and
+// the UK list, 30 Nov 2026), score as before — a person or an account holder so named is held as before — and are
+// marked short respellings, which a merchant on a card batch is not held on. A one-word listed name written exactly,
+// and a respelling of six letters or more, are not short respellings.
+func TestCloseness_ShortOneWordMerchantNamesAreShortRespellings(t *testing.T) {
+	bps := NewStore(nil, nil, DefaultFuzzyThreshold, 0).ThresholdBPS()
+	for _, c := range []struct {
+		name, listed string
+		score        int
+	}{
+		{"Tesco", "TEACO", 8933},    // OFAC 16005, an entity
+		{"Shell", "SHELLEST", 9250}, // OFAC 37479, a vessel
+		{"Shell", "MISHELL", 9048},  // OFAC 54904, a vessel
+		{"Asda", "ASAD", 9333},      // UK AQD0316, a low-quality alias
+		{"Steam", "STREAM", 9556},   // OFAC 15087, a vessel
+		{"Stripe", "STRIX", 8933},   // UK CYB0029, an individual
+	} {
+		if got := closenessOf(c.name, c.listed, false, bps); got != c.score {
+			t.Errorf("%s against %s scores %d, want %d as before", c.name, c.listed, got, c.score)
+		}
+		if !ShortRespelling(Normalise(c.name), Normalise(c.listed), false, bps) {
+			t.Errorf("%s against %s is not a short respelling", c.name, c.listed)
+		}
+	}
+	if got := Normalise("bet365"); got != "BET365" { // its letters and digits are one word, and matched no listed name
+		t.Errorf("bet365 normalises to %q", got)
+	}
+	for _, c := range [][2]string{{"Rosnefft", "ROSNEFT"}, {"Andrei Gusun", "GUZUN ANDREI"}, {"Tesco Express", "TEACO"}} {
+		if ShortRespelling(Normalise(c[0]), Normalise(c[1]), false, bps) {
+			t.Errorf("%s against %s is a short respelling", c[0], c[1])
+		}
+	}
+}
+
+// B30.155: every name the name list holds scores exactly as it did before B30.155.
+func TestCloseness_TheNameListScoresAsBefore(t *testing.T) {
+	bps := NewStore(nil, nil, DefaultFuzzyThreshold, 0).ThresholdBPS()
+	before := map[string]int{
+		"Andrey Guzun": 9333, "Andrei Gusun": 8933, "Andrei Guzunn": 9667, "Andrei Gurzhiy": 9714, "Andrey Gurzhy": 9333,
+		"Andrei V Guzun": 9999, "AA ENERGY FZCO LLC": 9999, "AA ENERGY FZCO (DUBAI)": 9999, "AndreiGuzun": 9999,
+		"AA ENERGYFZCO": 9999, "Muhammad Anwari": 9999, "Taher Anwari": 9999, "Ramzan Kadyrov": 9999, "Ramzan Kadirov": 9333,
+		"Igor Sechin": 9999, "Gennady Timchenko": 9999, "Arkady Rotenberg": 9999, "Arkadi Rotenberg": 9333,
+		"Rosneft Trading": 9999, "Rosnefft": 9750, "ALQAIDA LLC": 9999,
+	}
+	rows, _ := nameList(t)
+	n := 0
+	for _, r := range rows {
+		if r.want != "held" {
+			continue
+		}
+		n++
+		if want, ok := before[r.name]; !ok {
+			t.Errorf("%s: no score recorded before B30.155", r.name)
+		} else if got := closenessOf(r.name, r.listed, r.weak, bps); got != want {
+			t.Errorf("%s against %s scores %d, %d before B30.155", r.name, r.listed, got, want)
+		}
+	}
+	if n != len(before) {
+		t.Fatalf("the list holds %d names, %d before B30.155", n, len(before))
+	}
+}
