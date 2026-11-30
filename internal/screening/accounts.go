@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/talyvor/lens/internal/operatoraudit"
 	"github.com/talyvor/lens/internal/partners"
 )
 
@@ -98,9 +99,9 @@ func (s *Screener) screenHolderName(ctx context.Context, h AccountHolder) (strin
 	c := Case{WorkspaceID: h.WorkspaceID, SubjectKind: SubjectAccount, SubjectID: h.WorkspaceID, Name: h.Name}
 	prior, err := s.caseFor(ctx, c)
 	switch {
-	case err == nil:
+	case err == nil && prior.Outcome != partners.ScreenReview:
 		return prior.Outcome, nil
-	case !errors.Is(err, pgx.ErrNoRows):
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return "", err
 	}
 	prov, err := s.providers.Screening(ctx, accountCapability)
@@ -111,6 +112,14 @@ func (s *Screener) screenHolderName(ctx context.Context, h AccountHolder) (strin
 		partners.NameScreen{Name: h.Name, DateOfBirth: h.DateOfBirth, Country: strings.ToUpper(strings.TrimSpace(h.Country))})
 	if err != nil {
 		return "", err
+	}
+	if prior.ID != "" {
+		// A close match before (B30.154): the lists now listing the name exactly hold the account, even where an operator
+		// released the close one; anything else leaves the case as it is.
+		if res.Outcome != partners.ScreenHit {
+			return prior.Outcome, nil
+		}
+		return s.escalateHolderCase(ctx, prior, res.Matches)
 	}
 	switch res.Outcome {
 	case partners.ScreenClear:
@@ -139,6 +148,36 @@ func (s *Screener) screenHolderName(ctx context.Context, h AccountHolder) (strin
 		return "", err
 	}
 	return opened.Outcome, nil
+}
+
+// escalateHolderCase makes c, a close match about an account holder, the exact match the lists now answer: held for an
+// operator again, the account with it, and the step in the operator audit trail. A case an operator refused stays so.
+func (s *Screener) escalateHolderCase(ctx context.Context, c Case, found []partners.ScreeningMatch) (string, error) {
+	matches, err := json.Marshal(found)
+	if err != nil {
+		return "", err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE compliance_cases SET outcome = 'hit', status = 'held', matches = $2
+		WHERE id = $1 AND outcome = 'review' AND status <> 'refused'`, c.ID, string(matches))
+	if err != nil {
+		return "", fmt.Errorf("screening: hold an account holder's case: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Outcome, nil
+	}
+	if _, err := operatoraudit.RecordIn(ctx, tx, operatoraudit.Entry{Actor: "lens:screening", Action: "compliance.case.escalate",
+		Target: AuditTarget(c.ID), Detail: "a list refresh matched the name exactly; held for review again"}); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return partners.ScreenHit, nil
 }
 
 // AccountHeldSQL answers whether workspace $1 is held for review: a case about its holder that matched exactly and is
@@ -217,7 +256,8 @@ func (s *Screener) ScreenPendingAccounts(ctx context.Context) (AccountRun, error
 }
 
 // SweepUnscreenedAccounts queues every account holder's name that has no record of being screened, no case and no row
-// in the queue — the name an account opened with, and each name a passed identity or company check verified — so an
+// in the queue — the name an account opened with, each name a passed identity or company check verified, and a checked
+// company's saved name, directors and people with significant control (what its check is handed) — so an
 // account whose screening and queueing both failed when it opened is screened on the next run (B30.154). It answers
 // how many names it queued.
 func (s *Screener) SweepUnscreenedAccounts(ctx context.Context) (int, error) {
@@ -228,6 +268,12 @@ func (s *Screener) SweepUnscreenedAccounts(ctx context.Context) (int, error) {
 			(SELECT DISTINCT ON (workspace_id, btrim(verified_name)) workspace_id, btrim(verified_name), country
 			FROM workspace_verifications WHERE level IN (2, 3) AND status = 'completed' AND btrim(verified_name) <> ''
 			ORDER BY workspace_id, btrim(verified_name), created_at DESC)
+			UNION ALL
+			SELECT d.workspace_id, btrim(n.name), '' FROM workspace_business_details d
+			CROSS JOIN LATERAL (SELECT d.company_name AS name UNION ALL SELECT p.name FROM workspace_business_people p
+				WHERE p.workspace_id = d.workspace_id) n
+			WHERE btrim(n.name) <> '' AND EXISTS (SELECT 1 FROM workspace_verifications v WHERE v.workspace_id = d.workspace_id
+				AND v.level = 3 AND v.status = 'completed')
 		) h
 		WHERE NOT EXISTS (SELECT 1 FROM account_holder_screenings r WHERE r.workspace_id = h.workspace_id AND r.name = h.name)
 		  AND NOT EXISTS (SELECT 1 FROM compliance_cases c WHERE c.workspace_id = h.workspace_id AND c.subject_kind = 'account'

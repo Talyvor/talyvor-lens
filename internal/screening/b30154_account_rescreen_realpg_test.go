@@ -131,6 +131,48 @@ func TestB30154_ACloseMatchAfterARefreshOpensOneCaseAndARefreshWithNoChangeOpens
 	}
 }
 
+func TestB30154_AReleasedCloseMatchIsHeldWhenARefreshListsTheNameExactly(t *testing.T) {
+	ctx := context.Background()
+	p, list := newChangingPayments(t)
+	list.add("PETRONELA VASHTI OKAFOR")
+	if err := p.store.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if outcome, err := p.screener.ScreenAccountHolder(ctx, screening.AccountHolder{WorkspaceID: p.ws, Name: "Petronella Vashti Okafor"}); err != nil ||
+		outcome != partners.ScreenReview {
+		t.Fatalf("the sign-up name = %q, %v; want review", outcome, err)
+	}
+	var caseID string
+	if err := p.pool.QueryRow(ctx, `SELECT id FROM compliance_cases WHERE workspace_id = $1 AND subject_kind = 'account'`, p.ws).Scan(&caseID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.screener.Decide(ctx, caseID, true, "operator:b30154", "not them: a different spelling and country"); err != nil {
+		t.Fatal(err)
+	}
+
+	list.add("PETRONELLA VASHTI OKAFOR")
+	if err := p.store.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := p.screener.RescreenAccountHolders(ctx); err != nil || run != (screening.AccountRun{Checked: 1, Held: 1}) {
+		t.Fatalf("the run after the list added the exact name = %+v, %v; want it held", run, err)
+	}
+	if cs := holderCases(t, p, p.ws); len(cs) != 1 || cs["Petronella Vashti Okafor"] != [2]string{partners.ScreenHit, screening.CaseHeld} || !held(t, p, p.ws) {
+		t.Fatalf("after the refresh: cases %v, held %v; want the one case an exact match, held", cs, held(t, p, p.ws))
+	}
+	if _, err := p.payOut("pay-escalated", "Grace Hopper", 5_000); !errors.Is(err, economy.ErrAccountUnderReview) {
+		t.Fatalf("the held account's payment answered %v", err)
+	}
+	if e, ps := p.posted(t, "pay-escalated"); e != 0 || ps != 0 {
+		t.Fatalf("the held account's payment wrote %d entries and %d postings", e, ps)
+	}
+	var audited int
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM operator_audit WHERE action = 'compliance.case.escalate' AND target = $1`,
+		screening.AuditTarget(caseID)).Scan(&audited); err != nil || audited != 1 {
+		t.Fatalf("%d escalations in the operator audit trail, %v; want 1", audited, err)
+	}
+}
+
 func TestB30154_AnAccountNeverScreenedIsQueuedByTheSweep(t *testing.T) {
 	ctx := context.Background()
 	p, _ := newChangingPayments(t)
@@ -143,21 +185,43 @@ func TestB30154_AnAccountNeverScreenedIsQueuedByTheSweep(t *testing.T) {
 	if _, err := p.screener.ScreenAccountHolder(ctx, screening.AccountHolder{WorkspaceID: "ws-b30154-screened", Name: "Ada Lovelace"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := p.screener.SweepUnscreenedAccounts(ctx); err != nil || n != 1 {
-		t.Fatalf("the sweep queued %d, %v; want the one account never screened", n, err)
+	// A company whose check passed, and whose saved director is listed.
+	for _, q := range []string{
+		`INSERT INTO workspace_business_details (workspace_id, company_name, updated_by) VALUES ('ws-b30154-screened', 'Ada Lovelace', 'owner')`,
+		`INSERT INTO workspace_business_people (workspace_id, position, name, role) VALUES ('ws-b30154-screened', 0, 'Banco Nacional de Cuba', 'director')`,
+		`INSERT INTO workspace_verifications (workspace_id, level, subject, method, status, evidence_ref, verified_name)
+			VALUES ('ws-b30154-screened', 3, 'company', 'test', 'completed', 'ev-b30154', 'Ada Lovelace')`,
+	} {
+		if _, err := p.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var ws string
-	if err := p.pool.QueryRow(ctx, `SELECT workspace_id FROM account_screenings_pending`).Scan(&ws); err != nil || ws != "ws-b30154-lost" {
-		t.Fatalf("queued %q, %v", ws, err)
+	if n, err := p.screener.SweepUnscreenedAccounts(ctx); err != nil || n != 2 {
+		t.Fatalf("the sweep queued %d, %v; want the account never screened and the director", n, err)
+	}
+	queued := map[string]bool{}
+	rows, err := p.pool.Query(ctx, `SELECT workspace_id || '/' || name FROM account_screenings_pending`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var q string
+		if err := rows.Scan(&q); err != nil {
+			t.Fatal(err)
+		}
+		queued[q] = true
+	}
+	if !queued["ws-b30154-lost/Banco Nacional de Cuba"] || !queued["ws-b30154-screened/Banco Nacional de Cuba"] {
+		t.Fatalf("queued %v", queued)
 	}
 	if n, err := p.screener.SweepUnscreenedAccounts(ctx); err != nil || n != 0 {
 		t.Fatalf("a second sweep queued %d, %v; want none, it is queued already", n, err)
 	}
-	if run, err := p.screener.ScreenPendingAccounts(ctx); err != nil || run != (screening.AccountRun{Checked: 1, Held: 1}) {
-		t.Fatalf("the queued account's run = %+v, %v; want it screened and held", run, err)
+	if run, err := p.screener.ScreenPendingAccounts(ctx); err != nil || run != (screening.AccountRun{Checked: 2, Held: 2}) {
+		t.Fatalf("the queued names' run = %+v, %v; want both screened and held", run, err)
 	}
-	if !held(t, p, "ws-b30154-lost") || held(t, p, "ws-b30154-screened") {
-		t.Fatal("the sweep's run held the wrong account")
+	if !held(t, p, "ws-b30154-lost") || !held(t, p, "ws-b30154-screened") || held(t, p, p.ws) {
+		t.Fatal("the sweep's run held the wrong accounts")
 	}
 	if n, err := p.screener.SweepUnscreenedAccounts(ctx); err != nil || n != 0 {
 		t.Fatalf("a sweep after the run queued %d, %v; want none", n, err)
