@@ -1,7 +1,8 @@
 -- B30.26 — credits topped up by a payment from the customer's own bank (economy/money_bank_topups.go). The owner asks
 -- for one and is sent to the payment-initiation partner to authorise it; nothing is credited until the partner's signed
 -- webhook says the payment settled, and then once: one money entry (kind bank_topup) and one lxc_ledger purchase row,
--- in the transaction that marks the row completed. A failed or cancelled payment lands nothing.
+-- in the transaction that marks the row completed. A failed or cancelled payment lands nothing; a settled notice without
+-- the top-up's amount and currency lands nothing either, and flags it for an operator.
 CREATE TABLE IF NOT EXISTS money_bank_topups (
     id              TEXT PRIMARY KEY,
     workspace_id    TEXT NOT NULL CHECK (workspace_id <> ''),
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS money_bank_topups (
     created_by      TEXT NOT NULL DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     settled_at      TIMESTAMPTZ,
+    flagged_at      TIMESTAMPTZ,                                   -- a settled notice did not confirm the amount: an operator case
     UNIQUE (workspace_id, idempotency_key),
     UNIQUE (partner, partner_ref),
     CHECK ((status = 'completed') = (money_entry_id IS NOT NULL))

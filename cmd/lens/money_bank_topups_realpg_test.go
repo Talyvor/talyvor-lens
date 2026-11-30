@@ -21,7 +21,8 @@ import (
 // B30.26 — a test top-up of £50.00 by a payment from the owner's own bank answers where they authorise it and lands
 // nothing; the partner's settled webhook then lands one money entry (the partner's account → Talyvor's revenue) and
 // one lxc_ledger purchase row for the credits £50.00 buys at list, once however often it is told. A cancelled payment
-// lands nothing, even when a settled notice follows it; so do a settled notice for another amount, the same key for
+// lands nothing, even when a settled notice follows it; so do a settled notice for another amount or with none (it is
+// flagged for an operator), the same key for
 // another amount, live money before pay_by_bank is cleared, and an agent's key.
 func TestBankTopUp_CreditsLandOnlyOnTheSettledWebhook(t *testing.T) {
 	pool := agentRoutesDB(t)
@@ -101,6 +102,21 @@ func TestBankTopUp_CreditsLandOnlyOnTheSettledWebhook(t *testing.T) {
 		t.Fatalf("before the partner settled it, %d entries and credit rows landed, want 0", n)
 	}
 
+	// Money in is confirmed: a settled notice with no amount, or no currency, lands nothing, leaves the top-up pending
+	// and flags it for an operator.
+	for i, amt := range []money.Amount{{}, {Minor: 5000}} {
+		_, _, err := ledger.SettleTransfer(ctx, money.SandboxName, money.Event{ID: "evt-b3026-bare-" + string(rune('a'+i)),
+			Kind: money.EventTransfer, PartnerRef: ref, Status: money.StatusCompleted, Amount: amt})
+		if err == nil || landed() != 0 {
+			t.Fatalf("a settled notice of %+v = %v with %d landed, want refused and nothing landed", amt, err, landed())
+		}
+	}
+	var status string
+	var flagged bool
+	if err := pool.QueryRow(ctx, `SELECT status, flagged_at IS NOT NULL FROM money_bank_topups WHERE id = $1`, id).Scan(&status, &flagged); err != nil ||
+		status != "pending" || !flagged {
+		t.Fatalf("after settled notices with no amount or currency the top-up is %q, flagged %v (%v), want pending and flagged", status, flagged, err)
+	}
 	// A notice for another amount is not this payment: nothing lands, and it is still pending.
 	if err := settle("evt-b3026-0", ref, money.StatusCompleted, 999999, ""); err == nil || landed() != 0 {
 		t.Fatalf("a settled notice for £9,999.99 = %v with %d landed, want refused and nothing landed", err, landed())

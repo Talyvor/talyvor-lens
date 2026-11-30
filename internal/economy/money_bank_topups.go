@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ import (
 // (POST /v1/money/webhooks/{partner}, a transfer notification) credits it, once (SettleBankTopUp): one money entry
 // (kind bank_topup: the partner's account → Talyvor's revenue account) and one lxc_ledger purchase row naming it, in
 // the transaction that marks the top-up completed. A failed, cancelled or returned payment marks it failed and lands
-// nothing. Live money is asked of pay_by_bank first, so it is refused until a partner is cleared for it.
+// nothing; a settled notice that does not confirm the top-up's amount and currency lands nothing, leaves it pending and
+// flags it for an operator. Live money is asked of pay_by_bank first, so it is refused until a partner is cleared for it.
 
 // ErrBankTopUpNotFound: no top-up by that id is the workspace's.
 var ErrBankTopUpNotFound = errors.New("economy: no such top-up")
@@ -53,15 +55,16 @@ type BankTopUp struct {
 	EntryID        string     `json:"entry_id,omitempty"` // the money entry it settled as
 	CreatedAt      time.Time  `json:"created_at"`
 	SettledAt      *time.Time `json:"settled_at,omitempty"`
+	FlaggedAt      *time.Time `json:"flagged_at,omitempty"` // a settled notice did not confirm the amount: an operator case
 }
 
 const bankTopUpCols = `id, workspace_id, idempotency_key, account_id, amount_minor, currency, funding, credits_ulxc, partner, partner_ref,
-	authorise_url, status, detail, COALESCE(money_entry_id, ''), created_at, settled_at`
+	authorise_url, status, detail, COALESCE(money_entry_id, ''), created_at, settled_at, flagged_at`
 
 func scanBankTopUp(row pgx.Row) (BankTopUp, error) {
 	var t BankTopUp
 	err := row.Scan(&t.ID, &t.WorkspaceID, &t.IdempotencyKey, &t.AccountID, &t.AmountMinor, &t.Currency, &t.Funding, &t.CreditsULXC,
-		&t.Partner, &t.PartnerRef, &t.AuthoriseURL, &t.Status, &t.Detail, &t.EntryID, &t.CreatedAt, &t.SettledAt)
+		&t.Partner, &t.PartnerRef, &t.AuthoriseURL, &t.Status, &t.Detail, &t.EntryID, &t.CreatedAt, &t.SettledAt, &t.FlaggedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrBankTopUpNotFound
 	}
@@ -223,10 +226,26 @@ func (s *DualTokenStore) SettleBankTopUp(ctx context.Context, partner string, e 
 	default:
 		return t, fmt.Errorf("economy: a top-up by bank settles completed, failed or returned, not %q", e.Status)
 	}
-	// Only what the partner says arrived is credited: another amount is not this top-up's payment.
-	if e.Amount.Minor != 0 && (e.Amount.Minor != t.AmountMinor || !strings.EqualFold(e.Amount.Asset, t.Currency)) {
-		return t, fmt.Errorf("%w: %s's payment %s settled %d %s, and the top-up was for %s", ErrPaymentNotPosted, partner, e.PartnerRef,
-			e.Amount.Minor, e.Amount.Asset, minorString(t.AmountMinor, t.Currency))
+	// Money in is confirmed: only what the partner says arrived is credited. A notice with no amount or currency, or
+	// another one, is not this top-up's payment: it stays pending, flagged for an operator.
+	if e.Amount.Minor != t.AmountMinor || !strings.EqualFold(strings.TrimSpace(e.Amount.Asset), t.Currency) {
+		settled := fmt.Sprintf("%d %q", e.Amount.Minor, e.Amount.Asset)
+		if e.Amount.Minor == 0 && strings.TrimSpace(e.Amount.Asset) == "" {
+			settled = "no amount"
+		}
+		cause := fmt.Errorf("%w: %s's payment %s settled %s, and the top-up was for %s", ErrPaymentNotPosted, partner, e.PartnerRef,
+			settled, minorString(t.AmountMinor, t.Currency))
+		flagged, err := scanBankTopUp(s.pool.QueryRow(ctx, `UPDATE money_bank_topups SET detail = $2, flagged_at = COALESCE(flagged_at, now())
+			WHERE id = $1 AND status = 'pending' RETURNING `+bankTopUpCols, t.ID, "the bank's payment has not been confirmed for this amount yet"))
+		if err != nil && !errors.Is(err, ErrBankTopUpNotFound) {
+			return t, err
+		}
+		if err == nil {
+			t = flagged
+		}
+		slog.Error("economy: a top-up by bank was settled without its amount: an operator case", "workspace_id", t.WorkspaceID,
+			"topup_id", t.ID, "partner", partner, "partner_ref", e.PartnerRef, "cause", cause)
+		return t, cause
 	}
 	payer := s.topUpPayer(ctx, t.WorkspaceID)
 	var partnerAccount string
