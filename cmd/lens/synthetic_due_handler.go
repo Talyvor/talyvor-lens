@@ -61,6 +61,9 @@ import (
 //	POST /v1/synthetic/workspaces/{wsID}/agents/approvals/{approvalID}/payee
 //	                                                                   B62.12: {"payee_id"} a test approved payment's
 //	                                                                   payee changed (synthetic_approval_payee_handler.go)
+//	POST /v1/synthetic/workspaces/{wsID}/agents/approvals/{approvalID}/expire
+//	                                                                   B62.13: {} a test approved, unused approval's
+//	                                                                   life ended now (synthetic_approval_expire_handler.go)
 //	…/scan/reports, …/scan/reports/{id}/approve, …/scan/reports/{id}/outcome, GET …/scan/track-record
 //	                                                                   B52.40: a Scan report rehearsed on recorded data
 //	                                                                   (synthetic_scan_handler.go)
@@ -162,6 +165,7 @@ func mountSyntheticDueRoutes(r chi.Router, key string, d syntheticDeps) {
 	r.Post("/v1/synthetic/workspaces/{wsID}/card-link", syntheticGuard(key, "card-link", limit, d, due.testOnly(due.cardLink)))
 	if due.approvals != nil { // it answers 404, not 403, for a workspace that is not a test one, so it is not under testOnly
 		r.Post("/v1/synthetic/workspaces/{wsID}/agents/approvals/{approvalID}/payee", syntheticGuard(key, "approval-payee", limit, d, due.approvalPayee))
+		r.Post("/v1/synthetic/workspaces/{wsID}/agents/approvals/{approvalID}/expire", syntheticGuard(key, "approval-expire", limit, d, due.approvalExpire))
 	}
 	if due.scan != nil {
 		r.Post("/v1/synthetic/workspaces/{wsID}/scan/reports", syntheticGuard(key, "scan-rehearse", limit, d, due.testOnly(due.scanRehearse)))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -27,6 +28,7 @@ import (
 // syntheticApprovals is *economy.DualTokenStore.
 type syntheticApprovals interface {
 	RepointTestPaymentApproval(ctx context.Context, workspaceID, approvalID, payeeID string) error
+	ExpireTestApproval(ctx context.Context, workspaceID, approvalID string) (time.Time, error) // B62.13
 }
 
 func (d syntheticDueDeps) approvalPayee(w http.ResponseWriter, r *http.Request) (int, string) {
