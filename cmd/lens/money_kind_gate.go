@@ -136,6 +136,10 @@ var moneyRoutes = map[string]moneySide{
 	// agent_card_identity_handler.go
 	"/v1/workspaces/{}/agents/{}/agent-card/rotate": moneySideEither,
 
+	// agent_thread_handler.go (B68.2): messages, never money
+	"/v1/workspaces/{}/agents/{}/messages": moneySideEither,
+	"/v1/workspaces/{}/agents/{}/read":     moneySideEither,
+
 	// agent_cards_handler.go
 	"/v1/workspaces/{}/agents/{}/card":               moneySideEither,
 	"/v1/workspaces/{}/agents/{}/card/freeze":        moneySideEither, // a control that stops money is never refused
