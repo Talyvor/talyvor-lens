@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/proxy"
+	"github.com/talyvor/lens/internal/router"
 	"github.com/talyvor/lens/internal/workspace"
 )
 
@@ -29,6 +32,10 @@ import (
 // For the workspace's owner and its role sessions: every role reads and marks read, and every role but Viewer writes
 // (auth.RoleAllows' threadRoutes). An agent's own key, or any other key, gets 403: an agent reads and writes its own
 // thread through its MCP tools (B68.3). An agent of another workspace answers 404. Logs counts only, never a body.
+//
+// B68.3: each message the owner or a role writes starts one reply turn (economy.AnswerInThread), after the message is
+// kept and answered, so the apps show the reply when it lands; a turn the agent's rules or limits refuse leaves the
+// owner's message with its stopped line instead.
 
 type agentThreads interface {
 	keyAgents
@@ -84,7 +91,84 @@ func writeThreadErr(w http.ResponseWriter, err error) {
 	}
 }
 
-func mountAgentThreadRoutes(r chi.Router, bank agentThreads) {
+// threadReplier starts the reply turn of the owner's message messageID in the thread of workspaceID's agent agentID.
+type threadReplier func(workspaceID, agentID, messageID string)
+
+// threadTurnTimeout bounds a reply turn: issuing the agent's key, the model's answer and keeping it.
+const threadTurnTimeout = 3 * time.Minute
+
+// threadAsker asks the reply turn's model through the proxy as the agent's own key, named as the thread's call.
+type threadAsker struct{ p *proxy.Proxy }
+
+func (a threadAsker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, provider, model, prompt, requestID string) (string, error) {
+	return a.p.AskAsKey(proxy.WithAskFeature(ctx, "agent-thread"), workspaceID, scopedKeyID, provider, model, prompt, requestID)
+}
+
+// threadKeys issues and revokes the key a reply turn is asked with when the agent has no live key of its own.
+type threadKeys interface {
+	agentKeyIssuer
+	RevokeAPIKey(ctx context.Context, keyID string) error
+}
+
+// newThreadReplier runs each reply turn in the background: pick (the model router, as route_model) picks provider's
+// model for the prompt, and ask asks it as the agent's own key, so the agent's rules judge the turn and its account
+// pays. An agent with no live key is asked on a key issued for this turn only, as Chat's Paid by is (B17.126): it
+// expires with the turn and is revoked once the turn ends, so a key the owner revoked is never put back. Logs the
+// outcome and the charge, never a body.
+func newThreadReplier(bank *economy.DualTokenStore, keys threadKeys, ask economy.PromptAsker,
+	pick func(ctx context.Context, provider, requestedModel, prompt string) router.RoutingDecision, provider string) threadReplier {
+	return func(workspaceID, agentID, messageID string) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), threadTurnTimeout)
+			defer cancel()
+			revoke, err := turnKey(ctx, bank, keys, workspaceID, agentID)
+			if err != nil {
+				slog.Warn("agent thread: reply turn has no key", "workspace_id", workspaceID, "agent_id", agentID, "err", err.Error())
+			}
+			defer revoke()
+			route := func(prompt string) (string, string) {
+				d := pick(ctx, provider, "", prompt)
+				if d.Provider == "" {
+					d.Provider = provider
+				}
+				return d.Provider, d.Model
+			}
+			turn, err := bank.AnswerInThread(ctx, ask, route, workspaceID, agentID, messageID)
+			if err != nil {
+				slog.Warn("agent thread: reply turn failed", "workspace_id", workspaceID, "agent_id", agentID, "err", err.Error())
+				return
+			}
+			slog.Info("agent thread: reply turn", "workspace_id", workspaceID, "agent_id", agentID, "outcome", turn.Outcome,
+				"charged_ulxc", turn.ChargedULXC, "request_id", turn.RequestID)
+		}()
+	}
+}
+
+// turnKey makes sure agentID has a live key for one reply turn: its own when it has one, else a proxy key issued now,
+// its plaintext discarded, expiring with the turn; revoke revokes that one and does nothing for the agent's own.
+func turnKey(ctx context.Context, bank *economy.DualTokenStore, keys threadKeys, workspaceID, agentID string) (revoke func(), err error) {
+	revoke = func() {}
+	if key, err := bank.AgentKey(ctx, workspaceID, agentID); err != nil || key != "" {
+		return revoke, err
+	}
+	expires := time.Now().Add(threadTurnTimeout)
+	_, key, err := keys.CreateAPIKey(ctx, workspaceID, "Reply in its chat", []string{"proxy"}, &expires)
+	if err != nil {
+		return revoke, fmt.Errorf("the agent's key for this reply: %w", err)
+	}
+	revoke = func() {
+		if err := keys.RevokeAPIKey(context.WithoutCancel(ctx), key.ID); err != nil {
+			slog.Warn("agent thread: the reply's key was not revoked; it expires with the turn", "agent_id", agentID, "err", err.Error())
+		}
+	}
+	if err := bank.AttachAgentKey(ctx, workspaceID, agentID, key.ID); err != nil {
+		revoke()
+		return func() {}, err
+	}
+	return revoke, nil
+}
+
+func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier) {
 	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		limit := economy.ThreadPageMax
 		if q := req.URL.Query().Get("limit"); q != "" {
@@ -125,6 +209,9 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads) {
 		slog.Info("agent thread: message kept", "workspace_id", wsID, "agent_id", agentID, "author", m.Author,
 			"chars", utf8.RuneCountInString(m.Body))
 		writeJSONOK(w, http.StatusCreated, m)
+		if reply != nil { // B68.3
+			reply(wsID, agentID, m.ID)
+		}
 	}, threadWriterRoles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/read", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		at, err := bank.MarkThreadRead(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), threadPerson(req))

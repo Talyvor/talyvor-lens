@@ -266,23 +266,38 @@ func (s *DualTokenStore) AgentKey(ctx context.Context, workspaceID, agentID stri
 	return key, nil
 }
 
+// requestCharge is what requestID cost the agent whose key is keyID: every posting on its account the request's hold or
+// debit made — hold, settle, fee — summed, and the first of them the line it was charged on ("" when none).
+func (s *DualTokenStore) requestCharge(ctx context.Context, workspaceID, requestID, keyID string) (int64, string, error) {
+	var charged int64
+	var entry *string
+	if err := s.pool.QueryRow(ctx, `
+		WITH refs AS (
+		  SELECT reservation_id AS ref FROM lxc_reservations WHERE workspace_id = $1 AND request_id = $2
+		  UNION SELECT debit_key FROM agent_debit_settlements WHERE workspace_id = $1 AND request_id = $2),
+		lines AS (SELECT p.id, p.entry_id, p.amount_ulxc FROM agent_postings p JOIN agent_account_keys k ON p.account = 'agent:' || k.agent_id
+		  WHERE p.workspace_id = $1 AND k.scoped_key_id = $3 AND p.ref IN (SELECT ref FROM refs))
+		SELECT COALESCE(-sum(amount_ulxc), 0)::bigint, (SELECT entry_id::text FROM lines ORDER BY id LIMIT 1) FROM lines`,
+		workspaceID, requestID, keyID).Scan(&charged, &entry); err != nil {
+		return 0, "", err
+	}
+	if entry == nil {
+		return charged, "", nil
+	}
+	return charged, *entry, nil
+}
+
 // recordPromptRun records run with what the request cost the agent: every posting on its account the request's hold
 // or debit made — hold, settle, fee — summed, and the first of them the line it was charged on.
 func (s *DualTokenStore) recordPromptRun(ctx context.Context, d duePrompt, run *PromptRun) error {
 	var entry *string
 	if run.Outcome == "answered" {
-		if err := s.pool.QueryRow(ctx, `
-			WITH refs AS (
-			  SELECT reservation_id AS ref FROM lxc_reservations WHERE workspace_id = $1 AND request_id = $2
-			  UNION SELECT debit_key FROM agent_debit_settlements WHERE workspace_id = $1 AND request_id = $2),
-			lines AS (SELECT p.id, p.entry_id, p.amount_ulxc FROM agent_postings p JOIN agent_account_keys k ON p.account = 'agent:' || k.agent_id
-			  WHERE p.workspace_id = $1 AND k.scoped_key_id = $3 AND p.ref IN (SELECT ref FROM refs))
-			SELECT COALESCE(-sum(amount_ulxc), 0)::bigint, (SELECT entry_id::text FROM lines ORDER BY id LIMIT 1) FROM lines`,
-			d.workspaceID, run.RequestID, d.keyID).Scan(&run.ChargedULXC, &entry); err != nil {
+		var err error
+		if run.ChargedULXC, run.EntryID, err = s.requestCharge(ctx, d.workspaceID, run.RequestID, d.keyID); err != nil {
 			return fmt.Errorf("economy: prompt run's charge: %w", err)
 		}
-		if entry != nil {
-			run.EntryID = *entry
+		if run.EntryID != "" {
+			entry = &run.EntryID
 		}
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO prompt_schedule_runs (schedule_id, ran_at, outcome, answer, detail, request_id, charged_ulxc, entry_id)

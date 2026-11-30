@@ -42,12 +42,13 @@ func TestAgentThread_TheOwnerWritesAndReadsAndNobodyElseDoes(t *testing.T) {
 	}
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	am := auth.NewManager("", key, auth.New(pool), tenant.NewStore(pool)).WithRoles(wsm)
+	var turns []string // B68.3: the owner's messages that started a reply turn
 	r := chi.NewRouter()
 	r.Group(func(authed chi.Router) {
 		authed.Use(auth.AuthMiddleware(auth.New(pool), am))
 		authed.Use(workspaceIsolationMiddleware)
 		mountAgentAccountRoutes(authed, store, tenant.NewStore(pool))
-		mountAgentThreadRoutes(authed, store)
+		mountAgentThreadRoutes(authed, store, func(wsID, agentID, messageID string) { turns = append(turns, wsID+"/"+agentID+"/"+messageID) })
 		mountWorkspaceRoleRoutes(authed, wsm)
 	})
 	mountRoleSessionRoute(r, secret, wsm, func(workspaceID, personKey, role string, ttl time.Duration) (string, error) {
@@ -93,6 +94,9 @@ func TestAgentThread_TheOwnerWritesAndReadsAndNobodyElseDoes(t *testing.T) {
 	code, m := call(owner, http.MethodPost, thread+"/messages", `{"body":"  Book the Lisbon print run.\nUnder £500.  "}`)
 	if code != http.StatusCreated || m["author"] != "owner" || m["body"] != "Book the Lisbon print run.\nUnder £500." {
 		t.Fatalf("the owner writes = %d %v", code, m)
+	}
+	if want := ws + "/" + a.ID + "/" + m["id"].(string); len(turns) != 1 || turns[0] != want {
+		t.Fatalf("the owner's message started turns %v, want one for %s", turns, want)
 	}
 	code, page := call(owner, http.MethodGet, thread+"/messages", ``)
 	if msgs, _ := page["messages"].([]any); code != http.StatusOK || len(msgs) != 1 || page["read_at"] != nil {
@@ -146,8 +150,8 @@ func TestAgentThread_TheOwnerWritesAndReadsAndNobodyElseDoes(t *testing.T) {
 	if code, _ := call(viewer, http.MethodPost, thread+"/read", ``); code != http.StatusOK {
 		t.Fatalf("the viewer marks it read = %d, want 200", code)
 	}
-	if code, _ := call(viewer, http.MethodPost, thread+"/messages", `{"body":"from the viewer"}`); code != http.StatusForbidden {
-		t.Fatalf("the viewer writes = %d, want 403", code)
+	if code, _ := call(viewer, http.MethodPost, thread+"/messages", `{"body":"from the viewer"}`); code != http.StatusForbidden || len(turns) != 1 {
+		t.Fatalf("the viewer writes = %d and %d turns started, want 403 and none", code, len(turns))
 	}
 	for _, path := range []string{thread + "/messages", thread + "/read"} {
 		if code, _ := call(outsider, http.MethodPost, path, `{"body":"from outside"}`); code != http.StatusForbidden {
