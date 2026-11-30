@@ -48,6 +48,7 @@ type agentThreads interface {
 	ThreadMessages(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadPage, error)
 	ThreadTimeline(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadTimelinePage, error)
 	MarkThreadRead(ctx context.Context, workspaceID, agentID, userID string) (time.Time, error)
+	ChatList(ctx context.Context, workspaceID, userID string) (economy.ChatList, error)
 }
 
 // threadWriterRoles are the roles that write in an agent's thread beside the owner: every role but Viewer.
@@ -220,6 +221,16 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier
 		}
 		slog.Info("agent thread: timeline read", "workspace_id", wsID, "agent_id", agentID, "items", len(page.Items))
 		writeJSONOK(w, http.StatusOK, page)
+	}, workspace.Roles...))
+	r.Get("/v1/workspaces/{wsID}/chats", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) { // B68.5
+		wsID := chi.URLParam(req, "wsID")
+		list, err := bank.ChatList(req.Context(), wsID, threadPerson(req))
+		if err != nil {
+			writeThreadErr(w, err)
+			return
+		}
+		slog.Info("chat list: read", "workspace_id", wsID, "rows", len(list.Chats))
+		writeJSONOK(w, http.StatusOK, list)
 	}, workspace.Roles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		var in struct {
