@@ -13,6 +13,7 @@ import (
 
 	"github.com/talyvor/lens/internal/nativepush"
 	"github.com/talyvor/lens/internal/partners"
+	"github.com/talyvor/lens/internal/passkey"
 	"github.com/talyvor/lens/internal/screening"
 	"github.com/talyvor/lens/internal/workspace"
 )
@@ -416,8 +417,8 @@ type ScheduleEdit struct {
 // EditAgentSchedule changes a running or paused schedule's payee, amount, memo, cadence, next tick or end, checked as
 // CreateAgentSchedule and CreateStandingOrder check them. Its next tick is never moved into the past, so an edit pays no
 // missed ticks. A recurring plan's standing order is what its owner signed, and a listing's payee is its listing: neither
-// is edited here.
-func (s *DualTokenStore) EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e ScheduleEdit, now time.Time) (AgentSchedule, error) {
+// is edited here. An edit that lets it pay more takes a's assertion once the workspace has a key (B28.477).
+func (s *DualTokenStore) EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e ScheduleEdit, now time.Time, a *passkey.Assertion) (AgentSchedule, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return AgentSchedule{}, err
@@ -431,6 +432,7 @@ func (s *DualTokenStore) EditAgentSchedule(ctx context.Context, workspaceID, sch
 	if err != nil {
 		return sc, fmt.Errorf("economy: edit schedule: %w", err)
 	}
+	was := sc
 	standing := sc.ToPayeeID != ""
 	switch {
 	case sc.RecurringPlanID != "":
@@ -503,6 +505,9 @@ func (s *DualTokenStore) EditAgentSchedule(ctx context.Context, workspaceID, sch
 			return sc, fmt.Errorf("%w: the listing costs %s a use, more than %s", ErrListingPayee, LXCMoney(price), LXCMoney(sc.AmountULXC))
 		}
 	}
+	if err := s.authorizeScheduleEditTx(ctx, tx, workspaceID, was, sc, e, a); err != nil {
+		return was, err
+	}
 	sc, err = scanAgentSchedule(tx.QueryRow(ctx, `UPDATE agent_payment_schedules SET to_agent_id = NULLIF($3, ''), to_payee_id = NULLIF($4, ''),
 		amount_ulxc = $5, amount_minor = $6, memo = $7, every = $8, next_run_at = $9, end_at = $10
 		WHERE id = $1 AND workspace_id = $2 RETURNING `+agentScheduleColumns,
@@ -527,8 +532,9 @@ func (s *DualTokenStore) PauseAgentSchedule(ctx context.Context, workspaceID, sc
 }
 
 // ResumeAgentSchedule runs a paused schedule again from its next tick still to come at now: the ticks it missed while
-// paused are never paid. One past its end_at ends it.
-func (s *DualTokenStore) ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time) (AgentSchedule, error) {
+// paused are never paid. One past its end_at ends it. Resuming takes a's assertion over ScheduleResumeChallenge's
+// challenge once the workspace has a key (B28.477).
+func (s *DualTokenStore) ResumeAgentSchedule(ctx context.Context, workspaceID, scheduleID string, now time.Time, a *passkey.Assertion) (AgentSchedule, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return AgentSchedule{}, err
@@ -544,6 +550,9 @@ func (s *DualTokenStore) ResumeAgentSchedule(ctx context.Context, workspaceID, s
 	}
 	if !sc.Paused {
 		return sc, nil
+	}
+	if err := s.authorizeSignedTx(ctx, tx, workspaceID, scheduleResumePurpose(sc.ID), a, ErrScheduleUnsigned); err != nil {
+		return sc, err
 	}
 	next := sc.NextRunAt.UTC()
 	for next.Before(now) {
