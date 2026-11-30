@@ -26,9 +26,11 @@ import (
 // at once; a close match or no match only once the owner has confirmed it with one of the workspace's passkeys.
 // PayableOutsidePayee is the gate a payment out (B30.17) passes through.
 
-// PayeeScreener screens a payee by name when it is saved and before it is paid: *screening.Screener.
+// PayeeScreener screens a payee by name when it is saved and before it is paid: *screening.Screener. ScreenPayeeAs
+// gives its country too, which ranks a close match (B30.153).
 type PayeeScreener interface {
 	ScreenPayee(ctx context.Context, workspaceID, payeeID, name, capability string) error
+	ScreenPayeeAs(ctx context.Context, workspaceID, payeeID string, who partners.NameScreen, capability string) error
 }
 
 // SetPayeeScreener is what screens payees (B30.6). Until it is set, no payee is saved or paid.
@@ -220,7 +222,7 @@ func (s *DualTokenStore) CreateOutsidePayee(ctx context.Context, workspaceID str
 		}
 		p.Check, p.SuggestedName, p.CheckedBy = check.Result, check.SuggestedName, partner.Name()
 	}
-	held := s.payeeScreener.ScreenPayee(ctx, workspaceID, p.ID, p.Name, CapabilityPaymentsOut)
+	held := s.payeeScreener.ScreenPayeeAs(ctx, workspaceID, p.ID, partners.NameScreen{Name: p.Name, Country: p.Country}, CapabilityPaymentsOut)
 	if held != nil && !errors.Is(held, screening.ErrHeld) {
 		return OutsidePayee{}, held
 	}
@@ -491,7 +493,7 @@ func (s *DualTokenStore) PayableOutsidePayee(ctx context.Context, workspaceID, p
 	case s.payeeScreener == nil:
 		return p, fmt.Errorf("%w: no screener is set, so no payee is paid", partners.ErrScreeningUnavailable)
 	}
-	return p, s.payeeScreener.ScreenPayee(ctx, workspaceID, p.ID, p.Name, CapabilityPaymentsOut)
+	return p, s.payeeScreener.ScreenPayeeAs(ctx, workspaceID, p.ID, partners.NameScreen{Name: p.Name, Country: p.Country}, CapabilityPaymentsOut)
 }
 
 // AddressAllowlist is the owner's allowlist of addresses an agent's wallet may pay (circle.Allowlist,

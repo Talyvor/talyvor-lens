@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/talyvor/lens/internal/partners"
 )
 
 // payment_requests.go — B40.3: PREPARE, NEVER PAY.
@@ -550,7 +552,7 @@ func (s *DualTokenStore) resolvePayee(ctx context.Context, workspaceID string, i
 	if s.payeeScreener == nil {
 		return "screening is unavailable, so no payee is paid", nil
 	}
-	if err := s.payeeScreener.ScreenPayee(ctx, workspaceID, py.ID, py.Name, CapabilityPaymentsOut); err != nil {
+	if err := s.payeeScreener.ScreenPayeeAs(ctx, workspaceID, py.ID, partners.NameScreen{Name: py.Name, Country: py.Country}, CapabilityPaymentsOut); err != nil {
 		return err.Error(), nil
 	}
 	var paidBefore bool

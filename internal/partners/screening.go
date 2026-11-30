@@ -59,12 +59,17 @@ type ScreeningMatch struct {
 	ScoreBPS int    `json:"score_bps"`
 	Listed   string `json:"listed,omitempty"` // the name or alias as the list prints it
 	Weak     bool   `json:"weak,omitempty"`   // a low-quality alias: a match on it is held for review, never a hit
+	// B30.153: how the date of birth and the country screened compare with the listed entry's — "agrees", "differs",
+	// or "" when either does not give one. A close match on which both differ is cleared; an exact one never is.
+	DateOfBirth string `json:"date_of_birth,omitempty"`
+	Country     string `json:"country,omitempty"`
 }
 
 // ScreeningList is the sanctions lists a Test screening provider screens against (internal/screening): each entry a
-// name is close enough to, and how close. It answers ErrScreeningUnavailable while a list has never been loaded.
+// name is close enough to, and how close — compared on the date of birth and country screened where they are given
+// (B30.153). It answers ErrScreeningUnavailable while a list has never been loaded.
 type ScreeningList interface {
-	Match(ctx context.Context, name string) ([]ScreeningMatch, error)
+	MatchPerson(ctx context.Context, who NameScreen) ([]ScreeningMatch, error)
 }
 
 // TestScreeningProvider is test mode for screening. It screens against List — the UK and US sanctions lists Lens
@@ -95,7 +100,7 @@ func (p TestScreeningProvider) ScreenName(ctx context.Context, req NameScreen) (
 	if strings.TrimSpace(req.Name) == "" {
 		return Screening{}, fmt.Errorf("%w: a screening names who it screens", ErrInvalid)
 	}
-	return p.screen(ctx, req.Name)
+	return p.screen(ctx, req)
 }
 
 // ScreenPayment screens the payer and the payee it names: the worse outcome of the two.
@@ -114,7 +119,7 @@ func (p TestScreeningProvider) ScreenPayment(ctx context.Context, req PaymentScr
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		s, err := p.screen(ctx, name)
+		s, err := p.screen(ctx, NameScreen{Name: name})
 		if err != nil {
 			return Screening{}, err
 		}
@@ -123,8 +128,9 @@ func (p TestScreeningProvider) ScreenPayment(ctx context.Context, req PaymentScr
 	return out, nil
 }
 
-// screen is one name against the test words and then the list.
-func (p TestScreeningProvider) screen(ctx context.Context, name string) (Screening, error) {
+// screen is one name against the test words and then the list, with its date of birth and country where given.
+func (p TestScreeningProvider) screen(ctx context.Context, who NameScreen) (Screening, error) {
+	name := who.Name
 	out, err := testScreen(name)
 	if why, ok := p.Addresses[strings.ToLower(strings.TrimSpace(name))]; ok && err == nil {
 		out = Screening{Outcome: ScreenHit, Matches: []ScreeningMatch{{Name: name, List: why, Entry: name, ScoreBPS: 10_000}},
@@ -133,7 +139,7 @@ func (p TestScreeningProvider) screen(ctx context.Context, name string) (Screeni
 	if err != nil || p.List == nil {
 		return out, err
 	}
-	matches, err := p.List.Match(ctx, name)
+	matches, err := p.List.MatchPerson(ctx, who)
 	if err != nil {
 		return Screening{}, err
 	}
