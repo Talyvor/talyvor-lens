@@ -18,8 +18,19 @@
 # Image source: defaults to the public registry tag. `docker compose build`
 # rebuilds from the local Dockerfile if you want to run unreleased code.
 
+# B43.44: cap every container's logs. Docker's json-file driver keeps every line forever
+# unless the service says otherwise; on 30 Nov 2026 Track's and Docs' logs reached about
+# 27 GB each and filled the production disk. 3 files of 50 MB = at most 150 MB a container.
+# Every service below uses this anchor (cmd/lens/compose_logging_cap_test.go).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   lens:
+    logging: *default-logging
     image: ghcr.io/talyvor/talyvor-lens:latest
     build:
       context: .
@@ -314,6 +325,7 @@ services:
   # an empty schema_migrations — run deploy/migrate-baseline-stamp.sh ONCE
   # before the first `lens migrate` against such a database.
   migrate:
+    logging: *default-logging
     image: ghcr.io/talyvor/talyvor-lens:latest
     build:
       context: .
@@ -346,6 +358,7 @@ services:
   #                  password so BOTH legs (client→pgbouncer, pgbouncer→postgres)
   #                  complete SCRAM.
   pgbouncer:
+    logging: *default-logging
     image: edoburu/pgbouncer:v1.25.2-p0@sha256:7d7a27d9e90985cab5cf42256f5c13a3120baa4b055b69df37beb272b89b2340
     environment:
       - DB_HOST=postgres
@@ -399,6 +412,7 @@ services:
       - no-new-privileges:true
 
   postgres:
+    logging: *default-logging
     image: pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
     environment:
       POSTGRES_DB: talyvor_lens
@@ -418,6 +432,7 @@ services:
       - no-new-privileges:true
 
   redis:
+    logging: *default-logging
     image: redis:7.4.11-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     command: redis-server --appendonly yes
     volumes:
@@ -434,6 +449,7 @@ services:
       - no-new-privileges:true
 
   nats:
+    logging: *default-logging
     image: nats:2.10.29-alpine@sha256:b83efabe3e7def1e0a4a31ec6e078999bb17c80363f881df35edc70fcb6bb927
     command: ["-js", "-m", "8222"]
     # No host publish. NATS is an INTERNAL message bus — every service reaches it
@@ -462,6 +478,7 @@ services:
   # image is pinned, and it runs no exposed ports — but reviewers should be
   # aware this is the one container with host-level power.
   autoheal:
+    logging: *default-logging
     image: willfarrell/autoheal:1.2.0@sha256:31f580ef0279eaced5b38d631b08c474d70d8403c1c2fdd6ddcf2e879d5f3f7c
     restart: unless-stopped
     environment:
@@ -480,6 +497,7 @@ services:
   # `read_only: true`, a hardening property worth keeping. Caddy owns its own cert
   # store (the caddy_data volume), so lens stays fully locked down and cert-free.
   caddy:
+    logging: *default-logging
     image: caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
     ports:
       - "80:80"
@@ -507,6 +525,7 @@ services:
   # gate the lens stack uses for its own `migrate` service, so `up -d` cannot
   # start the API against an unmigrated database.
   track-migrate:
+    logging: *default-logging
     image: ghcr.io/talyvor/talyvor-track:latest
     command: ["migrate", "up"]
     environment:
@@ -517,6 +536,7 @@ services:
     restart: "no"
 
   track:
+    logging: *default-logging
     image: ghcr.io/talyvor/talyvor-track:latest
     environment:
       TRACK_DATABASE_URL: postgres://lens:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/talyvor_track?sslmode=disable
@@ -609,6 +629,7 @@ services:
   # ── Docs ───────────────────────────────────────────────────────────────────
   # No migrate service: Docs applies pending migrations on boot, fail-closed.
   docs:
+    logging: *default-logging
     image: ghcr.io/talyvor/talyvor-docs:latest
     environment:
       DOCS_DATABASE_URL: postgres://lens:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/talyvor_docs?sslmode=disable

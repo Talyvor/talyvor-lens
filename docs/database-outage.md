@@ -38,7 +38,7 @@ On Helm, `/readyz` checks the database
 ([cmd/lens/ha_wiring.go:146-153](../cmd/lens/ha_wiring.go#L146-L153)), so every replica is taken
 out of its Service while Postgres is down and nothing above is reached through it. On
 docker-compose the healthcheck is `/healthz`, which does not check the database
-([docker-compose.yaml:298](../docker-compose.yaml#L298)), so the tables apply.
+([docker-compose.yaml:309](../docker-compose.yaml#L309)), so the tables apply.
 
 ## API keys (`tlv_…`, from `POST /v1/api/keys`) — a revoked key works for up to 5 minutes
 
