@@ -176,20 +176,15 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 	return k, nil
 }
 
-// before is the SQL condition that a source's row, whose time is atCol and id idCol, comes before k, over $3, k's
-// instant, and on k's own source $5, its id as that source orders its ids; args are $1 to $5, n the limit $4.
-func (k timelineKey) before(source int, atCol, idCol, workspaceID, agentID string, n int) (string, []any) {
-	switch {
-	case source < k.source:
-		return atCol + " <= $3", []any{workspaceID, agentID, k.at, n}
-	case source > k.source:
-		return atCol + " < $3", []any{workspaceID, agentID, k.at, n}
-	}
+// args are a source's query arguments for the rows before k: $1 the workspace, $2 the agent, $3 k's instant, $4 the
+// limit, $5 how far k's source is after this one, so a row at k's instant comes before k when it is above 0, and when
+// it is 0 when its id is below $6, k's id as this source orders its ids.
+func (k timelineKey) args(source int, workspaceID, agentID string, n int) []any {
 	var id any = k.id
 	if source == timelineMessages {
 		id = k.num
 	}
-	return "(" + atCol + ", " + idCol + ") < ($3, $5)", []any{workspaceID, agentID, k.at, n, id}
+	return []any{workspaceID, agentID, k.at, n, k.source - source, id}
 }
 
 // ThreadTimeline is one page of the timeline of workspaceID's agent agentID: the newest limit items (1 to
@@ -252,10 +247,9 @@ func (s *DualTokenStore) threadReadAt(ctx context.Context, workspaceID, agentID,
 }
 
 func (s *DualTokenStore) timelineMessages(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
-	where, args := k.before(timelineMessages, "created_at", "id", workspaceID, agentID, n)
 	rows, err := s.pool.Query(ctx, `SELECT id, author, author_id, body, created_at, COALESCE(reply_stopped, '') FROM agent_thread_messages
-		WHERE workspace_id = $1 AND agent_id = $2 AND `+where+`
-		ORDER BY created_at DESC, id DESC LIMIT $4`, args...)
+		WHERE workspace_id = $1 AND agent_id = $2 AND (created_at < $3 OR (created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND id < $6))))
+		ORDER BY created_at DESC, id DESC LIMIT $4`, k.args(timelineMessages, workspaceID, agentID, n)...)
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread messages: %w", err)
 	}
@@ -279,10 +273,9 @@ func agentWords(agentID, about, task string, at time.Time) *ThreadMessage {
 // timelineApprovals reads the agent's approvals as approvals are read everywhere (agentApprovalColumns), so one past its
 // life reads expired.
 func (s *DualTokenStore) timelineApprovals(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
-	where, args := k.before(timelineApprovals, "created_at", "id", workspaceID, agentID, n)
 	rows, err := s.pool.Query(ctx, `SELECT `+agentApprovalColumns+`, rule FROM agent_approvals
-		WHERE workspace_id = $1 AND agent_id = $2 AND `+where+`
-		ORDER BY created_at DESC, id DESC LIMIT $4`, args...)
+		WHERE workspace_id = $1 AND agent_id = $2 AND (created_at < $3 OR (created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND id < $6))))
+		ORDER BY created_at DESC, id DESC LIMIT $4`, k.args(timelineApprovals, workspaceID, agentID, n)...)
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread approvals: %w", err)
 	}
@@ -346,12 +339,11 @@ func approvalItem(a AgentApproval, rule string) ThreadItem {
 
 // timelineProofs reads the agent's payments from their records: what was sent, and the approval each used.
 func (s *DualTokenStore) timelineProofs(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
-	where, args := k.before(timelineProofs, "p.created_at", "p.id", workspaceID, agentID, n)
 	rows, err := s.pool.Query(ctx, `SELECT p.id, p.created_at, p.sent, p.approval_id, COALESCE(a.decided_by, ''),
 			COALESCE(a.approved_by_agent_id, '')
 		FROM payment_proofs p LEFT JOIN agent_approvals a ON a.id = p.approval_id AND a.workspace_id = p.workspace_id
-		WHERE p.workspace_id = $1 AND p.agent_id = $2 AND `+where+`
-		ORDER BY p.created_at DESC, p.id DESC LIMIT $4`, args...)
+		WHERE p.workspace_id = $1 AND p.agent_id = $2 AND (p.created_at < $3 OR (p.created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND p.id < $6))))
+		ORDER BY p.created_at DESC, p.id DESC LIMIT $4`, k.args(timelineProofs, workspaceID, agentID, n)...)
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread payments: %w", err)
 	}
@@ -382,12 +374,11 @@ func (s *DualTokenStore) timelineProofs(ctx context.Context, workspaceID, agentI
 // timelineCardCharges reads the charges paid on the agent's single-use cards: their batch was approved before any
 // was issued, so each is a payment approved by whoever approved the batch.
 func (s *DualTokenStore) timelineCardCharges(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
-	where, args := k.before(timelineCardCharges, "ca.created_at", "ca.partner || ':' || ca.id", workspaceID, agentID, n)
 	rows, err := s.pool.Query(ctx, `SELECT ca.partner || ':' || ca.id, ca.created_at, ca.merchant, ca.amount_minor, ca.currency, b.id, b.approved_by
 		FROM money_card_authorizations ca JOIN money_cards c ON c.id = ca.card_id JOIN money_card_batches b ON b.id = c.batch_id
 		WHERE ca.workspace_id = $1 AND c.workspace_id = $1 AND c.agent_id = $2 AND ca.approved
-		  AND `+where+`
-		ORDER BY ca.created_at DESC, 1 DESC LIMIT $4`, args...)
+		  AND (ca.created_at < $3 OR (ca.created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND ca.partner || ':' || ca.id < $6))))
+		ORDER BY ca.created_at DESC, 1 DESC LIMIT $4`, k.args(timelineCardCharges, workspaceID, agentID, n)...)
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread card charges: %w", err)
 	}
