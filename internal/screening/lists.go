@@ -22,7 +22,8 @@
 // close to one of the longer's, each at a Jaro-Winkler similarity at or above LENS_SCREENING_FUZZY_THRESHOLD, and at
 // least two words matched (Closeness, B30.152) — or an exact match on a low-quality alias is held: a case is opened for an operator to release or refuse,
 // and the money waits. partners.TestScreeningProvider screens against these lists; the Screener asks the provider and
-// opens the cases.
+// opens the cases. B30.153: a close match is ranked by the date of birth and country screened, where they are given,
+// and cleared when both differ from the listed entry's; an exact one never is (person.go states the rule).
 package screening
 
 import (
@@ -70,6 +71,11 @@ type Entry struct {
 	Alias   bool   `json:"alias"`
 	Weak    bool   `json:"weak"` // a low-quality alias: a match on it is held for review, never a hit
 	Kind    string `json:"kind"` // individual, entity, ship, vessel or aircraft, as the list says
+	// B30.153: who the designation is, for every one of its names: each date of birth the list gives it (BirthDate's
+	// forms) and each country — nationality, citizenship, country of birth, an address's country — as the list prints
+	// it, "; " between them. A close match is ranked or cleared by them (person.go).
+	Born      string `json:"born,omitempty"`
+	Countries string `json:"countries,omitempty"`
 }
 
 // Address is one crypto address a list flags (B48.55).
@@ -99,7 +105,7 @@ func UKSource(url string) Source {
 // (OFACSDNURL, OFACAltURL, OFACCommentsURL).
 func OFACSource(sdnURL, altURL, commentsURL string) Source {
 	return Source{List: ListOFAC, URLs: []string{sdnURL, altURL, commentsURL}, Parse: func(f [][]byte) ([]Entry, string, error) {
-		e, err := ParseOFAC(f[0], f[1])
+		e, err := ParseOFAC(f[0], f[1], f[2])
 		return e, "", err
 	}, Addresses: func(f [][]byte) ([]Address, error) { return ParseOFACAddresses(f[0], f[2]) }}
 }
@@ -182,25 +188,14 @@ var digitalCurrencyAddress = regexp.MustCompile(`Digital Currency Address - ([A-
 // each entry's remarks in SDN_COMMENTS.CSV (ent_num, remarks): SDN.CSV cuts remarks at 1,000 characters, often in the
 // middle of an address's words. A file with no address is not the list.
 func ParseOFACAddresses(sdn, comments []byte) ([]Address, error) {
-	more := map[string]string{}
-	r := csvReader(comments)
-	for {
-		row, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: SDN comments: %v", ErrNotTheList, err)
-		}
-		if len(row) >= 2 {
-			id := strings.TrimSpace(row[0])
-			more[id] += row[1]
-		}
+	more, err := ofacComments(comments)
+	if err != nil {
+		return nil, err
 	}
 	type key struct{ entry, address string }
 	seen := map[key]bool{}
 	var out []Address
-	r = csvReader(sdn)
+	r := csvReader(sdn)
 	for {
 		row, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -224,6 +219,49 @@ func ParseOFACAddresses(sdn, comments []byte) ([]Address, error) {
 		return nil, fmt.Errorf("%w: SDN holds no digital currency addresses", ErrNotTheList)
 	}
 	return out, nil
+}
+
+// ofacComments is SDN_COMMENTS.CSV: the rest of each SDN entry's remarks, by ent_num.
+func ofacComments(comments []byte) (map[string]string, error) {
+	more := map[string]string{}
+	r := csvReader(comments)
+	for {
+		row, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			return more, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: SDN comments: %v", ErrNotTheList, err)
+		}
+		if len(row) >= 2 {
+			id := strings.TrimSpace(row[0])
+			more[id] += row[1]
+		}
+	}
+}
+
+// ofacRemark is one "DOB …", "nationality …", "citizen …" or "POB …" in an SDN entry's remarks, each one "alt." or not.
+var ofacRemark = regexp.MustCompile(`(?i)(?:^|;)\s*(?:alt\.\s+)?(DOB|nationality|citizen|POB)\s+([^;]+)`)
+
+// ofacPerson is the dates of birth and countries an SDN entry's remarks give (Entry.Born and .Countries): a place of
+// birth gives its country, the last of its words after a comma.
+func ofacPerson(remarks string) Entry {
+	var born, countries []string
+	for _, m := range ofacRemark.FindAllStringSubmatch(remarks, -1) {
+		v := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m[2]), "."))
+		switch strings.ToUpper(m[1]) {
+		case "DOB":
+			born = append(born, BirthDate(v))
+		case "POB":
+			if i := strings.LastIndex(v, ","); i >= 0 {
+				v = v[i+1:]
+			}
+			countries = append(countries, v)
+		default:
+			countries = append(countries, v)
+		}
+	}
+	return Entry{Born: joinListed(born), Countries: joinListed(countries)}
 }
 
 //go:embed mixers.csv
@@ -295,6 +333,9 @@ func ParseUK(b []byte) ([]Entry, string, error) {
 		return nil, "", fmt.Errorf("%w: no Unique ID or Group ID column", ErrNotTheList)
 	}
 	parts := []int{pick("Name 1"), pick("Name 2"), pick("Name 3"), pick("Name 4"), pick("Name 5"), pick("Name 6")}
+	dob, places := pick("D.O.B", "DOB"), []int{pick("Nationality(/ies)", "Nationality"), pick("Country of birth", "Country of Birth"),
+		pick("Address Country", "Country")}
+	born, countries := map[string][]string{}, map[string][]string{}
 	field := func(row []string, i int) string {
 		if i < 0 || i >= len(row) {
 			return ""
@@ -319,17 +360,27 @@ func ParseUK(b []byte) ([]Entry, string, error) {
 		if len(words) == 0 || field(row, id) == "" {
 			continue
 		}
+		for _, d := range splitListed(field(row, dob)) {
+			born[field(row, id)] = append(born[field(row, id)], BirthDate(d))
+		}
+		for _, i := range places {
+			countries[field(row, id)] = append(countries[field(row, id)], splitListed(field(row, i))...)
+		}
 		t := strings.ToLower(field(row, nameType))
 		out = append(out, Entry{List: ListUK, EntryID: field(row, id), Name: strings.Join(words, " "),
 			Alias: strings.Contains(t, "alias") || t == "aka" || t == "fka", Weak: strings.Contains(strings.ToLower(field(row, quality)), "low"),
 			Kind: strings.ToLower(field(row, kind))})
 	}
+	for i, e := range out {
+		out[i].Born, out[i].Countries = joinListed(born[e.EntryID]), joinListed(countries[e.EntryID])
+	}
 	return dedupe(out), published, nil
 }
 
-// ParseOFAC reads OFAC's SDN.CSV and ALT.CSV: SDN rows are ent_num, name, type ("-0-" for an entity) and more; ALT
-// rows are ent_num, alt_num, alt_type, alt_name and remarks.
-func ParseOFAC(sdn, alt []byte) ([]Entry, error) {
+// ParseOFAC reads OFAC's SDN.CSV, ALT.CSV and SDN_COMMENTS.CSV: SDN rows are ent_num, name, type ("-0-" for an entity)
+// and more, remarks the twelfth; ALT rows are ent_num, alt_num, alt_type, alt_name and remarks; comments rows are
+// ent_num and the rest of its remarks. An entry's dates of birth and countries are read from its remarks (ofacPerson).
+func ParseOFAC(sdn, alt, comments []byte) ([]Entry, error) {
 	null := func(s string) string {
 		s = strings.TrimSpace(s)
 		if s == "-0-" {
@@ -352,8 +403,12 @@ func ParseOFAC(sdn, alt []byte) ([]Entry, error) {
 			}
 		}
 	}
+	more, err := ofacComments(comments)
+	if err != nil {
+		return nil, err
+	}
 	var out []Entry
-	kinds := map[string]string{}
+	kinds, people := map[string]string{}, map[string]Entry{}
 	if err := read(sdn, "SDN", func(row []string) {
 		id, name, kind := null(row[0]), null(row[1]), null(row[2])
 		if kind == "" {
@@ -361,7 +416,12 @@ func ParseOFAC(sdn, alt []byte) ([]Entry, error) {
 		}
 		if id != "" && name != "" {
 			kinds[id] = kind
-			out = append(out, Entry{List: ListOFAC, EntryID: id, Name: name, Kind: kind})
+			p := Entry{}
+			if len(row) >= 12 {
+				p = ofacPerson(row[11] + more[id])
+			}
+			people[id] = p
+			out = append(out, Entry{List: ListOFAC, EntryID: id, Name: name, Kind: kind, Born: p.Born, Countries: p.Countries})
 		}
 	}); err != nil {
 		return nil, err
@@ -372,7 +432,8 @@ func ParseOFAC(sdn, alt []byte) ([]Entry, error) {
 	if err := read(alt, "ALT", func(row []string) {
 		id, name := null(row[0]), null(row[3])
 		if _, ok := kinds[id]; ok && name != "" {
-			out = append(out, Entry{List: ListOFAC, EntryID: id, Name: name, Alias: true, Kind: kinds[id]})
+			out = append(out, Entry{List: ListOFAC, EntryID: id, Name: name, Alias: true, Kind: kinds[id], Born: people[id].Born,
+				Countries: people[id].Countries})
 		}
 	}); err != nil {
 		return nil, err

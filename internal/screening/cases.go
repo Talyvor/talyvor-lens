@@ -164,9 +164,16 @@ func (s *Screener) ScreenPayment(ctx context.Context, p Payment) error {
 // ScreenPayee screens a payee when it is created, by its name, for the capability it will be paid through. It answers
 // as ScreenPayment does.
 func (s *Screener) ScreenPayee(ctx context.Context, workspaceID, payeeID, name, capability string) error {
-	c := Case{WorkspaceID: workspaceID, SubjectKind: SubjectPayee, SubjectID: payeeID, Name: strings.TrimSpace(name), Capability: capability}
+	return s.ScreenPayeeAs(ctx, workspaceID, payeeID, partners.NameScreen{Name: name}, capability)
+}
+
+// ScreenPayeeAs is ScreenPayee for who: its name, and its date of birth and country where Lens holds them, which rank a
+// close match or clear it when both differ from the listed entry's (B30.153). A case is still one per name.
+func (s *Screener) ScreenPayeeAs(ctx context.Context, workspaceID, payeeID string, who partners.NameScreen, capability string) error {
+	who.Name = strings.TrimSpace(who.Name)
+	c := Case{WorkspaceID: workspaceID, SubjectKind: SubjectPayee, SubjectID: payeeID, Name: who.Name, Capability: capability}
 	return s.screen(ctx, c, func(prov partners.ScreeningProvider) (partners.Screening, error) {
-		return prov.ScreenName(partners.WithWorkspace(ctx, c.WorkspaceID), partners.NameScreen{Name: c.Name})
+		return prov.ScreenName(partners.WithWorkspace(ctx, c.WorkspaceID), who)
 	})
 }
 

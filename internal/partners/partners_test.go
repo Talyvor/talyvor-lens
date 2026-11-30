@@ -291,11 +291,11 @@ func TestScreeningProvider_ClearHitReviewAndUnavailable(t *testing.T) {
 // fakeList is a sanctions list of fixed matches by name (internal/screening is the real one).
 type fakeList map[string][]ScreeningMatch
 
-func (l fakeList) Match(_ context.Context, name string) ([]ScreeningMatch, error) {
-	if name == "unloaded" {
+func (l fakeList) MatchPerson(_ context.Context, who NameScreen) ([]ScreeningMatch, error) {
+	if who.Name == "unloaded" {
 		return nil, ErrScreeningUnavailable
 	}
-	return l[name], nil
+	return l[who.Name], nil
 }
 
 // B30.6 — with a list, an exact match on a name or a good alias is a hit, a close one or an exact one on a weak alias

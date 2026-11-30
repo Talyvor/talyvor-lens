@@ -495,3 +495,64 @@ func TestPayee_AnOperatorReleasesAFalseExactMatch(t *testing.T) {
 		t.Fatalf("the audit row: %s %s %s, %v", action, actor, detail, err)
 	}
 }
+
+// B30.153 — DONE: against the UK list's Muhammad Taher Anwari (AFG0009, born 1961, of Afghanistan), a close match is
+// cleared, opening no case, only when the payee's date of birth and country both differ; held when either agrees or
+// is not given; and an exact match is blocked whatever they say. Of two close entries, the one that agrees ranks first.
+func TestPayee_ACloseMatchIsRankedOrClearedByDateOfBirthAndCountry(t *testing.T) {
+	ctx := context.Background()
+	pool := screeningPool(t)
+	srv := newListServer(t)
+	store := srv.store(pool)
+	if err := store.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	registry := partners.NewRegistry(nil)
+	registry.UseScreeningList(store)
+	screener := screening.NewScreener(pool, registry)
+	for i, c := range []struct {
+		name, born, country string
+		want                error
+		dob                 string
+	}{
+		{"Muhammad Taher Anwary", "1975-04-02", "GB", nil, ""},
+		{"Muhammad Taher Anwary", "1961-04-02", "GB", screening.ErrHeld, screening.Agrees},
+		{"Muhammad Taher Anwary", "1975-04-02", "AF", screening.ErrHeld, screening.Differs},
+		{"Muhammad Taher Anwary", "", "GB", screening.ErrHeld, ""},
+		{"Muhammad Taher Anwari", "1975-04-02", "GB", screening.ErrBlocked, screening.Differs},
+	} {
+		id := fmt.Sprint("payee-b30153-", i)
+		err := screener.ScreenPayeeAs(ctx, "ws-b30153", id, partners.NameScreen{Name: c.name, DateOfBirth: c.born, Country: c.country},
+			economy.CapabilityPaymentsOut)
+		var cases int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM compliance_cases WHERE subject_id = $1`, id).Scan(&cases); err != nil {
+			t.Fatal(err)
+		}
+		if c.want == nil {
+			if err != nil || cases != 0 {
+				t.Errorf("%s born %s of %s: %v, %d cases; want cleared with none", c.name, c.born, c.country, err, cases)
+			}
+			continue
+		}
+		if got := refusal(t, err, c.want); cases != 1 || len(got.Matches) == 0 || got.Matches[0].Entry != "AFG0009" ||
+			got.Matches[0].DateOfBirth != c.dob {
+			t.Errorf("%s born %s of %s: %d cases, matches %+v; want one case on AFG0009, date of birth %q", c.name, c.born, c.country,
+				cases, got.Matches, c.dob)
+		}
+	}
+
+	two := screening.NewStore(pool, []screening.Source{{List: screening.ListOFAC, URLs: []string{srv.URL + "/ofac_sdn.csv"},
+		Parse: func([][]byte) ([]screening.Entry, string, error) {
+			return []screening.Entry{
+				{List: screening.ListOFAC, EntryID: "1", Name: "PETROV, Ivan", Kind: "individual", Born: "1950", Countries: "Ukraine"},
+				{List: screening.ListOFAC, EntryID: "2", Name: "PETROV, Ivan", Kind: "individual", Born: "1980-05-01", Countries: "Russia"},
+			}, "", nil
+		}}}, screening.DefaultFuzzyThreshold, 48*time.Hour)
+	if err := two.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := two.MatchPerson(ctx, partners.NameScreen{Name: "Ivan Petrof", DateOfBirth: "1980-05-01"})
+	if err != nil || len(ms) != 2 || ms[0].Entry != "2" || ms[0].DateOfBirth != screening.Agrees || ms[1].DateOfBirth != screening.Differs {
+		t.Fatalf("Ivan Petrof born 1 May 1980: %+v, %v; want entry 2 (born that day) first, then entry 1", ms, err)
+	}
+}
