@@ -304,8 +304,9 @@ func TestFreezeHoldsAcrossTheOwnersOtherWorkspace(t *testing.T) {
 	if _, err := money.SendCredits(ctx, frozen, agents[frozen].ID, agents[other].ID, lxc, "out"); !errors.Is(err, economy.ErrWorkspaceFrozen) {
 		t.Fatalf("credits out of the frozen workspace to the owner's other one = %v; want ErrWorkspaceFrozen", err)
 	}
-	if _, err := money.SendCredits(ctx, other, agents[other].ID, agents[frozen].ID, lxc, "in"); !errors.Is(err, economy.ErrWorkspaceFrozen) {
-		t.Fatalf("credits into the frozen workspace from the owner's other one = %v; want ErrWorkspaceFrozen", err)
+	// B30.149: the sender reads nothing of the receiving workspace's case, only that it cannot be paid just now.
+	if _, err := money.SendCredits(ctx, other, agents[other].ID, agents[frozen].ID, lxc, "in"); !errors.Is(err, economy.ErrPayeeCannotBePaid) {
+		t.Fatalf("credits into the frozen workspace from the owner's other one = %v; want ErrPayeeCannotBePaid", err)
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_transfers`).Scan(&n); err != nil || n != 0 {

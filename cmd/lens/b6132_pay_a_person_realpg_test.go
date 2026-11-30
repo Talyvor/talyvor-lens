@@ -280,6 +280,18 @@ func TestB6132_PayAPersonByTheirNamePhoneNumberOrEmail(t *testing.T) {
 		t.Errorf("pay a frozen person = %d %v, want 409 naming nothing of their case", code, out)
 	}
 	exec(`DELETE FROM compliance_freezes WHERE workspace_id = $1`, graceWS)
+	// B30.149: a person held for review answers as a frozen one: the sender reads nothing of their case, and is not told
+	// their own account is under review.
+	exec(`INSERT INTO compliance_cases (id, workspace_id, kind, subject_kind, subject_id, name, outcome, status)
+		VALUES ($1, $2, 'screening', 'account', $2, 'x', 'hit', 'held')`, "case-review-"+graceWS, graceWS)
+	if code, out, body := call(owner, "/v1/money/people/pay", signed(payment("k3r", "grace.h", 1_000, "EUR"))); code != http.StatusConflict ||
+		out["code"] != nil || !strings.Contains(body, "cannot be paid just now") || strings.Contains(body, economy.AccountReviewSentence) {
+		t.Errorf("pay a person held for review = %d %s, want 409 that they cannot be paid just now, and nothing of a review", code, body)
+	}
+	if held, err := store.AccountUnderReview(ctx, ws); err != nil || held {
+		t.Errorf("the sender under review = %v, %v; paying a held person holds nothing of the sender's", held, err)
+	}
+	exec(`DELETE FROM compliance_cases WHERE id = $1`, "case-review-"+graceWS)
 	freeze(ws)
 	if code, out := pay(owner, signed(payment("k4", "grace.h", 1_000, "EUR"))); code != http.StatusForbidden {
 		t.Errorf("a frozen sender pays = %d %v, want 403", code, out)

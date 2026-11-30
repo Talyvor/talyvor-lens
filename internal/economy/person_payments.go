@@ -47,7 +47,7 @@ var (
 	ErrPayYourself = errors.New("economy: this is the account paying: a person does not pay their own account")
 	// ErrPersonFirstPaymentKey: the first payment to a person is signed with one of the account's keys, and it has none.
 	ErrPersonFirstPaymentKey = errors.New("economy: the first payment to a person is signed with your passkey or the phone app's key. Add one first")
-	// ErrPersonCannotBePaid: the person's account is frozen, which the sender is not told more of.
+	// ErrPersonCannotBePaid: the person's account is frozen or held, which the sender is not told more of.
 	ErrPersonCannotBePaid = errors.New("economy: this person cannot be paid just now")
 	// ErrPersonPhoneSandbox: live money to a person found by a number confirmed only in Sandbox.
 	ErrPersonPhoneSandbox = errors.New("economy: this person's number was confirmed only in Sandbox, so it is not paid live money until they confirm it again")
@@ -321,8 +321,7 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 		IdempotencyKey: p.entryKey(), Funding: p.Funding, Memo: p.Note, payeeWorkspaceID: toWorkspaceID, Postings: []MoneyPosting{
 			{AccountID: p.FromAccountID, AmountMinor: -p.AmountMinor, Currency: p.Currency},
 			{AccountID: toAccountID, AmountMinor: p.AmountMinor, Currency: p.Currency}}}, noPartnerPostings)
-	var refusal *CapabilityRefusal
-	if errors.As(err, &refusal) && refusal.Freeze != nil && refusal.Freeze.WorkspaceID == toWorkspaceID {
+	if errors.Is(err, ErrPayeeCannotBePaid) {
 		return PersonPayment{}, ErrPersonCannotBePaid // the sender reads nothing of the person's case
 	}
 	if err != nil {

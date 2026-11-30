@@ -230,7 +230,7 @@ func writeTransferErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrSameAgent), errors.Is(err, economy.ErrHandle), errors.Is(err, economy.ErrPaymentMemo):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, economy.ErrIdempotencyKeyReused):
+	case errors.Is(err, economy.ErrIdempotencyKeyReused), errors.Is(err, economy.ErrPayeeCannotBePaid):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrAgentFunds), errors.Is(err, economy.ErrAgentOwnerless), errors.Is(err, economy.ErrOwnerUnverified),
 		errors.Is(err, economy.ErrAlreadyRefunded):

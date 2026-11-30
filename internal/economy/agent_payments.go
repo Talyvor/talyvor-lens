@@ -159,10 +159,11 @@ func (s *DualTokenStore) payCompanyAgent(ctx context.Context, workspaceID, payee
 	}
 	// B30.8: neither a frozen payer nor a frozen payee moves money with another owner.
 	c, _ := CapabilityByKey(CapabilityPayAnotherOwner)
-	for _, ws := range []string{workspaceID, payeeWorkspace} {
-		if err := refuseFrozen(ctx, tx, ws, c); err != nil {
-			return pay, err
-		}
+	if err := refuseFrozen(ctx, tx, workspaceID, c); err != nil {
+		return pay, err
+	}
+	if err := refusePayeeFrozen(ctx, tx, payeeWorkspace, c); err != nil {
+		return pay, err
 	}
 	if err := refuseUnconfirmed(ctx, tx, workspaceID, c); err != nil { // B61.52: nor an unconfirmed payer
 		return pay, err
