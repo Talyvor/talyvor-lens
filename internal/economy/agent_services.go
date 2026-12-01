@@ -154,13 +154,20 @@ func (s *DualTokenStore) AgentServices(ctx context.Context, workspaceID, agentID
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AgentService, error) { return scanAgentService(row) })
 }
 
+const (
+	agentServiceAtQuery       = agentServiceQuery + ` AND c.provider_id = $3`
+	agentServiceAtLockedQuery = agentServiceAtQuery + ` FOR UPDATE OF c`
+)
+
 // agentService is the connection in force of agentID at providerID, or nil; FOR UPDATE inside a transaction.
 func agentService(ctx context.Context, q pgxDB, workspaceID, agentID, providerID string, forUpdate bool) (*AgentService, error) {
-	query := agentServiceQuery + ` AND c.provider_id = $3`
+	var row pgx.Row
 	if forUpdate {
-		query = agentServiceQuery + ` AND c.provider_id = $3 FOR UPDATE OF c`
+		row = q.QueryRow(ctx, agentServiceAtLockedQuery, workspaceID, agentID, providerID)
+	} else {
+		row = q.QueryRow(ctx, agentServiceAtQuery, workspaceID, agentID, providerID)
 	}
-	c, err := scanAgentService(q.QueryRow(ctx, query, workspaceID, agentID, providerID))
+	c, err := scanAgentService(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
