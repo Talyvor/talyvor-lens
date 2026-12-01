@@ -417,11 +417,14 @@ func (s *DualTokenStore) AuthorizeCardCharge(ctx context.Context, partner string
 		Scan(&c.ID, &ws, &agentID, &c.Merchant, &c.CapMinor, &c.Currency, &c.Status, &c.accountID, &c.holdAccountID, &expires, &funding)
 	var paused error
 	var outside string // B61.43: the agent's merchant categories judge the charge as it is made
+	var refused bool   // B17.608: an operator refused the open case its merchant was issued on (B30.155)
 	if err == nil {
 		paused = refuseIfPaused(ctx, tx, agentID)
-		if agentID != "" {
-			outside, err = merchantCategoryRefusal(ctx, tx, agentID, a.Merchant, a.Normal().MCC, time.Now())
-		}
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM compliance_cases WHERE workspace_id = $1 AND subject_id = $2 AND status = $3)`,
+			ws, "card_issue:"+c.ID, screening.CaseRefused).Scan(&refused)
+	}
+	if err == nil && agentID != "" {
+		outside, err = merchantCategoryRefusal(ctx, tx, agentID, a.Merchant, a.Normal().MCC, time.Now())
 	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -436,6 +439,8 @@ func (s *DualTokenStore) AuthorizeCardCharge(ctx context.Context, partner string
 		reason = "the card is not active"
 	case paused != nil:
 		reason = paused.Error()
+	case refused:
+		reason = "the card's merchant was refused on screening"
 	case !sameMerchant(c.Merchant, a.Merchant):
 		reason = "the card pays only " + c.Merchant
 	case a.Amount.Asset != c.Currency:
@@ -463,7 +468,7 @@ func (s *DualTokenStore) AuthorizeCardCharge(ctx context.Context, partner string
 			return false, "", fmt.Errorf("economy: card charge: %w", err)
 		}
 		if _, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: ws, Capability: CapabilityPaymentsOut, Kind: "card_charge",
-			IdempotencyKey: "card_charge:" + c.ID, Funding: funding, Memo: c.Merchant, Counterparty: c.Merchant, PartnerRef: a.ID, Card: &d,
+			IdempotencyKey: "card_charge:" + c.ID, Funding: funding, Memo: c.Merchant, Counterparty: c.Merchant, PartnerRef: a.ID, Card: &d, merchant: true,
 			Postings: []MoneyPosting{{AccountID: c.holdAccountID, AmountMinor: -c.CapMinor}, {AccountID: from.partnerID, AmountMinor: a.Amount.Minor},
 				{AccountID: c.accountID, AmountMinor: c.CapMinor - a.Amount.Minor}}}, screened); err != nil {
 			return false, "", err
@@ -512,7 +517,7 @@ func (s *DualTokenStore) screenCardCharge(ctx context.Context, partner string, a
 		return noPartnerPostings, nil
 	}
 	return s.screenBefore(ctx, firstScreening{MoneyEntry{WorkspaceID: ws, Capability: CapabilityPaymentsOut, IdempotencyKey: "card_charge:" + id,
-		Funding: funding, Counterparty: merchant}, []MoneyPosting{{AmountMinor: a.Amount.Minor, Currency: currency}}}), nil
+		Funding: funding, Counterparty: merchant, merchant: true}, []MoneyPosting{{AmountMinor: a.Amount.Minor, Currency: currency}}}), nil
 }
 
 // closeIssuedCard closes card id at its issuer. Lens declines every later charge on it whether or not the issuer
