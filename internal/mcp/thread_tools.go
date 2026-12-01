@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/talyvor/lens/internal/economy"
@@ -22,12 +24,17 @@ import (
 type ThreadBank interface {
 	ThreadSince(ctx context.Context, workspaceID, agentID, cursor string, limit int) (economy.ThreadSincePage, error)
 	PostThreadMessage(ctx context.Context, workspaceID, agentID, author, authorID, body string) (economy.ThreadMessage, error)
+	// B69.1: service_suggest_connect shows the owner a service from Lens's list to connect, as a card in the thread.
+	ServiceCatalogue(ctx context.Context, workspaceID string) ([]economy.ServiceProvider, error)
+	SuggestServiceConnect(ctx context.Context, workspaceID, agentID, providerID string) (economy.ServiceSuggestion, error)
 }
 
 // SetThreads enables the thread tools; they need the agent tools too (SetAgentBank).
 func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
-func isThreadTool(name string) bool { return name == "read_owner_messages" || name == "message_owner" }
+func isThreadTool(name string) bool {
+	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect"
+}
 
 func threadToolDefinitions() []map[string]any {
 	return []map[string]any{
@@ -48,6 +55,15 @@ func threadToolDefinitions() []map[string]any {
 				"body": map[string]any{"type": "string", "description": "the message, as plain text"},
 			}, "required": []string{"body"}},
 		},
+		{
+			"name": "service_suggest_connect",
+			"description": "Show your owner a service to connect, as a card in your chat with them, when you need one you were not given " +
+				"(for example to search for trains). It grants you nothing: only your owner connects a service, and chooses what you may do there " +
+				"and the most for one booking. Name the service by its id on Talyvor's list; an id that is not on it answers the list.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"service": map[string]any{"type": "string", "description": "the service's id on Talyvor's list"},
+			}, "required": []string{"service"}},
+		},
 	}
 }
 
@@ -56,9 +72,10 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		return nil, errors.New("the thread tools are not configured")
 	}
 	var args struct {
-		Cursor string `json:"cursor"`
-		Limit  int    `json:"limit"`
-		Body   string `json:"body"`
+		Cursor  string `json:"cursor"`
+		Limit   int    `json:"limit"`
+		Body    string `json:"body"`
+		Service string `json:"service"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -72,6 +89,24 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 			}
 		}
 		return err
+	}
+	if name == "service_suggest_connect" {
+		g, err := s.threads.SuggestServiceConnect(ctx, workspaceID, agentID, args.Service)
+		if errors.Is(err, economy.ErrServiceNotFound) {
+			list, lerr := s.threads.ServiceCatalogue(ctx, workspaceID)
+			if lerr != nil {
+				return nil, lerr
+			}
+			ids := make([]string, 0, len(list))
+			for _, p := range list {
+				ids = append(ids, p.ID)
+			}
+			return nil, &toolRefusal{"there is no service " + strconv.Quote(args.Service) + " on Talyvor's list; its services are " + strings.Join(ids, ", ")}
+		}
+		if err != nil {
+			return nil, refused(err)
+		}
+		return g, nil
 	}
 	if name == "read_owner_messages" {
 		page, err := s.threads.ThreadSince(ctx, workspaceID, agentID, args.Cursor, args.Limit)
