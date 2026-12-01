@@ -40,7 +40,6 @@ type KeyPackage struct {
 	Credential   []byte // the leaf node's Credential, as serialised
 	NotAfter     time.Time
 	LastResort   bool
-	Raw          []byte // the key package as serialised
 }
 
 // reader reads TLS presentation language values with RFC 9420's variable-length vector headers (section 2.1.2).
@@ -182,19 +181,6 @@ func writeVectorLen(b *bytes.Buffer, n int) {
 // key package, and checks its signature with the leaf node's own signature key.
 func ReadKeyPackage(b []byte) (KeyPackage, error) {
 	r := &reader{b: b}
-	kp := r.keyPackage()
-	if r.err == nil && r.off != len(b) {
-		r.fail("bytes after the key package")
-	}
-	if r.err != nil {
-		return KeyPackage{}, r.err
-	}
-	return kp, nil
-}
-
-// keyPackage reads one KeyPackage from where r is, as ReadKeyPackage says, and keeps its bytes in Raw.
-func (r *reader) keyPackage() KeyPackage {
-	start := r.off
 	var kp KeyPackage
 	if v := r.u16("version"); r.err == nil && v != versionMLS10 {
 		r.fail("version is not MLS 1.0")
@@ -230,8 +216,11 @@ func (r *reader) keyPackage() KeyPackage {
 	exts := r.vector("extensions")
 	tbsEnd := r.off
 	sig := r.vector("signature")
+	if r.err == nil && r.off != len(b) {
+		r.fail("bytes after the key package")
+	}
 	if r.err != nil {
-		return KeyPackage{}
+		return KeyPackage{}, r.err
 	}
 	er := &reader{b: exts}
 	for er.err == nil && er.off < len(exts) {
@@ -241,17 +230,14 @@ func (r *reader) keyPackage() KeyPackage {
 		er.vector("extension data")
 	}
 	if er.err != nil {
-		r.err = er.err
-		return KeyPackage{}
+		return KeyPackage{}, er.err
 	}
 	if notAfter > uint64(1<<62) {
 		notAfter = 1 << 62
 	}
 	kp.NotAfter = time.Unix(int64(notAfter), 0).UTC()
-	if !ed25519.Verify(kp.SignatureKey, signContent(keyPackageSignedLabel, r.b[start:tbsEnd]), sig) {
-		r.err = fmt.Errorf("%w: the key package's signature does not verify with its own signature key", ErrInvalid)
-		return KeyPackage{}
+	if !ed25519.Verify(kp.SignatureKey, signContent(keyPackageSignedLabel, b[:tbsEnd]), sig) {
+		return KeyPackage{}, fmt.Errorf("%w: the key package's signature does not verify with its own signature key", ErrInvalid)
 	}
-	kp.Raw = r.b[start:r.off]
-	return kp
+	return kp, nil
 }

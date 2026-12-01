@@ -38,7 +38,7 @@ const (
 // Proposal is what Lens reads of one: its type, and for an Add the key package, for a Remove the leaf.
 type Proposal struct {
 	Type       uint16
-	Add        *KeyPackage
+	Add        *AddedKeyPackage
 	RemoveLeaf uint32
 }
 
@@ -85,6 +85,34 @@ func (r *reader) u32(what string) uint32 {
 	return 0
 }
 
+// AddedKeyPackage is the key package an Add proposal carries, as ReadKeyPackage reads it, and its bytes.
+type AddedKeyPackage struct {
+	KeyPackage
+	Raw []byte
+}
+
+// keyPackage finds the extent of the KeyPackage at r (section 10) and reads it with ReadKeyPackage, its signature
+// checked.
+func (r *reader) keyPackage() *AddedKeyPackage {
+	start := r.off
+	r.u16("version")
+	r.u16("cipher suite")
+	r.vector("init key")
+	r.leafNode()
+	r.vector("extensions")
+	r.vector("signature")
+	if r.err != nil {
+		return nil
+	}
+	raw := r.b[start:r.off]
+	kp, err := ReadKeyPackage(raw)
+	if err != nil {
+		r.err = err
+		return nil
+	}
+	return &AddedKeyPackage{KeyPackage: kp, Raw: raw}
+}
+
 // leafNode reads past one LeafNode (section 7.2).
 func (r *reader) leafNode() {
 	r.vector("encryption key")
@@ -118,8 +146,7 @@ func (r *reader) proposal() *Proposal {
 	}
 	switch p.Type {
 	case ProposalAdd:
-		kp := r.keyPackage()
-		p.Add = &kp
+		p.Add = r.keyPackage()
 	case 2: // update
 		r.leafNode()
 	case ProposalRemove:
