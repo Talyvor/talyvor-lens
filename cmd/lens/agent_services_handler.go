@@ -13,6 +13,7 @@ import (
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/passkey"
+	"github.com/talyvor/lens/internal/storedanswers"
 )
 
 // B69.1 — services an agent can hold (internal/economy/agent_services.go):
@@ -31,7 +32,7 @@ import (
 //	POST   /v1/workspaces/{wsID}/services/{serviceID}/search               B69.2: search the service, with a
 //	                                                                        partners.ServiceQuery: the owner any open
 //	                                                                        one, an agent's own key only one it holds
-//	                                                                        search at (403 otherwise)
+//	                                                                        search at (403 otherwise), anyone else 403
 //
 // Anyone of the workspace reads, as the agent book's reads: the owner, every role and its keys. An agent's own key reads
 // the list and its own agent's services only (another agent's 403), and connects nothing: only the owner connects and
@@ -104,6 +105,10 @@ func mountAgentServiceRoutes(r chi.Router, bank agentServices) {
 		own, err := keyAgent(req, bank)
 		if err != nil {
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if _, owner := storedanswers.OwnerOrAdmin(req.Context()); own == "" && !owner {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner searches as the owner; an agent searches with its own key")
 			return
 		}
 		var q partners.ServiceQuery

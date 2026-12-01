@@ -64,6 +64,16 @@ func TestB692_SearchThroughOpenDoors(t *testing.T) {
 		t.Fatalf("the first stay = %v, want the Harbour Rooms test stay at 28400 for two nights", first)
 	}
 
+	// A workspace key that is no agent's, and a role, search as nobody.
+	for _, who := range []*auth.AuthContext{
+		{WorkspaceID: ws, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "key-b692-not-an-agent"},
+		{WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "user-bo", Role: "viewer", Scopes: []string{auth.ScopeKeys}},
+	} {
+		if code, out := search(who, "sandbox", stays); code != http.StatusForbidden {
+			t.Fatalf("%s searching as the owner = %d %v, want 403", who.AuthMethod, code, out)
+		}
+	}
+
 	// Juno's key, never given the service, is refused.
 	if code, out := search(junoKey, "sandbox", stays); code != http.StatusForbidden {
 		t.Fatalf("Juno's search, not given the service = %d %v, want 403", code, out)
