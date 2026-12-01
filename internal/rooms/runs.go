@@ -233,7 +233,7 @@ func (s *Store) Ask(ctx context.Context, deps DepsFor, ws, user, roomID string, 
 		if r, err = runner(ctx, tx, ws, roomID); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT name FROM workspaces WHERE id = $1), $1)`, ws).Scan(&asker); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT name FROM workspaces WHERE id = $1), $1)`, ws).Scan(&asker); err != nil || !s.messages {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT COALESCE(w.name, m.author_workspace_id), m.body FROM room_messages m

@@ -52,6 +52,7 @@ func TestRooms_ReportsHideARoom_BanMute_AndTheOperatorLocksAndCloses(t *testing.
 	}
 	bank := economy.NewDualTokenStore(nil, pool, nil)
 	store := rooms.NewStore(pool, 3000)
+	store.SetMessages(true) // B68.12: these run with room messages on, as encrypted groups will turn them on
 	store.SetMarket(market.NewStore(pool))
 	store.SetKeys(tenant.NewStore(pool))
 	bank.SetRoomBudgets(store)

@@ -178,6 +178,7 @@ type Store struct {
 	maxShare  int
 	limits    map[string]Limits
 	perMinute int           // LENS_ROOM_MESSAGES_PER_MINUTE (messages.go)
+	messages  bool          // LENS_ROOM_MESSAGES (messages.go): off until encrypted groups (B68.12)
 	market    *market.Store // where contributions are published (contributions.go)
 	keys      Keys          // issues each room wallet's key (wallet.go); nil, rooms have no wallet
 
