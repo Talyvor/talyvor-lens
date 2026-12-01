@@ -59,6 +59,10 @@ import (
 // public room a message carrying a secret or personal data is 422 with what the scan found, and writes nothing. A
 // member's message past LENS_ROOM_MESSAGES_PER_MINUTE in a room is 429 with Retry-After.
 //
+// B68.12 — while LENS_ROOM_MESSAGES is off (the default, until encrypted groups), a post, edit or delete is 403
+// {"code":"ROOM_MESSAGES_LATER","error":"Messages in Rooms come with encrypted groups."}, a page has no messages and
+// the stream no events; the messages stored stay as they are.
+//
 // B32.31 — contributions: propose, fork with lineage, vote (internal/rooms/contributions.go):
 //
 //	POST  /v1/rooms/{roomID}/contributions        {kind, title, description, artifact, changelog, price_usd_micros, parents}
@@ -139,6 +143,8 @@ func mountRoomRoutes(r chi.Router, store *rooms.Store) {
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, rooms.ErrNotFound), errors.Is(err, market.ErrNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, rooms.ErrMessagesLater):
+			writeJSONOK(w, http.StatusForbidden, map[string]any{"code": "ROOM_MESSAGES_LATER", "error": rooms.MessagesLater})
 		case errors.Is(err, rooms.ErrForbidden):
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, rooms.ErrConflict):
