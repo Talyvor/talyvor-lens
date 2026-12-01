@@ -35,6 +35,8 @@ const (
 	ThreadItemRequest  = "request"
 	ThreadItemDecision = "decision"
 	ThreadItemReceipt  = "receipt"
+	// ThreadItemService is a service the agent showed its owner to connect (B69.1), drawn from Lens's list.
+	ThreadItemService = "service"
 )
 
 // Where an item comes from, in the order items made at the same instant are drawn.
@@ -43,6 +45,7 @@ const (
 	timelineApprovals
 	timelineProofs
 	timelineCardCharges
+	timelineServiceSuggestions // B69.1
 )
 
 // ThreadMoney is an amount in its currency's minor units ("LXC" for credits, in µLXC).
@@ -113,13 +116,14 @@ type ThreadReceipt struct {
 // ThreadItem is one item of a thread's timeline: one of Message, Request (on a request or a decision) or Receipt.
 // An agent's task is a Message by the agent with About naming the card it comes before.
 type ThreadItem struct {
-	Kind     string         `json:"kind"`
-	At       time.Time      `json:"at"`
-	About    string         `json:"about,omitempty"`
-	Message  *ThreadMessage `json:"message,omitempty"`
-	Request  *ThreadRequest `json:"request,omitempty"`
-	Receipt  *ThreadReceipt `json:"receipt,omitempty"`
-	words    *ThreadMessage // the agent's task on a card
+	Kind     string             `json:"kind"`
+	At       time.Time          `json:"at"`
+	About    string             `json:"about,omitempty"`
+	Message  *ThreadMessage     `json:"message,omitempty"`
+	Request  *ThreadRequest     `json:"request,omitempty"`
+	Receipt  *ThreadReceipt     `json:"receipt,omitempty"`
+	Service  *ServiceSuggestion `json:"service,omitempty"` // B69.1
+	words    *ThreadMessage     // the agent's task on a card
 	source   int
 	sourceID string
 	sortID   int64 // a message's id, ordered as a number
@@ -164,11 +168,11 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 	}
 	us, err1 := strconv.ParseInt(parts[0], 10, 64)
 	src, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || src < timelineMessages || src > timelineCardCharges {
+	if err1 != nil || err2 != nil || src < timelineMessages || src > timelineServiceSuggestions {
 		return timelineKey{}, ErrThreadCursor
 	}
 	k := timelineKey{at: time.UnixMicro(us), source: src, id: parts[2]}
-	if src == timelineMessages {
+	if src == timelineMessages || src == timelineServiceSuggestions {
 		if k.num, err = strconv.ParseInt(k.id, 10, 64); err != nil {
 			return timelineKey{}, ErrThreadCursor
 		}
@@ -181,7 +185,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 // it is 0 when its id is below $6, k's id as this source orders its ids.
 func (k timelineKey) args(source int, workspaceID, agentID string, n int) []any {
 	var id any = k.id
-	if source == timelineMessages {
+	if source == timelineMessages || source == timelineServiceSuggestions {
 		id = k.num
 	}
 	return []any{workspaceID, agentID, k.at, n, k.source - source, id}
@@ -197,7 +201,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	if err := threadAgent(ctx, s.pool, workspaceID, agentID); err != nil {
 		return page, err
 	}
-	k := timelineKey{at: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), source: timelineCardCharges + 1}
+	k := timelineKey{at: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), source: timelineServiceSuggestions + 1}
 	if cursor != "" {
 		var err error
 		if k, err = parseTimelineCursor(cursor); err != nil {
@@ -208,7 +212,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	// a page before it.
 	var items []ThreadItem
 	for _, read := range []func(context.Context, string, string, timelineKey, int) ([]ThreadItem, error){
-		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges,
+		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges, s.timelineServiceSuggestions,
 	} {
 		got, err := read(ctx, workspaceID, agentID, k, limit+1)
 		if err != nil {
@@ -394,4 +398,42 @@ func (s *DualTokenStore) timelineCardCharges(ctx context.Context, workspaceID, a
 			Rail: "card", Approved: true, ApprovalID: batch, By: &by}
 		return ThreadItem{Kind: ThreadItemReceipt, At: at, About: id, Receipt: &r, source: timelineCardCharges, sourceID: id}, nil
 	})
+}
+
+// timelineServiceSuggestions reads the services the agent showed its owner to connect (B69.1), each drawn from Lens's
+// list and the connection in force now, never from anything the agent wrote.
+func (s *DualTokenStore) timelineServiceSuggestions(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
+	rows, err := s.pool.Query(ctx, `SELECT g.id, g.created_at, `+serviceProviderColumns+`,
+		c.abilities, c.limit_minor, c.currency, c.created_at
+		FROM agent_service_suggestions g JOIN service_providers p ON p.id = g.provider_id
+		LEFT JOIN agent_services c ON c.workspace_id = g.workspace_id AND c.agent_id = g.agent_id AND c.provider_id = g.provider_id AND c.revoked_at IS NULL
+		WHERE g.workspace_id = $1 AND g.agent_id = $2 AND (g.created_at < $3 OR (g.created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND g.id < $6))))
+		ORDER BY g.created_at DESC, g.id DESC LIMIT $4`, k.args(timelineServiceSuggestions, workspaceID, agentID, n)...)
+	if err != nil {
+		return nil, fmt.Errorf("economy: thread service suggestions: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ThreadItem, error) {
+		var g ServiceSuggestion
+		var id int64
+		var abilities []string
+		var limit *int64
+		var currency *string
+		var connected *time.Time
+		p, err := scanServiceProvider(skipTwo{row, &id, &g.CreatedAt}, &abilities, &limit, &currency, &connected)
+		g.ID, g.Service = strconv.FormatInt(id, 10), p
+		if connected != nil {
+			g.Connection = &AgentService{Service: p, Abilities: abilities, LimitMinor: *limit, Currency: *currency, ConnectedAt: *connected}
+		}
+		return ThreadItem{Kind: ThreadItemService, At: g.CreatedAt, Service: &g, source: timelineServiceSuggestions, sourceID: g.ID, sortID: id}, err
+	})
+}
+
+// skipTwo scans a row's first two columns into first and second, then the rest into what Scan is given.
+type skipTwo struct {
+	row           pgx.Row
+	first, second any
+}
+
+func (s skipTwo) Scan(dest ...any) error {
+	return s.row.Scan(append([]any{s.first, s.second}, dest...)...)
 }
