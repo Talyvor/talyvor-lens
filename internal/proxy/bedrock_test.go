@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/talyvor/lens/internal/catalog"
 	"github.com/talyvor/lens/internal/compressor"
 	"github.com/talyvor/lens/internal/fallback"
 	"github.com/talyvor/lens/internal/guardrails"
@@ -127,9 +128,16 @@ func TestHandleBedrock_SendsAWSsOwnModelIDs(t *testing.T) {
 		{"claude-opus-4-6", "anthropic.claude-opus-4-6-v1"},
 		// B26.11 — the 4.5 ids from AWS's model cards (checked 2026-10-03); Haiku 4.5 has no on-demand
 		// bare id on bedrock-runtime, so it goes by an inference profile — B27.10: the US geo profile,
-		// since this proxy is configured for us-east-1.
-		{"claude-sonnet-4-5", "anthropic.claude-sonnet-4-5-20250929-v1:0"},
+		// since this proxy is configured for us-east-1. B43.47: Sonnet 4.5 left this table when the catalog
+		// retired it (30 Nov 2026): the handler now answers 410 for it, by design.
 		{"claude-haiku-4-5", "us.anthropic.claude-haiku-4-5-20251001-v1:0"},
+	}
+	models := make([]string, len(cases))
+	for i, tc := range cases {
+		models[i] = tc.model
+	}
+	if gone := retiredInCatalog(models); len(gone) > 0 {
+		t.Fatalf("the table names models the catalog has retired, which the handler answers 410: %v — take them out", gone)
 	}
 	for _, tc := range cases {
 		for _, stream := range []bool{false, true} {
@@ -164,6 +172,25 @@ func TestHandleBedrock_SendsAWSsOwnModelIDs(t *testing.T) {
 				t.Errorf("model %q stream=%v: status %d, AWS was asked %q, want %q; body=%s", tc.model, stream, w.Code, gotPath, want, w.Body.String())
 			}
 		}
+	}
+}
+
+// retiredInCatalog returns the models the catalog has retired at its clock — the handler's own check, so a
+// table naming one goes 410 on the retirement date (B43.47).
+func retiredInCatalog(models []string) []string {
+	var gone []string
+	for _, id := range models {
+		if m, ok := catalog.Get(id); ok && catalog.Retired(m) {
+			gone = append(gone, id)
+		}
+	}
+	return gone
+}
+
+// B43.47 — the guard above fires on a retired model put back in the table, and passes an offered one.
+func TestRetiredInCatalog_NamesARetiredModel(t *testing.T) {
+	if got := retiredInCatalog([]string{"claude-sonnet-4-5", "claude-haiku-4-5"}); len(got) != 1 || got[0] != "claude-sonnet-4-5" {
+		t.Fatalf("retiredInCatalog = %v, want [claude-sonnet-4-5]", got)
 	}
 }
 
