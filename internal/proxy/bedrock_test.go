@@ -127,8 +127,8 @@ func TestHandleBedrock_SendsAWSsOwnModelIDs(t *testing.T) {
 		{"claude-opus-4-6", "anthropic.claude-opus-4-6-v1"},
 		// B26.11 — the 4.5 ids from AWS's model cards (checked 2026-10-03); Haiku 4.5 has no on-demand
 		// bare id on bedrock-runtime, so it goes by an inference profile — B27.10: the US geo profile,
-		// since this proxy is configured for us-east-1.
-		{"claude-sonnet-4-5", "anthropic.claude-sonnet-4-5-20250929-v1:0"},
+		// since this proxy is configured for us-east-1. Sonnet 4.5 retired at 2026-11-30T17:00Z (B38.11)
+		// and is refused 410 before AWS is asked, so it is no longer sent here.
 		{"claude-haiku-4-5", "us.anthropic.claude-haiku-4-5-20251001-v1:0"},
 	}
 	for _, tc := range cases {
