@@ -32,7 +32,7 @@ type areaChecker interface {
 func areaGate(store areaChecker) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			area, ok := areas.Of(chi.RouteContext(req.Context()).RoutePattern())
+			area, ok := areas.OfRequest(req.Method, chi.RouteContext(req.Context()).RoutePattern())
 			if !ok {
 				next.ServeHTTP(w, req)
 				return
