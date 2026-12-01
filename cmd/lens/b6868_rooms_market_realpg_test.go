@@ -15,6 +15,8 @@ import (
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/market"
+	"github.com/talyvor/lens/internal/money"
+	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/rooms"
 	"github.com/talyvor/lens/internal/tenant"
 )
@@ -22,12 +24,13 @@ import (
 // B68.68 — Rooms are on for every workspace, the marketplace is not: a Room's routes that publish a contribution, fork
 // one, run a listing (on the room or on yourself) or award a prize reach the marketplace, so they answer 404 and post
 // nothing — no listing, use, licence, journal entry or room message — while the caller's workspace does not have the
-// Marketplace area, and work as before once the operator switches it on.
+// Marketplace area, and work as before once the operator switches it on. So does a room payout, which pays the room's
+// wallet out to its members unsigned until B68.69 signs it.
 func TestB6868_RoomsReachTheMarketplaceOnlyWithIt(t *testing.T) {
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
-	const owner, author, runner = "ws-b6868-owner", "ws-b6868-author", "ws-b6868-runner"
-	for _, ws := range []string{owner, author, runner} {
+	const owner, author, runner, payer = "ws-b6868-owner", "ws-b6868-author", "ws-b6868-runner", "ws-b6868-payer"
+	for _, ws := range []string{owner, author, runner, payer} {
 		if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, name, cache_prefix, synthetic, company) VALUES ($1, $1, $1, true, true)`, ws); err != nil {
 			t.Fatal(err)
 		}
@@ -41,6 +44,11 @@ func TestB6868_RoomsReachTheMarketplaceOnlyWithIt(t *testing.T) {
 	store.SetKeys(tenant.NewStore(pool))
 	bank.SetRoomBudgets(store)
 	areaStore := areas.NewStore(pool)
+	// The payer's room wallet holds pounds on the sandbox money layer, as B46.11's payouts do.
+	pays := newB468Payer(t, pool, payer, "GBP", economy.OutsidePayee{Name: "Ada Lovelace", Country: "GB", SortCode: "200000", AccountNumber: "55779911"},
+		func(s *economy.DualTokenStore, reg *partners.Registry) *money.Registry {
+			return sandboxMoneyLayer(t, pool, s, reg)
+		})
 
 	model := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSONOK(w, http.StatusOK, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "Rooms that ship."}}}})
@@ -55,6 +63,7 @@ func TestB6868_RoomsReachTheMarketplaceOnlyWithIt(t *testing.T) {
 		mountAgentAccountRoutes(g, bank, tenant.NewStore(pool))
 		mountRoomRunRoutes(g, store, lens, roomWalletProxy(model, model), &metered, bank)
 		mountRoomPrizeRoutes(g, store, &metered, bank)
+		mountMoneyEarningsRoutes(g, pays.store, store)
 	})
 	call := func(ws, method, path, body string) (int, string) {
 		t.Helper()
@@ -160,5 +169,53 @@ func TestB6868_RoomsReachTheMarketplaceOnlyWithIt(t *testing.T) {
 	if code, body := call(runner, http.MethodPost, "/v1/rooms/"+room.ID+"/messages", `{"body":"hello"}`); code != http.StatusForbidden ||
 		strings.TrimSpace(body) != later {
 		t.Fatalf("a room message post = %d %s; want 403 %s", code, body, later)
+	}
+
+	// A room payout: the payer's Room, its wallet the payer's pounds, split equally with the author.
+	const payRoom = "room_b6868_payout"
+	for _, q := range []string{
+		`INSERT INTO rooms (id, owner_workspace_id, title, wallet_agent_id) VALUES ('` + payRoom + `', '` + payer + `', 'B68.68', '` + pays.acct.AgentID + `')`,
+		`INSERT INTO room_terms (room_id, version, split_rule, remix_share_bps, default_price_usd_micros, spend_policy) VALUES ('` + payRoom + `', 1, 'equal', 0, 0, 'owner_only')`,
+		`INSERT INTO room_members (room_id, workspace_id, role, terms_version, joined_at) VALUES
+			('` + payRoom + `', '` + payer + `', 'owner', 1, now() - interval '1 minute'), ('` + payRoom + `', '` + author + `', 'member', 1, now())`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b4611Verify(t, pays.store, payer, "Pat Payer")
+	b4611Verify(t, pays.store, author, "Ann Author")
+	payout := func() (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/rooms/"+payRoom+"/payouts", strings.NewReader(`{"amount_minor":1000,"currency":"GBP"}`))
+		req.Header.Set("Idempotency-Key", "b6868-payout")
+		req = req.WithContext(auth.WithAuthContext(req.Context(),
+			&auth.AuthContext{WorkspaceID: payer, AuthMethod: auth.MethodJWT, UserID: "user-" + payer, Scopes: []string{auth.ScopeKeys}}))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	paidOut := func() (payouts, entries int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM money_earnings_payouts WHERE workspace_id = $1),
+			(SELECT count(*) FROM money_entries WHERE workspace_id = $1 AND idempotency_key LIKE 'earnings_payout%')`, payer).Scan(&payouts, &entries); err != nil {
+			t.Fatal(err)
+		}
+		return payouts, entries
+	}
+	if code, body := payout(); code != http.StatusNotFound {
+		t.Fatalf("a room payout without the marketplace = %d %s; want 404", code, body)
+	}
+	if payouts, entries := paidOut(); payouts != 0 || entries != 0 {
+		t.Fatalf("a refused room payout wrote %d earnings payouts and %d money entries; want none", payouts, entries)
+	}
+	if err := areaStore.Switch(ctx, payer, areas.Marketplace, true, "operator@talyvor.com"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := payout(); code != http.StatusOK {
+		t.Fatalf("a room payout with the marketplace = %d %s; want 200", code, body)
+	}
+	if payouts, entries := paidOut(); payouts != 2 || entries == 0 {
+		t.Fatalf("with the marketplace on, the room payout wrote %d earnings payouts and %d money entries; want one per member and their postings", payouts, entries)
 	}
 }
