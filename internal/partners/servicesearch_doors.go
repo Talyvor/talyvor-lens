@@ -73,13 +73,10 @@ func (d *DuffelSearch) Search(ctx context.Context, q ServiceQuery) ([]ServiceOpt
 	if q.ToDate != "" {
 		slices = append(slices, slice{strings.ToUpper(q.Where), strings.ToUpper(q.Origin), q.ToDate})
 	}
-	people := q.People
-	if people < 1 || people > 9 {
-		people = 1 // ServiceDoors.Search admits 1 to 9; asked directly, anything else is one
-	}
-	passengers := make([]map[string]string, people)
-	for i := range passengers {
-		passengers[i] = map[string]string{"type": "adult"}
+	// ServiceDoors.Search admits 1 to 9 people; asked directly, anything else is one.
+	passengers := []map[string]string{{"type": "adult"}}
+	for len(passengers) < q.People && len(passengers) < 9 {
+		passengers = append(passengers, map[string]string{"type": "adult"})
 	}
 	body, _ := json.Marshal(map[string]any{"data": map[string]any{"slices": slices, "passengers": passengers, "cabin_class": "economy"}})
 	base := d.Base
