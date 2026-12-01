@@ -141,6 +141,11 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/{}/read":     moneySideEither,
 	"/v1/workspaces/{}/agents/{}/thread":   moneySideEither, // B68.4: reads the thread, moves nothing
 
+	// agent_services_handler.go (B69.1): which services an agent may use, a rule; moves no money
+	"/v1/workspaces/{}/agents/{}/services":              moneySideEither,
+	"/v1/workspaces/{}/agents/{}/services/{}":           moneySideEither,
+	"/v1/workspaces/{}/agents/{}/services/{}/challenge": moneySideEither,
+
 	// agent_cards_handler.go
 	"/v1/workspaces/{}/agents/{}/card":               moneySideEither,
 	"/v1/workspaces/{}/agents/{}/card/freeze":        moneySideEither, // a control that stops money is never refused
