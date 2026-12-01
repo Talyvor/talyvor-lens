@@ -49,9 +49,9 @@ linters:
         text: G115
       # G115, values in range by construction: length prefixes and Unix times hashed or
       # encoded as bytes, hash bits, a round-robin cursor, colour channels 0–255, Latin-1
-      # runes, currency decimal places, smart-account indexes, GRIB bit widths and the page
+      # runes, MLS vector lengths and key package lifetimes, currency decimal places, smart-account indexes, GRIB bit widths and the page
       # size (positive; memlimit_linux.go builds on Linux only, so lint there to see it).
-      - path: ^internal/(ab/engine|coderun/memlimit_linux|economy/spend_plan|localrouter/multi|market/(receipt_render|similarity|statement_pdf)|money/smartaccount/spendpermission|outputverify/identity|povi/(challenge|nodeauth|receipt)|scan/grib|stepup/stepup|webpush/webpush)\.go$
+      - path: ^internal/(ab/engine|coderun/memlimit_linux|economy/spend_plan|localrouter/multi|mlskeys/(mlskeys|mlskeystest/mlskeystest)|market/(receipt_render|similarity|statement_pdf)|money/smartaccount/spendpermission|outputverify/identity|povi/(challenge|nodeauth|receipt)|scan/grib|stepup/stepup|webpush/webpush)\.go$
         linters: [gosec]
         text: G115
       # G118: deliberately detached background work (health checks, key enrolment,
