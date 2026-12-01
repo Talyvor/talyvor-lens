@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS chat_devices (
     credential         BYTEA NOT NULL,                    -- its MLS credential, as serialised (RFC 9420 section 5.3)
     added_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     approved_with      TEXT NOT NULL CHECK (approved_with IN ('passkey', 'device_key', 'chat_device')),
-    approved_by_device TEXT REFERENCES chat_devices (id), -- the person's device that signed it in; NULL for the first
+    approved_by_device TEXT REFERENCES chat_devices (id) ON DELETE SET NULL, -- the device that signed it in; NULL for the first
     revoked_at         TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_chat_devices_user ON chat_devices (user_id, added_at);
