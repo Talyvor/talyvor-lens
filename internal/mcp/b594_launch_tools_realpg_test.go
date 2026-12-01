@@ -106,8 +106,10 @@ func (w *b594World) wantUnknownTool(path, ws, key, tool string) {
 	}
 }
 
-// hiddenTools is one tool of each area the MCP server has tools for, but Rooms, which every workspace has (B68.68).
-var hiddenTools = []string{"market_search", "request_marketplace_purchase", "wallet_order", "wallet_loans", "route_model", "get_cache_stats"}
+// hiddenTools is one tool of each area the MCP server has tools for, but Rooms, which every workspace has (B68.68), and
+// the room tools that publish or use a listing, which are the marketplace's.
+var hiddenTools = []string{"market_search", "request_marketplace_purchase", "room_propose", "room_fork", "room_run", "wallet_order",
+	"wallet_loans", "route_model", "get_cache_stats"}
 
 func TestB594_ADefaultWorkspaceIsOfferedLaunchPackToolsOnly(t *testing.T) {
 	w, _, keys := newB594World(t)
@@ -139,7 +141,7 @@ func TestB594_TheMarketplaceSwitchedOnForOneWorkspaceOffersItsToolsThereOnly(t *
 		t.Fatal(err)
 	}
 	on := w.toolNames("/mcp", "ws-b594-market", keys["ws-b594-market"])
-	if !on["market_search"] || !on["request_marketplace_purchase"] {
+	if !on["market_search"] || !on["request_marketplace_purchase"] || !on["room_propose"] || !on["room_fork"] || !on["room_run"] {
 		t.Fatalf("the workspace the marketplace is on for is not offered its tools: %v", on)
 	}
 	if on["wallet_order"] || on["wallet_loans"] {

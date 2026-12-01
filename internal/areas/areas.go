@@ -122,6 +122,24 @@ var routes = []struct {
 	{"/v1/workspaces/{}/guardrails", Gateway},
 }
 
+// marketRoutes are the routes of Rooms, which every workspace has, that reach the marketplace (B68.68): publishing a
+// contribution or a fork lists it, a run uses any listing, and a prize licenses the winning contribution. They need
+// the marketplace, as its own routes do; every other room route, reads of contributions and votes included, is Rooms'.
+var marketRoutes = map[string]bool{
+	"POST /v1/rooms/{}/contributions":         true,
+	"POST /v1/rooms/{}/contributions/{}/fork": true,
+	"POST /v1/rooms/{}/runs":                  true,
+	"POST /v1/rooms/{}/prizes/{}/award":       true,
+}
+
+// OfRequest returns the area a request with this method to a chi route pattern needs, and false for none.
+func OfRequest(method, pattern string) (Area, bool) {
+	if marketRoutes[method+" "+blankParams(pattern)] {
+		return Marketplace, true
+	}
+	return Of(pattern)
+}
+
 // Of returns the area a chi route pattern belongs to, and false for a route of no area.
 func Of(pattern string) (Area, bool) {
 	p := blankParams(pattern)
