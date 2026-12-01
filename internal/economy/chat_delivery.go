@@ -512,13 +512,15 @@ func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID
 // than an hour. deleted counts the messages and Welcomes.
 func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, err error) {
 	cutoff := time.Now().Add(-ChatMessageRetention)
-	for _, q := range []string{`DELETE FROM chat_messages WHERE created_at < $1`, `DELETE FROM chat_welcomes WHERE created_at < $1`} {
-		tag, err := s.pool.Exec(ctx, q, cutoff)
-		if err != nil {
-			return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
-		}
-		deleted += tag.RowsAffected()
+	tag, err := s.pool.Exec(ctx, `DELETE FROM chat_messages WHERE created_at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("economy: chat delivery sweep: %w", err)
 	}
+	deleted = tag.RowsAffected()
+	if tag, err = s.pool.Exec(ctx, `DELETE FROM chat_welcomes WHERE created_at < $1`, cutoff); err != nil {
+		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
+	}
+	deleted += tag.RowsAffected()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM chat_delivery_calls WHERE minute < now() - interval '1 hour'`); err != nil {
 		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
 	}
