@@ -1907,6 +1907,7 @@ func run() error {
 	// B45.28: the owner's approvals as AP2 v0.2 mandates, and agents' approval evidence, signed with a key derived from it too.
 	mandateSigner := ap2.NewSigner(kyaKey.Derive("talyvor/ap2/mandates/v1").Seed(), cfg.PublicURL)
 	dualToken.SetMandateSigner(mandateSigner)
+	dualToken.SetServiceDoors(partners.NewServiceDoors(cfg.DuffelAccessToken, cfg.TicketmasterAPIKey)) // B69.2
 	// B45.24: outside agents' signatures — Web Bot Auth, and Talyvor's own profile on money endpoints.
 	agentSigStore := agentsig.Store{Pool: pool}
 	lensPublicURL, _ := url.Parse(cfg.PublicURL) // config.Load already refused a malformed one

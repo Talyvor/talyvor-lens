@@ -660,6 +660,11 @@ type Config struct {
 	TwilioAPIKeySID           string
 	TwilioAPIKeySecret        string
 	TwilioMessagingServiceSID string
+	// DuffelAccessToken and TicketmasterAPIKey open the flight and event search doors (env: LENS_DUFFEL_ACCESS_TOKEN,
+	// LENS_TICKETMASTER_API_KEY, B69.2): each set, its service is searched through its official API; empty, it answers
+	// "Not yet". Never logged.
+	DuffelAccessToken  string
+	TicketmasterAPIKey string
 	// ScreeningFuzzyThreshold is how similar each word of the shorter of a listed name and a payee's or payment's name
 	// must be to a word of the longer for it to be held for an operator (B30.6, word by word since B30.152), above 0 and at most 1. Env:
 	// LENS_SCREENING_FUZZY_THRESHOLD, which Nicolai sets; until he does, 0.89, screening.DefaultFuzzyThreshold, which
@@ -2208,6 +2213,7 @@ func Load() (*Config, error) {
 	c.CompaniesHouseAPIKey = os.Getenv("LENS_COMPANIES_HOUSE_API_KEY")
 	c.TwilioAccountSID, c.TwilioAPIKeySID = os.Getenv("LENS_TWILIO_ACCOUNT_SID"), os.Getenv("LENS_TWILIO_API_KEY_SID")
 	c.TwilioAPIKeySecret, c.TwilioMessagingServiceSID = os.Getenv("LENS_TWILIO_API_KEY_SECRET"), os.Getenv("LENS_TWILIO_MESSAGING_SERVICE_SID")
+	c.DuffelAccessToken, c.TicketmasterAPIKey = os.Getenv("LENS_DUFFEL_ACCESS_TOKEN"), os.Getenv("LENS_TICKETMASTER_API_KEY")
 	// B30.6 — the similarity to a listed name at which a payee or payment is held. A malformed value is refused.
 	c.ScreeningFuzzyThreshold = 0.89
 	if v := os.Getenv("LENS_SCREENING_FUZZY_THRESHOLD"); v != "" {
