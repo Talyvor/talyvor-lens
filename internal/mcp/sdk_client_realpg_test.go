@@ -92,7 +92,7 @@ func TestOfficialTypeScriptSDKClient(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &got); err != nil {
 		t.Fatalf("the SDK client printed %q: %v", out, err)
 	}
-	want := len(offered(srv.tools(), map[areas.Area]bool{})) // B59.4: the buyer's workspace has no areas
+	want := len(offered(srv.tools(), map[areas.Area]bool{areas.Rooms: true})) // B59.4: the buyer's workspace has only Rooms, which every workspace has (B68.68)
 	if got.ProtocolVersion != handshakeVersions[0] || got.SessionID == "" || got.Tools != want || got.SSETools != want {
 		t.Errorf("SDK client saw version %q, session %q, %d tools (SSE %d), want %s, a session and %d", got.ProtocolVersion,
 			got.SessionID, got.Tools, got.SSETools, handshakeVersions[0], want)

@@ -45,6 +45,21 @@ const (
 var All = []Area{Marketplace, Rooms, Chat, Track, Docs, Code, Edge, Desktop, Scan, Counter, Trading, Credit,
 	Interest, PredictionMarkets, Gateway}
 
+// Everyone is the areas every workspace has without the operator's switch. Rooms came back with Talyvor Chat (Nick,
+// 29 Nov 2026; B68.68): a Room's tasks, wallet and board are on for every workspace, and its messages stay off until
+// encrypted groups (B68.12). An area here is always listed and its routes always pass; the operator cannot switch it
+// off.
+var Everyone = []Area{Rooms}
+
+func forEveryone(a Area) bool {
+	for _, e := range Everyone {
+		if e == a {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrUnknown is a name that is not an area.
 var ErrUnknown = errors.New("areas: unknown area")
 
@@ -150,7 +165,7 @@ type Store struct{ pool *pgxpool.Pool }
 // NewStore returns a Store over pool.
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-// List returns the areas the workspace has, in All's order; none for a workspace the operator never switched on.
+// List returns the areas the workspace has, in All's order: Everyone's, and those the operator switched on for it.
 func (s *Store) List(ctx context.Context, workspaceID string) ([]Area, error) {
 	rows, err := s.pool.Query(ctx, `SELECT area FROM workspace_areas WHERE workspace_id = $1`, workspaceID)
 	if err != nil {
@@ -164,9 +179,11 @@ func (s *Store) List(ctx context.Context, workspaceID string) ([]Area, error) {
 	for i, a := range All {
 		rank[a] = i
 	}
-	out := make([]Area, 0, len(on))
+	out := append(make([]Area, 0, len(on)+len(Everyone)), Everyone...)
 	for _, a := range on {
-		out = append(out, Area(a))
+		if !forEveryone(Area(a)) {
+			out = append(out, Area(a))
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return rank[out[i]] < rank[out[j]] })
 	return out, nil
@@ -174,6 +191,9 @@ func (s *Store) List(ctx context.Context, workspaceID string) ([]Area, error) {
 
 // Has reports whether the workspace has the area.
 func (s *Store) Has(ctx context.Context, workspaceID string, a Area) (bool, error) {
+	if forEveryone(a) {
+		return true, nil
+	}
 	var has bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_areas WHERE workspace_id = $1 AND area = $2)`,
 		workspaceID, string(a)).Scan(&has)
@@ -191,6 +211,9 @@ func (s *Store) Switch(ctx context.Context, workspaceID string, a Area, on bool,
 	}
 	if _, err := Parse(string(a)); err != nil {
 		return err
+	}
+	if !on && forEveryone(a) {
+		return fmt.Errorf("%w: %s is on for every workspace", operatoraudit.ErrInvalid, a)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
