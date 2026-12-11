@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -25,6 +26,20 @@ import (
 //	                                             it; any other 403. No such media, a wrong token or past 30 days 404
 //
 // Past the device's rate limit 429. Logs count only: never a ciphertext, an id or who sent what to whom.
+
+// chatMediaMaxDuration bounds one upload or fetch. 100 MB over a phone's network outlives the server's 30 s read and
+// write timeouts and the router's 60 s one, so each call lifts them to this, as a streamed answer does (B28.79).
+const chatMediaMaxDuration = 10 * time.Minute
+
+// chatMediaContext lifts the connection's deadlines for one upload or fetch and answers its context: the request's,
+// without the router's 60 s deadline, ending at chatMediaMaxDuration.
+func chatMediaContext(w http.ResponseWriter, req *http.Request) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(chatMediaMaxDuration)
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+	return context.WithDeadline(context.WithoutCancel(req.Context()), deadline)
+}
 
 type chatMediaBank interface {
 	UploadChatMedia(ctx context.Context, userID, deviceID string, body io.Reader, declared int64) (economy.ChatMediaUploaded, error)
@@ -52,7 +67,9 @@ func mountChatMediaRoutes(r chi.Router, bank chatMediaBank) {
 			writeJSONErr(w, http.StatusBadRequest, "upload with ?device_id= and the ciphertext as the body")
 			return
 		}
-		up, err := bank.UploadChatMedia(req.Context(), user, device, http.MaxBytesReader(w, req.Body, economy.ChatMediaMaxBytes), req.ContentLength)
+		ctx, cancel := chatMediaContext(w, req)
+		defer cancel()
+		up, err := bank.UploadChatMedia(ctx, user, device, http.MaxBytesReader(w, req.Body, economy.ChatMediaMaxBytes), req.ContentLength)
 		if err != nil {
 			slog.Info("chat media: upload refused", "status", "refused")
 			writeChatMediaErr(w, err)
@@ -67,8 +84,10 @@ func mountChatMediaRoutes(r chi.Router, bank chatMediaBank) {
 			writeJSONErr(w, http.StatusBadRequest, "fetch with ?device_id= and the media's token in the Chat-Media-Token header")
 			return
 		}
+		ctx, cancel := chatMediaContext(w, req)
+		defer cancel()
 		started := false
-		err := bank.FetchChatMedia(req.Context(), user, device, chi.URLParam(req, "mediaID"), token, func(bytes int64) io.Writer {
+		err := bank.FetchChatMedia(ctx, user, device, chi.URLParam(req, "mediaID"), token, func(bytes int64) io.Writer {
 			started = true
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Length", strconv.FormatInt(bytes, 10))

@@ -183,6 +183,7 @@ func GzipMiddleware(next http.Handler) http.Handler {
 			strings.HasPrefix(r.URL.Path, "/oai/") ||
 			strings.HasPrefix(r.URL.Path, "/anthropic/") ||
 			strings.HasPrefix(r.URL.Path, "/mcp") ||
+			strings.HasPrefix(r.URL.Path, "/v1/chat/media/") || // B68.24: up to 100 MB of ciphertext, streamed, which gzip cannot shrink
 			(strings.HasPrefix(r.URL.Path, "/v1/rooms/") && strings.HasSuffix(r.URL.Path, "/events")) { // B32.30
 			next.ServeHTTP(w, r)
 			return

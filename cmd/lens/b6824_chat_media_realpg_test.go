@@ -162,7 +162,8 @@ func TestB6824_ExpiryDeletesMediaAfter30Days(t *testing.T) {
 }
 
 // B68.24 — an upload past 100 MB is 413, whether it says so or streams past it, and leaves nothing; one that would
-// take the person past their storage is 409 and one that fits exactly is taken; a device past its calls waits.
+// take the person past their storage, uploads under way included, is 409 and one that fits exactly is taken; a
+// device past its calls waits.
 func TestB6824_TheSizeAndStorageLimits(t *testing.T) {
 	c := newB6824Chat(t, "ws-b6824-limits")
 	a := c.adaDevices(1)[0]
@@ -194,6 +195,17 @@ func TestB6824_TheSizeAndStorageLimits(t *testing.T) {
 	}
 	if code, _ := c.upload(b6822Ada, a, b6824Bytes(t, 11)); code != http.StatusConflict {
 		t.Fatalf("an upload past the person's storage = %d; want 409", code)
+	}
+	// An upload under way holds the room it reserved, until it is an hour old.
+	if _, err := c.pool.Exec(ctx, `INSERT INTO chat_media (id, device_id, token_hash, bytes) VALUES ('cmed_under_way', $1, $2, 10)`,
+		a.id, make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := c.upload(b6822Ada, a, b6824Bytes(t, 10)); code != http.StatusConflict {
+		t.Fatalf("an upload into the room another upload under way reserved = %d; want 409", code)
+	}
+	if _, err := c.pool.Exec(ctx, `UPDATE chat_media SET created_at = now() - interval '61 minutes' WHERE id = 'cmed_under_way'`); err != nil {
+		t.Fatal(err)
 	}
 	if code, up := c.upload(b6822Ada, a, b6824Bytes(t, 10)); code != http.StatusCreated || up.Bytes != 10 {
 		t.Fatalf("an upload that fills the storage exactly = %d %+v; want 201", code, up)

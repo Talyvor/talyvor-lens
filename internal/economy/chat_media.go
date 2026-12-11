@@ -24,8 +24,8 @@ import (
 //     uploaded. A device fetches media by id and token only when it was a member of a group for a message that named
 //     it, or uploaded it; a device of a person who blocked the uploader does not (B68.23).
 //   - Media are kept ChatMediaRetention, then deleted (SweepChatDelivery).
-//   - A person keeps at most ChatMediaPerPersonBytes at once; every call counts against the device's delivery rate
-//     limit (ChatDeliveryPerMinute).
+//   - A person keeps at most ChatMediaPerPersonBytes at once, uploads under way included at the size they reserved;
+//     every call counts against the device's delivery rate limit (ChatDeliveryPerMinute).
 //
 // Logs count; they never carry a ciphertext, a group, an id or who sent what to whom.
 
@@ -58,13 +58,13 @@ type ChatMediaUploaded struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// chatMediaUsed is how many bytes of stored media userID's devices keep now.
-func chatMediaUsed(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, userID string) (int64, error) {
+// chatMediaUsed is how many bytes of media userID's devices hold now: those stored, and those under way within the
+// hour at the size they reserved.
+func chatMediaUsed(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
 	var used int64
-	err := q.QueryRow(ctx, `SELECT COALESCE(sum(m.bytes), 0) FROM chat_media m JOIN chat_devices d ON d.id = m.device_id
-		WHERE d.user_id = $1 AND m.stored AND m.created_at > $2`, userID, time.Now().Add(-ChatMediaRetention)).Scan(&used)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(m.bytes), 0) FROM chat_media m JOIN chat_devices d ON d.id = m.device_id
+		WHERE d.user_id = $1 AND m.created_at > $2 AND (m.stored OR m.created_at > $3)`,
+		userID, time.Now().Add(-ChatMediaRetention), time.Now().Add(-time.Hour)).Scan(&used)
 	if err != nil {
 		return 0, fmt.Errorf("economy: chat media: %w", err)
 	}
@@ -72,22 +72,22 @@ func chatMediaUsed(ctx context.Context, q interface {
 }
 
 // UploadChatMedia stores body, ciphertext from userID's device deviceID, and answers its id and fetch token. declared
-// is the body's length when the caller knows it (else -1), so an upload that cannot fit is refused before it is read.
-// Each chunk is written on its own as it arrives, so a slow upload holds no database connection while it waits; the
-// media is fetchable, and counts against the person's storage, only once stored.
+// is the body's length when the caller knows it (else -1): the upload reserves that much of the person's storage, or
+// ChatMediaMaxBytes when it does not say, before a byte is read. Each chunk is written on its own as it arrives, so a
+// slow upload holds no database connection while it waits; the media is fetchable once stored.
 func (s *DualTokenStore) UploadChatMedia(ctx context.Context, userID, deviceID string, body io.Reader, declared int64) (up ChatMediaUploaded, err error) {
 	if declared > ChatMediaMaxBytes {
 		return ChatMediaUploaded{}, ErrChatMediaTooLarge
 	}
+	if declared == 0 {
+		return ChatMediaUploaded{}, fmt.Errorf("%w: an upload is at least one byte", ErrChatDeliveryInvalid)
+	}
+	reserve := declared
+	if reserve < 0 {
+		reserve = ChatMediaMaxBytes
+	}
 	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
 		return ChatMediaUploaded{}, err
-	}
-	used, err := chatMediaUsed(ctx, s.pool, userID)
-	if err != nil {
-		return ChatMediaUploaded{}, err
-	}
-	if used+max(declared, 1) > ChatMediaPerPersonBytes {
-		return ChatMediaUploaded{}, ErrChatMediaStorageFull
 	}
 	id, err := randomID("cmed_")
 	if err != nil {
@@ -98,10 +98,8 @@ func (s *DualTokenStore) UploadChatMedia(ctx context.Context, userID, deviceID s
 		return ChatMediaUploaded{}, err
 	}
 	hash := sha256.Sum256(token)
-
-	// The row first, not yet stored and with a placeholder count, so its chunks can name it.
-	if _, err := s.pool.Exec(ctx, `INSERT INTO chat_media (id, device_id, token_hash, bytes) VALUES ($1, $2, $3, 1)`, id, deviceID, hash[:]); err != nil {
-		return ChatMediaUploaded{}, fmt.Errorf("economy: chat media: %w", err)
+	if err := s.reserveChatMedia(ctx, userID, deviceID, id, hash[:], reserve); err != nil {
+		return ChatMediaUploaded{}, err
 	}
 	defer func() {
 		if err != nil { // an upload that did not finish leaves nothing; the sweep takes any this misses
@@ -110,12 +108,12 @@ func (s *DualTokenStore) UploadChatMedia(ctx context.Context, userID, deviceID s
 	}()
 	var total int64
 	buf := make([]byte, chatMediaChunk)
-	limited := io.LimitReader(body, ChatMediaMaxBytes+1)
+	limited := io.LimitReader(body, reserve+1)
 	for n := 0; ; n++ {
 		read, rerr := io.ReadFull(limited, buf)
 		if read > 0 {
 			total += int64(read)
-			if total > ChatMediaMaxBytes {
+			if total > reserve {
 				return ChatMediaUploaded{}, ErrChatMediaTooLarge
 			}
 			if _, err := s.pool.Exec(ctx, `INSERT INTO chat_media_chunks (media_id, n, data) VALUES ($1, $2, $3)`, id, n, buf[:read]); err != nil {
@@ -132,29 +130,35 @@ func (s *DualTokenStore) UploadChatMedia(ctx context.Context, userID, deviceID s
 	if total == 0 {
 		return ChatMediaUploaded{}, fmt.Errorf("%w: an upload is at least one byte", ErrChatDeliveryInvalid)
 	}
-
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return ChatMediaUploaded{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	// One person's uploads are stored one at a time, so two at once cannot both fit in the room left for one.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('chat_media:' || $1, 0))`, userID); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE chat_media SET bytes = $2, stored = true WHERE id = $1`, id, total); err != nil {
 		return ChatMediaUploaded{}, fmt.Errorf("economy: chat media: %w", err)
-	}
-	if used, err = chatMediaUsed(ctx, tx, userID); err != nil {
-		return ChatMediaUploaded{}, err
-	}
-	if used+total > ChatMediaPerPersonBytes {
-		return ChatMediaUploaded{}, ErrChatMediaStorageFull
-	}
-	if _, err := tx.Exec(ctx, `UPDATE chat_media SET bytes = $2, stored = true WHERE id = $1`, id, total); err != nil {
-		return ChatMediaUploaded{}, fmt.Errorf("economy: chat media: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return ChatMediaUploaded{}, err
 	}
 	return ChatMediaUploaded{ID: id, Token: b64url.EncodeToString(token), Bytes: total}, nil
+}
+
+// reserveChatMedia records the upload id under way, holding reserve bytes of userID's storage, or answers
+// ErrChatMediaStorageFull. One person's reservations are made one at a time, so two at once cannot both take the room
+// left for one.
+func (s *DualTokenStore) reserveChatMedia(ctx context.Context, userID, deviceID, id string, tokenHash []byte, reserve int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('chat_media:' || $1, 0))`, userID); err != nil {
+		return fmt.Errorf("economy: chat media: %w", err)
+	}
+	used, err := chatMediaUsed(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if used+reserve > ChatMediaPerPersonBytes {
+		return ErrChatMediaStorageFull
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO chat_media (id, device_id, token_hash, bytes) VALUES ($1, $2, $3, $4)`, id, deviceID, tokenHash, reserve); err != nil {
+		return fmt.Errorf("economy: chat media: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
 // nameChatMedia records, inside PostChatMessage's tx, that the application message seq in groupID names media: each
