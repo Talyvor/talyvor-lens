@@ -51,6 +51,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"read_owner_messages":     {"Your owner's messages", reads},
 	"message_owner":           {"Write to your owner", moves},
 	"service_suggest_connect": {"Show a service to connect", moves},
+	"service_search":          {"Search a service", reads},
 
 	"wallet_send":            {"Send credits or USDC", moves},
 	"wallet_request":         {"Request credits or USDC", moves},

@@ -263,6 +263,13 @@ var credentialExemptions = map[string]string{
 		"like LENS_PASSCODE_SECRET and for the same reason: an environment: entry would arrive as \"\" and override the " +
 		"lens.env value, so no code would be texted and the Sandbox sender would show it on the screen.",
 
+	"LENS_DUFFEL_ACCESS_TOKEN": "B69.2's Duffel access token reaches the process through env_file: lens.env, like " +
+		"LENS_TWILIO_API_KEY_SECRET and for the same reason: an environment: entry would arrive as \"\" and override the " +
+		"lens.env value, so flight search would answer \"Not yet\".",
+
+	"LENS_TICKETMASTER_API_KEY": "B69.2's Ticketmaster API key reaches the process through env_file: lens.env, with " +
+		"LENS_DUFFEL_ACCESS_TOKEN and for the same reason.",
+
 	"LENS_MONEY_SANDBOX_WEBHOOK_SECRET": "B46.3's money-layer sandbox webhook secret reaches the process through " +
 		"env_file: lens.env, like LENS_STRIPE_ISSUING_WEBHOOK_SECRET and for the same reason: an environment: entry " +
 		"would arrive as \"\" and override the lens.env value, so the sandbox would take no webhook.",
