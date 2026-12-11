@@ -176,7 +176,7 @@ func (s *DualTokenStore) recordSearchOptions(ctx context.Context, workspaceID, a
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO service_search_options (workspace_id, agent_id, provider_id, ref, option) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (workspace_id, agent_id, provider_id, ref) DO UPDATE SET option = EXCLUDED.option, searched_at = now()`,
-			workspaceID, agentID, providerID, o.Ref, raw); err != nil {
+			workspaceID, agentID, providerID, o.Ref, string(raw)); err != nil {
 			return fmt.Errorf("economy: keep the search's options: %w", err)
 		}
 	}
