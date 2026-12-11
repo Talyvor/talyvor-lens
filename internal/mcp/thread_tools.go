@@ -30,13 +30,23 @@ type ThreadBank interface {
 	SuggestServiceConnect(ctx context.Context, workspaceID, agentID, providerID string) (economy.ServiceSuggestion, error)
 	// B69.2: service_search searches a service the agent holds the search ability at.
 	SearchService(ctx context.Context, workspaceID, agentID, providerID string, q partners.ServiceQuery) (economy.ServiceSearchResult, error)
+	// B69.3: plan_create, plan_add_option and plan_get make and read the agent's own plans.
+	CreatePlan(ctx context.Context, workspaceID, agentID, title string, people int) (economy.Plan, error)
+	AddPlanOption(ctx context.Context, workspaceID, agentID, planID, providerID, ref, state string) (economy.Plan, economy.PlanItem, error)
+	Plans(ctx context.Context, workspaceID, agentID string) ([]economy.Plan, error)
+	GetPlan(ctx context.Context, workspaceID, planID string) (economy.Plan, error)
 }
 
 // SetThreads enables the thread tools; they need the agent tools too (SetAgentBank).
 func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
 func isThreadTool(name string) bool {
-	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search"
+	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
+		isPlanTool(name)
+}
+
+func isPlanTool(name string) bool {
+	return name == "plan_create" || name == "plan_add_option" || name == "plan_get"
 }
 
 func threadToolDefinitions() []map[string]any {
@@ -85,6 +95,35 @@ func threadToolDefinitions() []map[string]any {
 				"currency":  map[string]any{"type": "string", "enum": []string{"GBP", "EUR", "USD"}, "description": "the currency to price in, where the service can"},
 			}, "required": []string{"service"}},
 		},
+		{
+			"name": "plan_create",
+			"description": "Make a plan for your owner, such as a weekend away: a title and how many people it is for. Add options to it " +
+				"with plan_add_option. Your owner sees it in your chat with them, with its total and the price for each person. No money moves.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"title":  map[string]any{"type": "string", "description": "the plan's name, at most 120 characters"},
+				"people": map[string]any{"type": "integer", "minimum": 1, "maximum": economy.PlanPeopleMax, "description": "how many people it is for; default 1"},
+			}, "required": []string{"title"}},
+		},
+		{
+			"name": "plan_add_option",
+			"description": "Add to one of your plans an option your own service_search answered, by its service and reference. The item is " +
+				"what the service quoted: its price, its cancellation terms and how long the price holds. Add it as an option, or chosen " +
+				"when it is the one you propose; your owner can change that. A reference your own search did not answer is refused.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"plan":    map[string]any{"type": "string", "description": "the plan's id, from plan_create or plan_get"},
+				"service": map[string]any{"type": "string", "description": "the service's id on Talyvor's list"},
+				"ref":     map[string]any{"type": "string", "description": "the option's reference, as service_search answered it"},
+				"state":   map[string]any{"type": "string", "enum": []string{economy.PlanItemOption, economy.PlanItemChosen}, "description": "option (the default) or chosen"},
+			}, "required": []string{"plan", "service", "ref"}},
+		},
+		{
+			"name": "plan_get",
+			"description": "Read one of your plans, with its items by day, its total and the price for each person, or all your plans when " +
+				"you name none.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"plan": map[string]any{"type": "string", "description": "the plan's id; absent: all your plans"},
+			}},
+		},
 	}
 }
 
@@ -97,6 +136,10 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		Limit   int    `json:"limit"`
 		Body    string `json:"body"`
 		Service string `json:"service"`
+		Title   string `json:"title"`
+		Plan    string `json:"plan"`
+		Ref     string `json:"ref"`
+		State   string `json:"state"`
 		partners.ServiceQuery
 	}
 	if len(raw) > 0 {
@@ -111,6 +154,9 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 			}
 		}
 		return err
+	}
+	if isPlanTool(name) {
+		return s.runPlanTool(ctx, name, workspaceID, agentID, args.Title, args.People, args.Plan, args.Service, args.Ref, args.State)
 	}
 	if name == "service_search" {
 		out, err := s.threads.SearchService(ctx, workspaceID, agentID, args.Service, args.ServiceQuery)
@@ -159,6 +205,49 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		return nil, refused(err)
 	}
 	return m, nil
+}
+
+// runPlanTool runs plan_create, plan_add_option or plan_get for agentID: only its own plans, and only options its own
+// search answered.
+func (s *Server) runPlanTool(ctx context.Context, name, workspaceID, agentID, title string, people int, planID, service, ref, state string) (any, error) {
+	refused := func(err error) error {
+		for _, e := range []error{economy.ErrPlan, economy.ErrPlanNotFound, economy.ErrPlanNotYours, economy.ErrPlanOption,
+			economy.ErrPlanClosed, economy.ErrAgentNotFound} {
+			if errors.Is(err, e) {
+				return &toolRefusal{err.Error()}
+			}
+		}
+		return err
+	}
+	switch name {
+	case "plan_create":
+		p, err := s.threads.CreatePlan(ctx, workspaceID, agentID, title, people)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return p, nil
+	case "plan_add_option":
+		p, it, err := s.threads.AddPlanOption(ctx, workspaceID, agentID, planID, service, ref, state)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return map[string]any{"item": it, "plan": p}, nil
+	}
+	if planID == "" {
+		plans, err := s.threads.Plans(ctx, workspaceID, agentID)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return map[string]any{"plans": plans}, nil
+	}
+	p, err := s.threads.GetPlan(ctx, workspaceID, planID)
+	if err == nil && p.AgentID != agentID {
+		err = economy.ErrPlanNotYours
+	}
+	if err != nil {
+		return nil, refused(err)
+	}
+	return p, nil
 }
 
 // loggedArguments is what agent_tool_calls keeps of a call's arguments: a message's length, never its text.
