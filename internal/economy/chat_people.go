@@ -22,11 +22,12 @@ import (
 // A person (the user their session names) takes a handle — 3 to 30 letters a to z, digits, dots and underscores,
 // unique, refused when it reads like one already held or is kept for Talyvor, changed at most once a month — and the
 // name others see. Someone finds them by the exact handle (which their code carries, B68.32), or by one phone number
-// at a time, compared by its SHA-256, and is answered only that name, the handle and "Identity checked": never an
+// at a time, compared by its SHA-256, when they said yes to being found by it (B61.32), and is answered only that name, the handle and "Identity checked": never an
 // email, a phone number, an account, a balance or an agent. Only a person whose identity check stands (today's rule
 // for who uses Talyvor: a checked adult) is found, and every find counts against the caller's limit an hour.
 //
-// Contacts are asked, then accepted or declined; asking someone who asked you accepts. A block, either way, ends the
+// Contacts are asked, by a person whose identity check stands, then accepted or declined; asking someone who asked you
+// accepts. A block, either way, ends the
 // pair's contact, hides each from the other's search and refuses a new ask; what the blocked person sends in a chat no
 // longer reaches the one who blocked them (FetchChatMessages). mayChat — whose devices a person may claim and add to a
 // chat — is their own, and an accepted contact with no block either way.
@@ -40,6 +41,8 @@ var (
 	ErrChatHandleTooSoon = errors.New("economy: a handle is changed at most once a month")
 	// ErrChatProfileNeeded is a person with no handle yet doing what needs one.
 	ErrChatProfileNeeded = errors.New("economy: take a handle first")
+	// ErrChatIdentityNeeded is a person whose identity check has not passed asking someone to be their contact.
+	ErrChatIdentityNeeded = errors.New("economy: confirm who you are before you ask someone to be your contact")
 	// ErrChatContactNotFound is no request from that person waiting for the caller's answer.
 	ErrChatContactNotFound = errors.New("economy: no request from that person is waiting for you")
 	// ErrChatFindBusy is a person who looked up as many people as they may this hour.
@@ -364,14 +367,16 @@ func (s *DualTokenStore) FindChatPeople(ctx context.Context, workspaceID, caller
 		if err != nil || len(digest) != sha256.Size {
 			return nil, ErrChatFindQuery
 		}
+		// Only a person who said yes to being found by their number (B61.32's switch, people_found.by_phone).
 		var stored string
-		err = s.pool.QueryRow(ctx, `SELECT identity FROM people WHERE sha256(phone::bytea) = $1 AND deleted_at IS NULL`, digest).Scan(&stored)
+		err = s.pool.QueryRow(ctx, `SELECT pe.identity FROM people pe JOIN people_found f ON f.person_id = pe.id
+			WHERE sha256(pe.phone::bytea) = $1 AND f.by_phone AND pe.deleted_at IS NULL`, digest).Scan(&stored)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("economy: chat people: %w", err)
 		}
 		if stored != "" {
 			identity := workspace.IdentityFromStored(stored)
-			rows, err := s.pool.Query(ctx, `SELECT $1::text UNION SELECT workspace_id FROM person_accounts WHERE person_key = $2`,
+			rows, err := s.pool.Query(ctx, `SELECT $1::text UNION ALL (SELECT workspace_id FROM person_accounts WHERE person_key = $2 ORDER BY opened_at)`,
 				workspace.FirstAccountID(identity), workspace.PersonKey(identity))
 			if err != nil {
 				return nil, fmt.Errorf("economy: chat people: %w", err)
@@ -382,23 +387,20 @@ func (s *DualTokenStore) FindChatPeople(ctx context.Context, workspaceID, caller
 			}
 		}
 	}
+	// users is the person's accounts, the first first; one profile is answered, so a number never links them.
 	found, err := chatPeople(ctx, s.pool, `SELECT `+chatProfileColumns+` FROM chat_profiles p
 		WHERE p.user_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM chat_blocks b
 			WHERE (b.blocker_id = p.user_id AND b.blocked_id = $2) OR (b.blocker_id = $2 AND b.blocked_id = p.user_id))
-		ORDER BY p.created_at, p.id`, users, caller)
+		ORDER BY array_position($1, p.user_id), p.id`, users, caller)
 	if err != nil {
 		return nil, err
 	}
-	out := found[:0]
 	for _, p := range found {
 		if p.IdentityChecked {
-			out = append(out, p)
+			return []ChatPerson{p}, nil
 		}
 	}
-	if len(out) == 0 {
-		return nil, ErrChatPersonNotFound
-	}
-	return out, nil
+	return nil, ErrChatPersonNotFound
 }
 
 // chatPersonFor resolves the person id ref for caller to their user: someone with a handle and a standing identity
@@ -432,8 +434,10 @@ func lockChatPair(ctx context.Context, tx pgx.Tx, a, b string) error {
 // AskChatContact asks the person ref to be caller's contact, or accepts when they asked caller first; it answers where
 // the pair stands as caller may see it: "asked" or "accepted".
 func (s *DualTokenStore) AskChatContact(ctx context.Context, workspaceID, caller, ref string) (string, error) {
-	if _, err := s.ChatProfile(ctx, caller); err != nil {
+	if me, err := s.ChatProfile(ctx, caller); err != nil {
 		return "", err
+	} else if !me.IdentityChecked {
+		return "", ErrChatIdentityNeeded
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

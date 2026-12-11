@@ -19,10 +19,11 @@ CREATE TABLE IF NOT EXISTS chat_profiles (
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- One row a pair of people: who asked whom, and where it stands. workspace_id is the asker's.
+-- One row a pair of people: who asked whom, and where it stands. workspace_id is the asker's. Both hold a handle, so
+-- either one's profile going takes the row with it.
 CREATE TABLE IF NOT EXISTS chat_contacts (
-    asker_id     TEXT NOT NULL CHECK (asker_id <> ''),
-    asked_id     TEXT NOT NULL CHECK (asked_id <> ''),
+    asker_id     TEXT NOT NULL REFERENCES chat_profiles (user_id) ON DELETE CASCADE,
+    asked_id     TEXT NOT NULL REFERENCES chat_profiles (user_id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
     status       TEXT NOT NULL CHECK (status IN ('asked', 'accepted', 'declined')),
     asked_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -33,10 +34,10 @@ CREATE TABLE IF NOT EXISTS chat_contacts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_contacts_pair ON chat_contacts (LEAST(asker_id, asked_id), GREATEST(asker_id, asked_id));
 CREATE INDEX IF NOT EXISTS idx_chat_contacts_asked ON chat_contacts (asked_id);
 
--- Who blocked whom. workspace_id is the blocker's.
+-- Who blocked whom. workspace_id is the blocker's; the blocked person's profile going takes the row with it.
 CREATE TABLE IF NOT EXISTS chat_blocks (
     blocker_id   TEXT NOT NULL CHECK (blocker_id <> ''),
-    blocked_id   TEXT NOT NULL CHECK (blocked_id <> ''),
+    blocked_id   TEXT NOT NULL REFERENCES chat_profiles (user_id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
     blocked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (blocker_id, blocked_id),

@@ -19,12 +19,14 @@ import (
 //	GET    /v1/chat/me                        my handle, my name, "Identity checked" and when the handle may change
 //	PUT    /v1/chat/me                        {"handle", "name"}: take a handle (both needed the first time) or change
 //	                                          them; a handle changes at most once a month (409)
-//	POST   /v1/chat/people/find               {"handle"} exact, or one phone number: {"phone_sha256"} (hex SHA-256 of
-//	                                          its E.164 form) or {"phone"}, hashed at once. Answers {"people": […]},
+//	POST   /v1/chat/people/find               {"handle"} exact, or one phone number its holder lets be found by:
+//	                                          {"phone_sha256"} (hex SHA-256 of its E.164 form) or {"phone"}, hashed
+//	                                          at once. Answers {"people": [one]},
 //	                                          each only id, name, handle and identity_checked; nobody is 404, limited
 //	                                          an hour per person (429)
 //	GET    /v1/chat/contacts                  contacts, asks waiting for me, asks I made, people I blocked
-//	POST   /v1/chat/contacts                  {"person"}: ask them, or accept when they asked first
+//	POST   /v1/chat/contacts                  {"person"}: ask them, or accept when they asked first; the asker's
+//	                                          identity check must stand (403)
 //	POST   /v1/chat/contacts/{personID}/accept
 //	POST   /v1/chat/contacts/{personID}/decline
 //	POST   /v1/chat/blocks                    {"person"}: block them; ends the contact either way
@@ -49,6 +51,8 @@ func writeChatPeopleErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, economy.ErrChatPersonNotFound), errors.Is(err, economy.ErrChatContactNotFound), errors.Is(err, economy.ErrChatProfileNeeded):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, economy.ErrChatIdentityNeeded):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatHandleTaken), errors.Is(err, economy.ErrChatHandleTooSoon):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrChatFindBusy):

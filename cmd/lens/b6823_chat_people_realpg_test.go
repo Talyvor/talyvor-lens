@@ -81,6 +81,16 @@ func (c *b6823People) find(user, body string) (int, []string) {
 	return code, ids
 }
 
+// findableByPhone has Bob say yes to being found by his number (B61.32).
+func (c *b6823People) findableByPhone() {
+	c.t.Helper()
+	identity := "test|" + c.ws + "-bob"
+	if _, err := c.pool.Exec(context.Background(), `INSERT INTO people_found (person_id, person_key, first_workspace_id, by_phone)
+		VALUES ($1, $2, $3, true)`, "person-"+c.ws+"-bob", workspace.PersonKey(identity), workspace.FirstAccountID(identity)); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
 func (c *b6823People) id(user string) string {
 	c.t.Helper()
 	code, out := c.call(user, http.MethodGet, "/v1/chat/me", "")
@@ -122,6 +132,10 @@ func TestB6823_FindByHandleAndPhoneNothingPrivateAnUncheckedAccountNotFoundRateL
 		}
 	}
 
+	if code, ids := c.find(c.ada, `{"phone":"`+b6823BobPhone+`"}`); code != http.StatusNotFound || len(ids) != 0 {
+		t.Fatalf("find by the number of someone who has not said yes to being found by it = %d %v; want 404", code, ids)
+	}
+	c.findableByPhone()
 	sum := sha256.Sum256([]byte(b6823BobPhone))
 	for _, q := range []string{`{"phone":"+44 7700 900123"}`, `{"phone_sha256":"` + hex.EncodeToString(sum[:]) + `"}`} {
 		if code, ids := c.find(c.ada, q); code != http.StatusOK || len(ids) != 1 || ids[0] != bobID {
@@ -139,11 +153,9 @@ func TestB6823_FindByHandleAndPhoneNothingPrivateAnUncheckedAccountNotFoundRateL
 		t.Fatalf("a second handle within the month = %d %v; want 409", code, out)
 	}
 
-	// Four finds made: the limit is six an hour.
-	for i := 5; i <= 6; i++ {
-		if code, _ := c.find(c.ada, `{"handle":"nobody_here"}`); code != http.StatusNotFound {
-			t.Fatalf("find %d = %d; want 404 under the limit", i, code)
-		}
+	// Five finds made: the limit is six an hour.
+	if code, _ := c.find(c.ada, `{"handle":"nobody_here"}`); code != http.StatusNotFound {
+		t.Fatalf("the sixth find = %d; want 404 under the limit", code)
 	}
 	if code, ids := c.find(c.ada, `{"handle":"bob.j"}`); code != http.StatusTooManyRequests || len(ids) != 0 {
 		t.Fatalf("the seventh find in the hour = %d %v; want 429", code, ids)
@@ -173,6 +185,10 @@ func (c *b6823People) fetchAs(user string, d *b6821Device, after int) (int, []in
 func TestB6823_ContactsOpenTheKeyDirectoryABlockHidesBothAndStopsDelivery(t *testing.T) {
 	c := newB6823People(t, "ws-b6823-block")
 	adaID, bobID := c.id(c.ada), c.id(c.bob)
+	c.findableByPhone()
+	if code, out := c.call(c.carol, http.MethodPost, "/v1/chat/contacts", `{"person":"`+bobID+`"}`); code != http.StatusForbidden {
+		t.Fatalf("Carol, unchecked, asks Bob = %d %v; want 403", code, out)
+	}
 	adaDev, bobDev := newB6821Device(c.ada), newB6821Device(c.bob)
 	c.firstDevice(c.ada, adaDev)
 	c.firstDevice(c.bob, bobDev)
