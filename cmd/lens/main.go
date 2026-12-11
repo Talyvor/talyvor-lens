@@ -5241,6 +5241,7 @@ func run() error {
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatDeliveryRoutes(authed, dualToken)                                      // B68.22: the delivery service for encrypted chats
+		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace

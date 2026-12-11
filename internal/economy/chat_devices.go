@@ -451,10 +451,6 @@ func (s *DualTokenStore) UploadChatKeyPackages(ctx context.Context, userID, devi
 	return held + len(packages), tx.Commit(ctx)
 }
 
-// mayChat reports whether caller may read target's devices and claim their key packages. A person may always reach
-// their own devices (to add them to their chats); B68.23 adds contacts and B68.32 someone who shared their code.
-func mayChat(caller, target string) bool { return caller != "" && caller == target }
-
 // countDirectoryRead counts one read of the directory by userID, and is ErrChatDirectoryBusy once userID made
 // ChatDirectoryPerMinute in the last minute. Counted in the database under a per-person lock, so it holds across
 // replicas, and committed whatever the read then answers.
@@ -486,15 +482,20 @@ func (s *DualTokenStore) countDirectoryRead(ctx context.Context, workspaceID, us
 
 // ChatDirectory reads target's live devices and their list's version for caller, signed in to workspaceID; with claim,
 // one key package per device too: a one-time package no other claim has had, else the device's last-resort one. Only
-// for a person caller may chat with (ErrChatPersonNotFound otherwise, as for nobody), and rate limited per caller.
-func (s *DualTokenStore) ChatDirectory(ctx context.Context, workspaceID, caller, target string, claim bool) (ChatDirectoryEntry, error) {
+// for a person caller may chat with (mayChat; ErrChatPersonNotFound otherwise, as for nobody), and rate limited per
+// caller. ref names the person by their id (cp_…, B68.23), or caller by their own user id.
+func (s *DualTokenStore) ChatDirectory(ctx context.Context, workspaceID, caller, ref string, claim bool) (ChatDirectoryEntry, error) {
 	if err := s.countDirectoryRead(ctx, workspaceID, caller); err != nil {
 		return ChatDirectoryEntry{}, err
 	}
-	if !mayChat(caller, target) {
-		return ChatDirectoryEntry{}, ErrChatPersonNotFound
+	target, err := chatTargetUser(ctx, s.pool, ref)
+	if err != nil {
+		return ChatDirectoryEntry{}, err
 	}
-	out := ChatDirectoryEntry{UserID: target, Devices: []ChatPeerDevice{}}
+	if ok, err := mayChat(ctx, s.pool, caller, target); err != nil || !ok {
+		return ChatDirectoryEntry{}, errors.Join(err, ErrChatPersonNotFound)
+	}
+	out := ChatDirectoryEntry{UserID: ref, Devices: []ChatPeerDevice{}}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return out, err
