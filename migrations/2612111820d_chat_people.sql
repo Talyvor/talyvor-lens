@@ -34,10 +34,11 @@ CREATE TABLE IF NOT EXISTS chat_contacts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_contacts_pair ON chat_contacts (LEAST(asker_id, asked_id), GREATEST(asker_id, asked_id));
 CREATE INDEX IF NOT EXISTS idx_chat_contacts_asked ON chat_contacts (asked_id);
 
--- Who blocked whom. workspace_id is the blocker's; the blocked person's profile going takes the row with it.
+-- Who blocked whom: the blocker's, kept under their workspace and gone with it. Not tied to the blocked person's
+-- profile, so a block outlasts their leaving and holds if the same person comes back under the same account.
 CREATE TABLE IF NOT EXISTS chat_blocks (
     blocker_id   TEXT NOT NULL CHECK (blocker_id <> ''),
-    blocked_id   TEXT NOT NULL REFERENCES chat_profiles (user_id) ON DELETE CASCADE,
+    blocked_id   TEXT NOT NULL CHECK (blocked_id <> ''),
     workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
     blocked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (blocker_id, blocked_id),
