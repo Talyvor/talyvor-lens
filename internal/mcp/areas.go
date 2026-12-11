@@ -23,9 +23,12 @@ type AreaReader interface {
 func (s *Server) SetAreas(a AreaReader) { s.areas = a }
 
 // toolAreas are the tools of an area that are not named for it; market_ and room_ tools are the marketplace's
-// and Rooms'.
+// and Rooms'. A room tool that publishes or uses a listing is the marketplace's (B68.68).
 var toolAreas = map[string]areas.Area{
 	"request_marketplace_purchase": areas.Marketplace,
+	"room_propose":                 areas.Marketplace,
+	"room_fork":                    areas.Marketplace,
+	"room_run":                     areas.Marketplace,
 
 	"wallet_quotes":         areas.Trading,
 	"wallet_portfolio_open": areas.Trading,
@@ -49,14 +52,16 @@ var toolAreas = map[string]areas.Area{
 
 // toolArea returns the area a tool belongs to, and false for a launch-pack tool.
 func toolArea(name string) (areas.Area, bool) {
+	if a, ok := toolAreas[name]; ok {
+		return a, true
+	}
 	switch {
 	case isMarketTool(name):
 		return areas.Marketplace, true
 	case isRoomTool(name):
 		return areas.Rooms, true
 	}
-	a, ok := toolAreas[name]
-	return a, ok
+	return "", false
 }
 
 // openAreas returns the areas whose tools the caller is offered.

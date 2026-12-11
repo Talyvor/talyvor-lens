@@ -62,7 +62,7 @@ func areasDB(t *testing.T) *pgxpool.Pool {
 // B59.1 — every area is off for a workspace until the operator switches it on: one route of each area with routes
 // in Lens answers 404 for a default workspace, the same as a route that is not there; once the operator switches
 // the marketplace on for one workspace its route answers for that workspace only; a customer's admin key cannot
-// switch it; launch-pack routes are untouched.
+// switch it; launch-pack routes are untouched. Rooms are on for every workspace (B68.68), listed without a switch.
 func TestAreas_AHiddenAreaAnswers404UntilTheOperatorSwitchesItOn(t *testing.T) {
 	pool := areasDB(t)
 	store := areas.NewStore(pool)
@@ -71,7 +71,6 @@ func TestAreas_AHiddenAreaAnswers404UntilTheOperatorSwitchesItOn(t *testing.T) {
 	// check and the gate in the order run() installs them; each answers 200 when it is reached.
 	areaRoutes := map[areas.Area]string{
 		areas.Marketplace: "/v1/marketplace/listings",
-		areas.Rooms:       "/v1/rooms",
 		areas.Chat:        "/v1/workspaces/{wsID}/chat-shares",
 		areas.Scan:        "/v1/workspaces/{wsID}/scan-watches",
 		areas.Counter:     "/v1/negotiations/{id}",
@@ -143,7 +142,7 @@ func TestAreas_AHiddenAreaAnswers404UntilTheOperatorSwitchesItOn(t *testing.T) {
 
 	// The operator switches the marketplace on for ws-a: its route answers for ws-a, and only for ws-a.
 	if w := switchAs(operator, "ws-a", "marketplace", `{"on":true,"actor":"nick@talyvor.com"}`); w.Code != http.StatusOK ||
-		!strings.Contains(w.Body.String(), `"areas":["marketplace"]`) {
+		!strings.Contains(w.Body.String(), `"areas":["marketplace","rooms"]`) {
 		t.Fatalf("operator switch = %d %s", w.Code, w.Body)
 	}
 	var actor, target, detail string
@@ -157,18 +156,18 @@ func TestAreas_AHiddenAreaAnswers404UntilTheOperatorSwitchesItOn(t *testing.T) {
 	if w := call(customerAdmin("ws-a"), "/v1/marketplace/listings"); w.Code != http.StatusOK {
 		t.Fatalf("ws-a marketplace after the switch = %d %s; want 200", w.Code, w.Body)
 	}
-	if w := call(customerAdmin("ws-a"), "/v1/rooms"); w.Code != http.StatusNotFound {
-		t.Fatalf("ws-a rooms after switching only the marketplace = %d; want 404", w.Code)
+	if w := call(customerAdmin("ws-a"), "/v1/workspaces/ws-a/chat-shares"); w.Code != http.StatusNotFound {
+		t.Fatalf("ws-a chat-shares after switching only the marketplace = %d; want 404", w.Code)
 	}
 	if w := call(customerAdmin("ws-b"), "/v1/marketplace/listings"); w.Code != http.StatusNotFound {
 		t.Fatalf("ws-b marketplace after switching it on for ws-a = %d; want 404", w.Code)
 	}
 
 	// The read the web app and the phone use.
-	if w := call(customerAdmin("ws-a"), "/v1/workspaces/ws-a/areas"); w.Code != http.StatusOK || w.Body.String() != `{"areas":["marketplace"]}`+"\n" {
+	if w := call(customerAdmin("ws-a"), "/v1/workspaces/ws-a/areas"); w.Code != http.StatusOK || w.Body.String() != `{"areas":["marketplace","rooms"]}`+"\n" {
 		t.Fatalf("ws-a areas = %d %q", w.Code, w.Body)
 	}
-	if w := call(customerAdmin("ws-b"), "/v1/workspaces/ws-b/areas"); w.Code != http.StatusOK || w.Body.String() != `{"areas":[]}`+"\n" {
+	if w := call(customerAdmin("ws-b"), "/v1/workspaces/ws-b/areas"); w.Code != http.StatusOK || w.Body.String() != `{"areas":["rooms"]}`+"\n" {
 		t.Fatalf("ws-b areas = %d %q", w.Code, w.Body)
 	}
 }

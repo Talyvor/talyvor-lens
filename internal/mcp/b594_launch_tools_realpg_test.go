@@ -16,8 +16,8 @@ import (
 )
 
 // B59.4 — the connector offers launch-pack tools only. A workspace the operator never switched an area on for lists
-// no tool of the marketplace, Rooms, trading, credit or the old gateway, and calling one answers unknown tool; its
-// agents, balances, payments prepared for approval and mandates stay. Switching the marketplace on for one workspace
+// no tool of the marketplace, trading, credit or the old gateway, and calling one answers unknown tool; its
+// agents, balances, payments prepared for approval, mandates and Rooms (on for every workspace, B68.68) stay. Switching the marketplace on for one workspace
 // gives that workspace the marketplace's tools and nobody else. A listing's own URL is the marketplace's, so for a
 // workspace without it, it lists nothing and calls nothing.
 
@@ -106,8 +106,10 @@ func (w *b594World) wantUnknownTool(path, ws, key, tool string) {
 	}
 }
 
-// hiddenTools is one tool of each area the MCP server has tools for.
-var hiddenTools = []string{"market_search", "request_marketplace_purchase", "room_list", "wallet_order", "wallet_loans", "route_model", "get_cache_stats"}
+// hiddenTools is one tool of each area the MCP server has tools for, but Rooms, which every workspace has (B68.68), and
+// the room tools that publish or use a listing, which are the marketplace's.
+var hiddenTools = []string{"market_search", "request_marketplace_purchase", "room_propose", "room_fork", "room_run", "wallet_order",
+	"wallet_loans", "route_model", "get_cache_stats"}
 
 func TestB594_ADefaultWorkspaceIsOfferedLaunchPackToolsOnly(t *testing.T) {
 	w, _, keys := newB594World(t)
@@ -118,13 +120,13 @@ func TestB594_ADefaultWorkspaceIsOfferedLaunchPackToolsOnly(t *testing.T) {
 			t.Errorf("a workspace with no areas is offered %s", tool)
 		}
 	}
-	for _, tool := range []string{"agent_balance", "wallet_accounts", "wallet_pay_external", "prepare_payment", "get_request_status", "get_mandates"} {
+	for _, tool := range []string{"agent_balance", "wallet_accounts", "wallet_pay_external", "prepare_payment", "get_request_status", "get_mandates", "room_list"} {
 		if !names[tool] {
 			t.Errorf("a workspace with no areas is not offered the launch pack's %s", tool)
 		}
 	}
 	for name := range names {
-		if a, hidden := toolArea(name); hidden {
+		if a, hidden := toolArea(name); hidden && a != areas.Rooms {
 			t.Errorf("a workspace with no areas is offered %s, a tool of %s", name, a)
 		}
 	}
@@ -139,10 +141,10 @@ func TestB594_TheMarketplaceSwitchedOnForOneWorkspaceOffersItsToolsThereOnly(t *
 		t.Fatal(err)
 	}
 	on := w.toolNames("/mcp", "ws-b594-market", keys["ws-b594-market"])
-	if !on["market_search"] || !on["request_marketplace_purchase"] {
+	if !on["market_search"] || !on["request_marketplace_purchase"] || !on["room_propose"] || !on["room_fork"] || !on["room_run"] {
 		t.Fatalf("the workspace the marketplace is on for is not offered its tools: %v", on)
 	}
-	if on["room_list"] || on["wallet_order"] {
+	if on["wallet_order"] || on["wallet_loans"] {
 		t.Fatalf("switching the marketplace on offered another area's tools: %v", on)
 	}
 	if res, e := w.rpc("/mcp", "ws-b594-market", keys["ws-b594-market"], "tools/call", `{"name":"market_search","arguments":{"text":"anything"}}`); e != nil || res["isError"] == true {

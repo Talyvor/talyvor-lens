@@ -2167,6 +2167,23 @@ func run() error {
 	go haComps.leader.Run(ctx, "revoke-calls", 30*time.Second, func(lctx context.Context) {
 		retryRevokeCalls(lctx, dualToken, sanctionsAlert.sink)
 	})
+	// B68.22 — encrypted chats' messages and Welcomes no device fetched go after 30 days, swept each hour.
+	go haComps.leader.Run(ctx, "chat-delivery-retention", 30*time.Second, func(lctx context.Context) {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			if n, err := dualToken.SweepChatDelivery(lctx); err != nil {
+				slog.Warn("chat delivery: retention sweep failed", "err", err)
+			} else if n > 0 {
+				slog.Info("chat delivery: expired messages deleted", "rows", n)
+			}
+			select {
+			case <-lctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
 	// B28.311 — an agent past its end date is paused and its balance swept back, each minute.
 	go haComps.leader.Run(ctx, "agent-end-dates", 30*time.Second, func(lctx context.Context) {
 		endAgentsDue(lctx, dualToken)
@@ -5223,6 +5240,8 @@ func run() error {
 		// B68.3: each message the owner writes to an agent starts one reply turn, asked as the agent and billed to it.
 		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
+		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
+		mountChatDeliveryRoutes(authed, dualToken)                                      // B68.22: the delivery service for encrypted chats
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
