@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultImage is the pinned toolchain container. It is a specific Go minor line; the EXACT patch version
@@ -36,6 +37,9 @@ type Verifier struct {
 	docker    string
 	limits    Limits
 	platforms []string
+	// namePrefix starts every sandbox container's name. Always sandboxContainerPrefix in production;
+	// this package's tests narrow it so their reapers never touch another package's containers.
+	namePrefix string
 }
 
 // Option configures a Verifier.
@@ -53,7 +57,7 @@ func WithPlatforms(p ...string) Option { return func(v *Verifier) { v.platforms 
 // that controls this verifier is LENS_H5_ATTEST_ENABLED (there is no separate buildverify gate: the attestor
 // is the verifier's only consumer). The container runtime is auto-detected unless overridden with WithDocker.
 func NewVerifier(enabled bool, opts ...Option) *Verifier {
-	v := &Verifier{enabled: enabled, image: DefaultImage, limits: defaultLimits(), platforms: defaultPlatforms}
+	v := &Verifier{enabled: enabled, image: DefaultImage, limits: defaultLimits(), platforms: defaultPlatforms, namePrefix: sandboxContainerPrefix}
 	for _, o := range opts {
 		o(v)
 	}
@@ -77,9 +81,9 @@ func (v *Verifier) Verify(ctx context.Context, srcDir string) Result {
 		// FAIL CLOSED on containment: without a sandbox we refuse — we do NOT run the build unsandboxed.
 		return Result{Verdict: NotVerifiable, Reason: "no container runtime available — refusing to compile untrusted code without a sandbox"}
 	}
-	toolchain := v.toolchainVersion(ctx, srcDir)
+	toolchain, detail := v.toolchainVersion(ctx, srcDir)
 	if toolchain == "" {
-		return Result{Verdict: NotVerifiable, Reason: "could not determine the sandbox toolchain version"}
+		return Result{Verdict: NotVerifiable, Reason: "could not determine the sandbox toolchain version (" + detail + ")"}
 	}
 	if reason, ok := classify(srcDir, minorOf(toolchain)); !ok {
 		return Result{Verdict: NotVerifiable, Reason: reason, Toolchain: toolchain}
@@ -168,18 +172,46 @@ func splitPlatform(p string) (goos, goarch string, ok bool) {
 
 // toolchainVersion runs `go version` inside the SAME hardened sandbox and returns e.g. "go1.25.11". The
 // source is mounted but ignored by `go version`; running it contained keeps even version discovery isolated.
-func (v *Verifier) toolchainVersion(ctx context.Context, srcDir string) string {
-	exit, out, err := v.runContained(ctx, srcDir, []string{"go", "version"})
-	if err != nil || exit != 0 {
-		return ""
-	}
-	for _, tok := range strings.Fields(out) {
-		if strings.HasPrefix(tok, "go1.") {
-			return tok
+//
+// It is the first sandbox run, so on a fresh host it is the one that pulls the image, and a pull fails now
+// and then (a registry hiccup: docker exits 125). One such failure turned a whole verdict into "could not
+// determine the sandbox toolchain version" (lens main 5af055c, B43.64), so a failure of docker itself is
+// retried. `go version` runs no code from srcDir, so running it again is safe. A wall-clock kill is not
+// retried. detail carries docker's own words when every attempt failed.
+func (v *Verifier) toolchainVersion(ctx context.Context, srcDir string) (version, detail string) {
+	for attempt := 0; attempt < toolchainLookupAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", detail
+			case <-time.After(time.Duration(attempt) * toolchainLookupBackoff):
+			}
+		}
+		exit, out, err := v.runContained(ctx, srcDir, []string{"go", "version"})
+		if err == nil && exit == 0 {
+			for _, tok := range strings.Fields(out) {
+				if strings.HasPrefix(tok, "go1.") {
+					return tok, ""
+				}
+			}
+			return "", "`go version` printed no version: " + summarize(out)
+		}
+		if err != nil {
+			detail = err.Error() + ": " + summarize(out)
+		} else {
+			detail = "docker exit " + strconv.Itoa(exit) + ": " + summarize(out)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return "", detail
 		}
 	}
-	return ""
+	return "", detail
 }
+
+// toolchainLookupAttempts and toolchainLookupBackoff bound the retry above: three tries, 1s then 2s apart.
+const toolchainLookupAttempts = 3
+
+var toolchainLookupBackoff = time.Second
 
 // minorOf parses N from "go1.N.P".
 func minorOf(version string) int {

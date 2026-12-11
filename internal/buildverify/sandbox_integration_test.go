@@ -22,6 +22,22 @@ func requireSandbox(t *testing.T, opts ...Option) *Verifier {
 	return v
 }
 
+// requireTestSandbox is requireSandbox with containers named under a prefix unique to this test, so
+// its cleanup (reapOwn) can never remove a container another package's test is still running on the
+// same docker daemon — `go test ./...` runs internal/attest's sandbox test at the same time (B43.64).
+func requireTestSandbox(t *testing.T, opts ...Option) *Verifier {
+	t.Helper()
+	v := requireSandbox(t, opts...)
+	v.namePrefix = newSandboxContainerName(sandboxContainerPrefix+"test-") + "-"
+	return v
+}
+
+// reapOwn force-removes whatever is left of the containers v started.
+func reapOwn(t *testing.T, v *Verifier) {
+	t.Helper()
+	reapByPrefix(t, v.namePrefix)
+}
+
 func validGoMod(t *testing.T) string {
 	return mkmod(t, map[string]string{"go.mod": "module ok\ngo 1.21\n", "main.go": "package main\nfunc main(){ println(\"ok\") }\n"})
 }
@@ -86,12 +102,12 @@ func TestSandbox_HostFS_Isolated(t *testing.T) {
 func TestSandbox_ResourceHog_Killed(t *testing.T) {
 	lim := defaultLimits()
 	lim.Timeout = 6 * time.Second
-	v := requireSandbox(t, WithLimits(lim))
+	v := requireTestSandbox(t, WithLimits(lim))
 	// ⚠ REAP REGARDLESS. This test spins a CPU inside a container and relies on the wall-clock
 	// kill; a test that PROVES a kill must not depend on the mechanism it is testing. Before the
 	// sandbox reaped by name, a failure here left a container pegging a full core indefinitely —
 	// ~25 of them accumulated on one machine in a night. See sandbox_leak_test.go.
-	t.Cleanup(func() { reapByPrefix(t, sandboxContainerPrefix) })
+	t.Cleanup(func() { reapOwn(t, v) })
 	start := time.Now()
 	_, _, err := v.runContained(context.Background(), validGoMod(t),
 		[]string{"sh", "-c", "while :; do :; done"})
