@@ -28,7 +28,8 @@ import (
 //     same epoch is ErrChatEpoch (409), so its app merges the winner and commits again. Lens moves the members on from
 //     the Removes and then the Adds it names, by value or by the reference of a proposal sent in the epoch, giving
 //     each added device the leftmost free leaf as MLS does (section 12.4.2). An added device is a live chat device of
-//     someone the sender may chat with (mayChat, which B68.23 widens to contacts and narrows by blocks).
+//     someone the sender may chat with (mayChat: their own, or an accepted contact neither blocked, B68.23).
+//   - An application message from a person the fetching device's person blocked is never handed to it (B68.23).
 //   - The Welcome sent with a Commit that adds goes to the mailboxes of exactly the devices it adds.
 //   - A message is kept until every member device fetched past it, or ChatMessageRetention; a Welcome until its device
 //     fetched past it, or the same.
@@ -337,7 +338,9 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		if err != nil {
 			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 		}
-		if !mayChat(userID, owner) {
+		if ok, err := mayChat(ctx, tx, userID, owner); err != nil {
+			return 0, 0, err
+		} else if !ok {
 			return 0, 0, ErrChatAddRefused
 		}
 		for _, d := range leaves {
@@ -444,8 +447,13 @@ func (s *DualTokenStore) FetchChatMessages(ctx context.Context, userID, deviceID
 		upTo = *me.leftSeq
 	}
 	from := max(after, me.joinedSeq)
-	rows, err := tx.Query(ctx, `SELECT seq, epoch, kind, ciphertext, created_at FROM chat_messages
-		WHERE group_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq LIMIT $4`, groupID, from, upTo, limit+1)
+	// B68.23: what a person this device's person blocked sends doesn't reach it. Handshakes still do, so the device
+	// keeps the chat's epochs; MLS lets a member skip application messages.
+	rows, err := tx.Query(ctx, `SELECT m.seq, m.epoch, m.kind, m.ciphertext, m.created_at FROM chat_messages m
+		WHERE m.group_id = $1 AND m.seq > $2 AND m.seq <= $3
+		  AND NOT (m.kind = 'application' AND EXISTS (SELECT 1 FROM chat_devices d JOIN chat_blocks b ON b.blocked_id = d.user_id
+			WHERE d.id = m.sender_device AND b.blocker_id = $5))
+		ORDER BY m.seq LIMIT $4`, groupID, from, upTo, limit+1, userID)
 	if err != nil {
 		return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
 	}

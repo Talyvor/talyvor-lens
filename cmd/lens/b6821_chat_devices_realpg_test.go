@@ -66,9 +66,10 @@ type b6821Device struct {
 	cred []byte
 }
 
+// newB6821Device is a new device of user's: like the phone's, its credential names an identity of its own (B50.72).
 func newB6821Device(user string) *b6821Device {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	return &b6821Device{priv: priv, cred: mlskeystest.Credential(user)}
+	return &b6821Device{priv: priv, cred: mlskeystest.Credential(user + "/" + b6821b64(priv.Public().(ed25519.PublicKey)[:9]))}
 }
 
 var b6821b64 = base64.RawURLEncoding.EncodeToString
@@ -187,6 +188,49 @@ func TestB6821_FirstDeviceWithThePasskeySecondOnlyWithAnExistingDevicesSignature
 		if code, _ := c.as(actx, http.MethodGet, "/v1/chat/devices", ""); code != http.StatusForbidden {
 			t.Fatalf("%s lists devices = %d, want 403", name, code)
 		}
+	}
+}
+
+// B50.72 — a credential is one device's: another person registering their own key under a credential copied from a
+// device in the directory is 409 and adds nothing, and so is the same person's re-registration of a revoked device's
+// credential; only a new identity is taken.
+func TestB5072_ACredentialAnotherDeviceHoldsIsRefused(t *testing.T) {
+	c := newB6821Chat(t, "ws-b5072-credential")
+	ada, bob := "user-ada", "user-bob"
+	adas := newB6821Device(ada)
+	c.firstDevice(ada, adas)
+	var before []byte
+	if err := c.pool.QueryRow(context.Background(), `SELECT credential FROM chat_devices WHERE id = $1`, adas.id).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	firstWithPasskey := func(user string, d *b6821Device) (int, map[string]any) {
+		ch := c.challenge(user, d)["challenge"].(string)
+		assertion, _ := json.Marshal(c.signPasskey(ch))
+		return c.register(user, d, ch, `,"assertion":`+string(assertion))
+	}
+
+	impostor := newB6821Device(bob)
+	impostor.cred = adas.cred
+	if code, out := firstWithPasskey(bob, impostor); code != http.StatusConflict || c.devices(bob) != 0 {
+		t.Fatalf("bob's key under ada's credential = %d %v, %d devices; want 409 and none", code, out, c.devices(bob))
+	}
+	var key, cred []byte
+	var revoked *time.Time
+	if err := c.pool.QueryRow(context.Background(), `SELECT signature_key, credential, revoked_at FROM chat_devices WHERE id = $1`,
+		adas.id).Scan(&key, &cred, &revoked); err != nil || string(key) != string(adas.key()) || string(cred) != string(before) || revoked != nil {
+		t.Fatalf("ada's device after the copy = %x %x %v, %v; want unchanged and live", key, cred, revoked, err)
+	}
+
+	if code, out := c.call(ada, http.MethodPost, "/v1/chat/devices/"+adas.id+"/revoke", ""); code != http.StatusOK {
+		t.Fatalf("revoke = %d %v", code, out)
+	}
+	again := newB6821Device(ada)
+	again.cred = adas.cred
+	if code, out := firstWithPasskey(ada, again); code != http.StatusConflict || c.devices(ada) != 1 {
+		t.Fatalf("ada's new key under her revoked device's credential = %d %v, %d devices; want 409 and one", code, out, c.devices(ada))
+	}
+	if code, out := firstWithPasskey(ada, newB6821Device(ada)); code != http.StatusCreated || c.devices(ada) != 2 {
+		t.Fatalf("ada's new key with a new identity = %d %v, %d devices; want 201 and two", code, out, c.devices(ada))
 	}
 }
 
