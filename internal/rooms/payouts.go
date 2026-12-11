@@ -45,6 +45,15 @@ func (s *Store) Split(ctx context.Context, roomID, callerWS, key string, in Spli
 	case err != nil:
 		return e, fmt.Errorf("rooms: payout: %w", err)
 	case owner != callerWS:
+		// B68.69: a member is told only the owner pays out; any other workspace is not told the room exists.
+		var member bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members WHERE room_id = $1 AND workspace_id = $2 AND removed_at IS NULL)`,
+			roomID, callerWS).Scan(&member); err != nil {
+			return e, fmt.Errorf("rooms: payout: %w", err)
+		}
+		if !member {
+			return e, ErrNotFound
+		}
 		return e, ErrForbidden
 	case status == Locked || status == Closed:
 		// shortcut: checked before PayEarnings, not under a row lock; a lock landing mid-payout lets that one through.

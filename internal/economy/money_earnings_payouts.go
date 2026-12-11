@@ -17,6 +17,7 @@ import (
 
 	"github.com/talyvor/lens/internal/money"
 	"github.com/talyvor/lens/internal/partners"
+	"github.com/talyvor/lens/internal/passkey"
 	"github.com/talyvor/lens/internal/screening"
 )
 
@@ -94,6 +95,61 @@ type Earnings struct {
 	Currency  string          `json:"currency"`
 	Funding   string          `json:"funding,omitempty"`
 	Shares    []EarningsShare `json:"shares"`
+
+	signed    bool               // B68.69: paid by a person, who signs it (PayEarningsSigned)
+	assertion *passkey.Assertion // that person's signature over EarningsPayoutChallenge's challenge
+}
+
+// normalise trims e's kind, source and currency and fills its funding, as it is paid and as it is signed.
+func (e *Earnings) normalise() {
+	e.Kind, e.Source, e.Currency = strings.TrimSpace(e.Kind), strings.TrimSpace(e.Source), strings.ToUpper(strings.TrimSpace(e.Currency))
+	if e.Funding == "" {
+		e.Funding = FundingTest
+	}
+}
+
+// earningsPurpose (B68.69) binds a challenge to earnings e as they stand: their source (a Room's id and the payout's
+// Idempotency-Key), their agreement (the Room's terms version and split rule), the paying wallet, the currency, the
+// funding, every share in order — its recipient, basis points and amount — and the total, so a signature over it pays
+// no other payout, nor this one once a share or the amount changed.
+func earningsPurpose(e Earnings) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s", e.Kind, e.Source, e.Agreement, e.AgentID, e.Currency, e.Funding)
+	var total int64
+	for _, sh := range e.Shares {
+		fmt.Fprintf(h, "\x00%s\x00%d\x00%d", sh.WorkspaceID, sh.ShareBPS, sh.AmountMinor)
+		total += sh.AmountMinor
+	}
+	fmt.Fprintf(h, "\x00total=%d", total)
+	return "earnings_payout:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// EarningsPayoutChallenge (B68.69) issues the challenge workspaceID's payout of e is signed over, and the workspace's
+// passkeys that may sign it; its device keys sign it too.
+func (s *DualTokenStore) EarningsPayoutChallenge(ctx context.Context, workspaceID string, e Earnings) (challenge string, credentialIDs []string, err error) {
+	e.normalise()
+	keys, err := s.ListPasskeys(ctx, workspaceID)
+	if err != nil {
+		return "", nil, err
+	}
+	credentialIDs = []string{}
+	for _, k := range keys {
+		credentialIDs = append(credentialIDs, k.CredentialID)
+	}
+	challenge, err = s.newChallenge(ctx, workspaceID, earningsPurpose(e))
+	return challenge, credentialIDs, err
+}
+
+// ErrEarningsPayoutUnsigned (B68.69): the workspace has a passkey or device key and a Room's payout came without its
+// signature.
+var ErrEarningsPayoutUnsigned = errors.New("economy: this workspace signs its payments with a passkey or the phone app. Sign this payout's challenge (POST /v1/rooms/{roomID}/payouts/challenge)")
+
+// PayEarningsSigned is PayEarnings for the owner or an admin paying out a Room, with a, the signature over
+// EarningsPayoutChallenge's challenge for e. Once the workspace has a passkey or device key, earnings not yet paid out
+// move only with it, and without it ErrEarningsPayoutUnsigned; a workspace with no key pays as before.
+func (s *DualTokenStore) PayEarningsSigned(ctx context.Context, workspaceID string, e Earnings, a *passkey.Assertion) ([]EarningsPayout, error) {
+	e.signed, e.assertion = true, a
+	return s.PayEarnings(ctx, workspaceID, e)
 }
 
 // EarningsPayout is one payout of earnings to one recipient, and where it stands.
@@ -279,10 +335,7 @@ func (s *DualTokenStore) PayoutDetailsOf(ctx context.Context, workspaceID string
 // answers the payout first made, and pays a held or unanswered one now if it can be. Its money is held from the paying
 // account when it is made; a recipient without verified payout details is held, not paid.
 func (s *DualTokenStore) PayEarnings(ctx context.Context, workspaceID string, e Earnings) ([]EarningsPayout, error) {
-	e.Kind, e.Source, e.Currency = strings.TrimSpace(e.Kind), strings.TrimSpace(e.Source), strings.ToUpper(strings.TrimSpace(e.Currency))
-	if e.Funding == "" {
-		e.Funding = FundingTest
-	}
+	e.normalise()
 	switch {
 	case s.moneyLayer == nil:
 		return nil, ErrAgentWalletsOff
@@ -354,6 +407,14 @@ func (s *DualTokenStore) PayEarnings(ctx context.Context, workspaceID string, e 
 		}
 		fresh, freshTotal = append(fresh, len(out)), freshTotal+sh.AmountMinor
 		out = append(out, EarningsPayout{RecipientWorkspaceID: sh.WorkspaceID, ShareBPS: sh.ShareBPS, AmountMinor: sh.AmountMinor})
+	}
+	if e.signed && len(fresh) > 0 { // B68.69: the challenge is spent only with the payout it pays; one paid already answers as it stands
+		if err := liveKeyFirst(ctx, tx, workspaceID, e.Funding); err != nil {
+			return nil, err
+		}
+		if err := s.authorizeSignedTx(ctx, tx, workspaceID, earningsPurpose(e), e.assertion, ErrEarningsPayoutUnsigned); err != nil {
+			return nil, err
+		}
 	}
 	if freshTotal > balance {
 		return nil, fmt.Errorf("%w: the account holds %s of %s money, and these earnings are %s", ErrAgentFunds,
