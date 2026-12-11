@@ -130,9 +130,7 @@ var marketRoutes = map[string]bool{
 	"POST /v1/rooms/{}/contributions/{}/fork": true,
 	"POST /v1/rooms/{}/runs":                  true,
 	"POST /v1/rooms/{}/prizes/{}/award":       true,
-	// A room payout pays the room's wallet out to its members unsigned, so it stays behind the marketplace until
-	// B68.69 signs it like every other payment out and moves it back to Rooms.
-	"POST /v1/rooms/{}/payouts": true,
+	// A room payout is Rooms': it is signed with the owner's key like every other payment out (B68.69).
 }
 
 // OfRequest returns the area a request with this method to a chi route pattern needs, and false for none.
