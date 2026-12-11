@@ -12,6 +12,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/passkey"
 	"github.com/talyvor/lens/internal/rooms"
 	"github.com/talyvor/lens/internal/storedanswers"
 )
@@ -32,6 +33,11 @@ import (
 //	                                 out of the room's wallet to its members as the room's terms split it — equal, by
 //	                                 votes, or shares the owner decides ({member workspace: basis points}, summing to
 //	                                 10000). Each member is paid once; one without verified details is held, not paid.
+//	                                 B68.69: signed, as pay-a-person is — once the workspace has a passkey or device key,
+//	                                 the body carries "assertion", its signature over the challenge below; unsigned, or
+//	                                 signed over another payout, it is 403 and nothing moves
+//	POST /v1/rooms/{roomID}/payouts/challenge  the same body and Idempotency-Key: the challenge that payout is signed
+//	                                 over, the passkeys that may sign it (its device keys sign it too), and the split signed
 //
 // Only the workspace's owner or an admin saves payout details or pays out a room. Mounted in the authed group.
 
@@ -39,7 +45,8 @@ type moneyEarningsBank interface {
 	SavePayoutDetails(ctx context.Context, workspaceID string, d economy.PayoutDetails) (economy.PayoutDetails, error)
 	PayoutDetailsOf(ctx context.Context, workspaceID string) ([]economy.PayoutDetails, error)
 	EarningsPayouts(ctx context.Context, workspaceID string) ([]economy.EarningsPayout, error)
-	PayEarnings(ctx context.Context, workspaceID string, e economy.Earnings) ([]economy.EarningsPayout, error)
+	EarningsPayoutChallenge(ctx context.Context, workspaceID string, e economy.Earnings) (string, []string, error)
+	PayEarningsSigned(ctx context.Context, workspaceID string, e economy.Earnings, a *passkey.Assertion) ([]economy.EarningsPayout, error)
 	ProvePayoutAddress(ctx context.Context, workspaceID string, sig []byte) error
 }
 
@@ -57,6 +64,8 @@ func writeEarningsErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusForbidden, "only the room's owner pays out its earnings")
 	case errors.Is(err, rooms.ErrConflict):
 		writeJSONErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, economy.ErrEarningsPayoutUnsigned):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrAgentWalletsOff):
 		writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
 	default:
@@ -137,22 +146,46 @@ func mountMoneyEarningsRoutes(r chi.Router, bank moneyEarningsBank, roomsStore r
 		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"payouts": list})
 	})
-	r.Post("/v1/rooms/{roomID}/payouts", func(w http.ResponseWriter, req *http.Request) {
+	// split is the room payout a request asks for, as its terms split it, and the signature it carries.
+	split := func(w http.ResponseWriter, req *http.Request) (string, economy.Earnings, *passkey.Assertion, bool) {
 		ws, ok := owner(w, req)
+		if !ok {
+			return "", economy.Earnings{}, nil, false
+		}
+		var in struct {
+			rooms.SplitPayout
+			Assertion *passkey.Assertion `json:"assertion"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 32<<10)).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"amount_minor", "currency", "shares", "assertion"}`)
+			return "", economy.Earnings{}, nil, false
+		}
+		e, err := roomsStore.Split(req.Context(), chi.URLParam(req, "roomID"), ws, req.Header.Get("Idempotency-Key"), in.SplitPayout)
+		if err != nil {
+			writeEarningsErr(w, err)
+			return "", economy.Earnings{}, nil, false
+		}
+		return ws, e, in.Assertion, true
+	}
+	r.Post("/v1/rooms/{roomID}/payouts/challenge", func(w http.ResponseWriter, req *http.Request) {
+		ws, e, _, ok := split(w, req)
 		if !ok {
 			return
 		}
-		var in rooms.SplitPayout
-		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 32<<10)).Decode(&in); err != nil {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"amount_minor", "currency", "shares"}`)
-			return
-		}
-		e, err := roomsStore.Split(req.Context(), chi.URLParam(req, "roomID"), ws, req.Header.Get("Idempotency-Key"), in)
+		c, creds, err := bank.EarningsPayoutChallenge(req.Context(), ws, e)
 		if err != nil {
 			writeEarningsErr(w, err)
 			return
 		}
-		paid, err := bank.PayEarnings(req.Context(), ws, e)
+		writeJSONOK(w, http.StatusOK, map[string]any{"challenge": c, "allow_credentials": creds, "user_verification": "required",
+			"agreement": e.Agreement, "shares": e.Shares})
+	})
+	r.Post("/v1/rooms/{roomID}/payouts", func(w http.ResponseWriter, req *http.Request) {
+		ws, e, a, ok := split(w, req)
+		if !ok {
+			return
+		}
+		paid, err := bank.PayEarningsSigned(req.Context(), ws, e, a)
 		if err != nil {
 			writeEarningsErr(w, err)
 			return

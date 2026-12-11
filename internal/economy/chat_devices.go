@@ -47,8 +47,8 @@ var (
 	ErrChatDeviceNotFound = errors.New("economy: no such chat device of yours")
 	// ErrChatDeviceInvalid is a device or key package this directory does not take.
 	ErrChatDeviceInvalid = errors.New("economy: chat device")
-	// ErrChatDeviceTaken is a signature key another device already has.
-	ErrChatDeviceTaken = errors.New("economy: this signature key belongs to a device already")
+	// ErrChatDeviceTaken is a signature key or a credential another device, live or revoked, already has (B50.72).
+	ErrChatDeviceTaken = errors.New("economy: this signature key or credential belongs to a device already: a new device needs keys and an identity of its own")
 	// ErrChatDeviceApproval is a device added without the approval it needs.
 	ErrChatDeviceApproval = errors.New("economy: a new chat device is approved with a signature by one of your devices, or with your passkey or the phone's key for your first")
 	// ErrChatFirstDeviceKey is a first device of a workspace with no passkey or phone key to approve it.
