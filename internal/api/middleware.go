@@ -440,11 +440,25 @@ func Drain(r io.Reader) []byte {
 // its form (1 MiB). Routes that expect less cap their own body lower.
 const MaxRequestBody = 26 << 20
 
-// BodyLimitMiddleware refuses a body larger than limit: 413 at once when Content-Length says so, and a read
-// error past limit bytes when it does not (chunked), so no handler can be made to buffer more.
-func BodyLimitMiddleware(limit int64) func(http.Handler) http.Handler {
+// MaxChatMediaBody (B68.24) is the one route's larger cap: an encrypted chat's photo, file or voice note, up to 100 MB
+// of ciphertext, which the media store streams to the database a MiB at a time and never holds whole.
+const MaxChatMediaBody = 100 << 20
+
+// bodyLimitFor is limit, or MaxChatMediaBody for an upload to the chat media store.
+func bodyLimitFor(r *http.Request, limit int64) int64 {
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/chat/media" {
+		return MaxChatMediaBody
+	}
+	return limit
+}
+
+// BodyLimitMiddleware refuses a body larger than limit (MaxChatMediaBody for a chat media upload): 413 at once when
+// Content-Length says so, and a read error past limit bytes when it does not (chunked), so no handler can be made to
+// buffer more.
+func BodyLimitMiddleware(base int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			limit := bodyLimitFor(r, base)
 			if r.ContentLength > limit {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusRequestEntityTooLarge)

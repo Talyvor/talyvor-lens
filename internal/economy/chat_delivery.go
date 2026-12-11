@@ -177,8 +177,9 @@ func chatMembership(ctx context.Context, tx pgx.Tx, groupID []byte, deviceID str
 }
 
 // PostChatMessage stores message, an MLSMessage for groupID from userID's device deviceID, for the group's other
-// member devices; welcome is the Welcome sent with a Commit that adds, for the devices it adds.
-func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID string, groupID, message, welcome []byte) (ChatPosted, error) {
+// member devices; welcome is the Welcome sent with a Commit that adds, for the devices it adds; media are the ids of
+// the photos, files and voice notes an application message carries (B68.24), for its readers to fetch.
+func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID string, groupID, message, welcome []byte, media []string) (ChatPosted, error) {
 	if len(message) == 0 || len(message) > ChatMessageMaxBytes {
 		return ChatPosted{}, fmt.Errorf("%w: a message is 1 byte to 64 KB", ErrChatDeliveryInvalid)
 	}
@@ -201,6 +202,9 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 	}
 	if len(welcome) > 0 && m.ContentType != mlskeys.ContentCommit {
 		return ChatPosted{}, fmt.Errorf("%w: a welcome comes with the commit that adds", ErrChatDeliveryInvalid)
+	}
+	if len(media) > 0 && kind != "application" {
+		return ChatPosted{}, fmt.Errorf("%w: only an application message carries media", ErrChatDeliveryInvalid)
 	}
 	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
 		return ChatPosted{}, err
@@ -255,6 +259,9 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 	if _, err := tx.Exec(ctx, `INSERT INTO chat_messages (group_id, seq, sender_device, epoch, kind, ciphertext) VALUES ($1, $2, $3, $4, $5, $6)`,
 		groupID, seq, deviceID, msgEpoch, kind, message); err != nil {
 		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	if err := nameChatMedia(ctx, tx, userID, groupID, seq, media); err != nil {
+		return ChatPosted{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE chat_groups SET last_seq = $2, epoch = $3 WHERE group_id = $1`, groupID, seq, posted.Epoch); err != nil {
 		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
@@ -516,8 +523,9 @@ func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID
 	return out, rows.Err()
 }
 
-// SweepChatDelivery deletes the messages and Welcomes older than ChatMessageRetention, and the rate limit's rows older
-// than an hour. deleted counts the messages and Welcomes.
+// SweepChatDelivery deletes the messages and Welcomes older than ChatMessageRetention, the media older than
+// ChatMediaRetention (B68.24), and the rate limit's rows older than an hour. deleted counts the messages, Welcomes and
+// media.
 func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, err error) {
 	cutoff := time.Now().Add(-ChatMessageRetention)
 	tag, err := s.pool.Exec(ctx, `DELETE FROM chat_messages WHERE created_at < $1`, cutoff)
@@ -529,6 +537,11 @@ func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, 
 		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
 	}
 	deleted += tag.RowsAffected()
+	media, err := s.sweepChatMedia(ctx)
+	if err != nil {
+		return deleted, err
+	}
+	deleted += media
 	if _, err := s.pool.Exec(ctx, `DELETE FROM chat_delivery_calls WHERE minute < now() - interval '1 hour'`); err != nil {
 		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
 	}
