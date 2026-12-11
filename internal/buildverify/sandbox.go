@@ -59,14 +59,14 @@ const sandboxReapTimeout = 20 * time.Second
 // newSandboxContainerName returns a unique container name. Uniqueness matters twice: a collision
 // makes `docker run` fail outright ("name already in use"), and the reaper must never remove a
 // DIFFERENT verification's container that is still legitimately running.
-func newSandboxContainerName() string {
+func newSandboxContainerName(prefix string) string {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// Fall back to the clock rather than a fixed string: a constant name would make
 		// concurrent verifications collide, which is worse than a weaker random.
-		return sandboxContainerPrefix + strconv.FormatInt(time.Now().UnixNano(), 36)
+		return prefix + strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
-	return sandboxContainerPrefix + hex.EncodeToString(b[:])
+	return prefix + hex.EncodeToString(b[:])
 }
 
 // dockerRunArgs builds the FULL hardened `docker run` argument vector for one contained command. Every
@@ -134,7 +134,7 @@ func (v *Verifier) runContained(ctx context.Context, srcDir string, argv []strin
 	// container, a child of the DAEMON, runs forever at its full --cpus allowance with nothing to
 	// stop it. Observed in the wild: a sandbox container 3.7 hours old at 100.91% CPU with
 	// AutoRemove=true still set on it.
-	name := newSandboxContainerName()
+	name := newSandboxContainerName(v.namePrefix)
 
 	// The reap runs on EVERY exit path — timeout, parent cancellation, panic, and the happy path
 	// where --rm already did the job (a `docker rm` on an absent container is a harmless error we

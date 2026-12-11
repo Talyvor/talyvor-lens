@@ -75,10 +75,10 @@ func reapByPrefix(t *testing.T, prefix string) {
 func TestSandbox_TimedOutRun_LeavesNoContainer(t *testing.T) {
 	lim := defaultLimits()
 	lim.Timeout = 4 * time.Second // short: this test spins a core for exactly this long
-	v := requireSandbox(t, WithLimits(lim))
+	v := requireTestSandbox(t, WithLimits(lim))
 
 	// Registered BEFORE the run, so an early failure still reaps.
-	t.Cleanup(func() { reapByPrefix(t, sandboxContainerPrefix) })
+	t.Cleanup(func() { reapOwn(t, v) })
 
 	before := runningContainerNames(t)
 
@@ -100,7 +100,7 @@ func TestSandbox_TimedOutRun_LeavesNoContainer(t *testing.T) {
 	for time.Now().Before(deadline) {
 		leaked = nil
 		for _, name := range strings.Fields(runningContainerNames(t)) {
-			if strings.HasPrefix(name, sandboxContainerPrefix) {
+			if strings.HasPrefix(name, v.namePrefix) {
 				leaked = append(leaked, name)
 			}
 		}
@@ -120,8 +120,8 @@ func TestSandbox_TimedOutRun_LeavesNoContainer(t *testing.T) {
 // TestSandbox_HappyPath_LeavesNoContainer — the reaper must not depend on the timeout path, and a
 // normal run must not leave anything either (nor should the explicit reap break --rm's own work).
 func TestSandbox_HappyPath_LeavesNoContainer(t *testing.T) {
-	v := requireSandbox(t)
-	t.Cleanup(func() { reapByPrefix(t, sandboxContainerPrefix) })
+	v := requireTestSandbox(t)
+	t.Cleanup(func() { reapOwn(t, v) })
 
 	if _, _, err := v.runContained(context.Background(), validGoMod(t),
 		[]string{"sh", "-c", "true"}); err != nil {
@@ -129,7 +129,7 @@ func TestSandbox_HappyPath_LeavesNoContainer(t *testing.T) {
 	}
 
 	for _, name := range strings.Fields(runningContainerNames(t)) {
-		if strings.HasPrefix(name, sandboxContainerPrefix) {
+		if strings.HasPrefix(name, v.namePrefix) {
 			t.Errorf("a SUCCESSFUL run left container %q running", name)
 		}
 	}
@@ -141,7 +141,7 @@ func TestSandbox_HappyPath_LeavesNoContainer(t *testing.T) {
 func TestSandboxContainerName_IsUniqueAndGreppable(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 500; i++ {
-		n := newSandboxContainerName()
+		n := newSandboxContainerName(sandboxContainerPrefix)
 		if !strings.HasPrefix(n, sandboxContainerPrefix) {
 			t.Fatalf("name %q lacks the prefix the reaper filters on", n)
 		}
