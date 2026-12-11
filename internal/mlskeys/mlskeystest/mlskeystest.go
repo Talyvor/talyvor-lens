@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"time"
 )
@@ -74,4 +75,94 @@ func KeyPackage(priv ed25519.PrivateKey, credential []byte, lastResort bool, not
 	out := bytes.NewBuffer(append([]byte(nil), tbs.Bytes()...))
 	vec(out, signWithLabel(priv, "KeyPackageTBS", tbs.Bytes()))
 	return out.Bytes()
+}
+
+func random(n int) []byte { k := make([]byte, n); _, _ = rand.Read(k); return k }
+
+// publicMessage frames content (a proposal or a commit) from the member at leaf, shaped as OpenMLS sends it. Lens does
+// not check a handshake message's signature or tags (it holds no group secret), so they are random here.
+func publicMessage(group []byte, epoch uint64, leaf uint32, contentType byte, content []byte) []byte {
+	var b bytes.Buffer
+	u16(&b, 1) // mls10
+	u16(&b, 1) // public message
+	vec(&b, group)
+	_ = binary.Write(&b, binary.BigEndian, epoch)
+	b.WriteByte(1) // member
+	_ = binary.Write(&b, binary.BigEndian, leaf)
+	vec(&b, nil) // authenticated data
+	b.WriteByte(contentType)
+	b.Write(content)
+	vec(&b, random(64)) // signature
+	if contentType == 3 {
+		vec(&b, random(32)) // confirmation tag
+	}
+	vec(&b, random(32)) // membership tag
+	return b.Bytes()
+}
+
+// RemoveProposal is the member at leaf proposing to remove the member at removed (themselves, to leave).
+func RemoveProposal(group []byte, epoch uint64, leaf, removed uint32) []byte {
+	var p bytes.Buffer
+	u16(&p, 3)
+	_ = binary.Write(&p, binary.BigEndian, removed)
+	return publicMessage(group, epoch, leaf, 2, p.Bytes())
+}
+
+// Commit is the member at leaf committing, at epoch, Adds of the key packages adds and Removes of the leaves removes,
+// by value, and the proposals refs by reference, with no update path.
+func Commit(group []byte, epoch uint64, leaf uint32, adds [][]byte, removes []uint32, refs [][]byte) []byte {
+	var ps bytes.Buffer
+	for _, r := range refs {
+		ps.WriteByte(2)
+		vec(&ps, r)
+	}
+	for _, r := range removes {
+		ps.WriteByte(1)
+		u16(&ps, 3)
+		_ = binary.Write(&ps, binary.BigEndian, r)
+	}
+	for _, kp := range adds {
+		ps.WriteByte(1)
+		u16(&ps, 1)
+		ps.Write(kp)
+	}
+	var c bytes.Buffer
+	vec(&c, ps.Bytes())
+	c.WriteByte(0) // no path
+	return publicMessage(group, epoch, leaf, 3, c.Bytes())
+}
+
+// Application is an application message at epoch: a PrivateMessage of random ciphertext, as Lens sees every one.
+func Application(group []byte, epoch uint64) []byte {
+	var b bytes.Buffer
+	u16(&b, 1) // mls10
+	u16(&b, 2) // private message
+	vec(&b, group)
+	_ = binary.Write(&b, binary.BigEndian, epoch)
+	b.WriteByte(1)       // application
+	vec(&b, nil)         // authenticated data
+	vec(&b, random(48))  // encrypted sender data
+	vec(&b, random(200)) // ciphertext
+	return b.Bytes()
+}
+
+// Welcome is a Welcome for the key packages kps, named by their references.
+func Welcome(kps ...[]byte) []byte {
+	var secrets bytes.Buffer
+	for _, kp := range kps {
+		var in bytes.Buffer
+		vec(&in, []byte("MLS 1.0 KeyPackage Reference"))
+		vec(&in, kp)
+		ref := sha256.Sum256(in.Bytes())
+		vec(&secrets, ref[:])
+		vec(&secrets, random(32)) // kem output
+		vec(&secrets, random(80)) // encrypted group secrets
+	}
+	var b bytes.Buffer
+	u16(&b, 1) // mls10
+	u16(&b, 3) // welcome
+	u16(&b, 1) // cipher suite
+	vec(&b, secrets.Bytes())
+	vec(&b, random(300)) // encrypted group info
+	return b.Bytes()
 }
