@@ -1,0 +1,528 @@
+package economy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/talyvor/lens/internal/mlskeys"
+)
+
+// chat_delivery.go — B68.22: THE DELIVERY SERVICE FOR ENCRYPTED CHATS (MLS, RFC 9420). STORE AND FORWARD, NEVER OPENED.
+//
+// A chat is an MLS group of devices (chat_devices, B68.21). Lens keeps each group's epoch and its member devices, and
+// stores every message a member device sends under the group's next sequence number for the others to fetch. It reads
+// only the public framing MLS defines for the delivery service (internal/mlskeys): the group, the epoch, the content
+// type, and of a handshake message (a proposal or a Commit, which the apps send as a PublicMessage) the sender's leaf
+// and the Add and Remove proposals. An application message is a PrivateMessage it cannot open.
+//
+//   - Only a member device of a group posts to it or fetches from it; a device that left fetches up to the Commit that
+//     removed it and nothing after.
+//   - A Commit is taken only for the group's current epoch: the first wins and moves the epoch on, a later one for the
+//     same epoch is ErrChatEpoch (409), so its app merges the winner and commits again. Lens moves the members on from
+//     the Removes and then the Adds it names, by value or by the reference of a proposal sent in the epoch, giving
+//     each added device the leftmost free leaf as MLS does (section 12.4.2). An added device is a live chat device of
+//     someone the sender may chat with (mayChat, which B68.23 widens to contacts and narrows by blocks).
+//   - The Welcome sent with a Commit that adds goes to the mailboxes of exactly the devices it adds.
+//   - A message is kept until every member device fetched past it, or ChatMessageRetention; a Welcome until its device
+//     fetched past it, or the same.
+//   - Each device makes at most ChatDeliveryPerMinute calls a minute.
+//
+// Logs count; they never carry a ciphertext, a group's members or who wrote to whom.
+
+const (
+	// ChatMessageMaxBytes is the largest message a device sends.
+	ChatMessageMaxBytes = 64 << 10
+	// ChatWelcomeMaxBytes is the largest Welcome: it carries the group's tree for the device that joins.
+	ChatWelcomeMaxBytes = 256 << 10
+	// ChatMessageRetention is how long a message or a Welcome is kept when a device never fetches it.
+	ChatMessageRetention = 30 * 24 * time.Hour
+	// ChatDeliveryPerMinute is how many calls to the delivery service one device makes a minute.
+	ChatDeliveryPerMinute = 120
+	// ChatFetchPageMax is the most messages one fetch hands back.
+	ChatFetchPageMax    = 200
+	chatGroupIDMaxBytes = 255
+)
+
+var (
+	// ErrChatDeliveryInvalid is a message, Welcome or group the delivery service does not take.
+	ErrChatDeliveryInvalid = errors.New("economy: chat delivery")
+	// ErrChatNotMember is a device that is not a member of the group (or no such group: the same answer).
+	ErrChatNotMember = errors.New("economy: this device is not a member of that chat")
+	// ErrChatEpoch is a handshake message for an epoch the group has left (or not reached).
+	ErrChatEpoch = errors.New("economy: the chat has moved to another epoch: fetch its messages, then send again")
+	// ErrChatGroupTaken is a group id that is in use.
+	ErrChatGroupTaken = errors.New("economy: a chat with that group id exists")
+	// ErrChatAddRefused is a Commit adding a device of someone the sender may not chat with.
+	ErrChatAddRefused = errors.New("economy: you can add only the devices of people you can chat with")
+	// ErrChatDeliveryBusy is a device that made ChatDeliveryPerMinute calls in this minute.
+	ErrChatDeliveryBusy = errors.New("economy: too many chat messages from this device in the last minute: wait a moment")
+)
+
+// ChatPosted is where a message was stored.
+type ChatPosted struct {
+	Seq   int64 `json:"seq"`
+	Epoch int64 `json:"epoch"` // the group's epoch after it
+	// A Commit's effect, as counts.
+	Added   int `json:"added,omitempty"`
+	Removed int `json:"removed,omitempty"`
+}
+
+// ChatMessage is one stored message as a member device fetches it.
+type ChatMessage struct {
+	Seq     int64     `json:"seq"`
+	Epoch   int64     `json:"epoch"`
+	Kind    string    `json:"kind"`    // handshake or application
+	Message string    `json:"message"` // the MLSMessage, base64url
+	SentAt  time.Time `json:"sent_at"`
+}
+
+// ChatMessagePage is a page of a group's messages after a sequence number.
+type ChatMessagePage struct {
+	Epoch    int64         `json:"epoch"` // the group's epoch now
+	Messages []ChatMessage `json:"messages"`
+	More     bool          `json:"more"`
+}
+
+// ChatWelcome is a Welcome waiting in a device's mailbox.
+type ChatWelcome struct {
+	ID      int64     `json:"id"`
+	Welcome string    `json:"welcome"` // the MLSMessage, base64url
+	SentAt  time.Time `json:"sent_at"`
+}
+
+// chatMember is a device's membership of a group.
+type chatMember struct {
+	leaf       int64
+	joinedSeq  int64
+	fetchedSeq int64
+	leftSeq    *int64
+}
+
+// countChatDeliveryCall counts one call by deviceID in this minute, on its own so a refused call counts too, and
+// answers ErrChatDeliveryBusy past ChatDeliveryPerMinute.
+func (s *DualTokenStore) countChatDeliveryCall(ctx context.Context, deviceID string) error {
+	var calls int
+	err := s.pool.QueryRow(ctx, `INSERT INTO chat_delivery_calls (device_id, minute, calls) VALUES ($1, date_trunc('minute', now()), 1)
+		ON CONFLICT (device_id, minute) DO UPDATE SET calls = chat_delivery_calls.calls + 1 RETURNING calls`, deviceID).Scan(&calls)
+	if err != nil {
+		return fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	if calls > ChatDeliveryPerMinute {
+		return ErrChatDeliveryBusy
+	}
+	return nil
+}
+
+// liveChatDevice checks deviceID is userID's own live chat device, and counts the call.
+func (s *DualTokenStore) liveChatDevice(ctx context.Context, userID, deviceID string) error {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL)`,
+		deviceID, userID).Scan(&ok); err != nil {
+		return fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	if !ok {
+		return ErrChatDeviceNotFound
+	}
+	return s.countChatDeliveryCall(ctx, deviceID)
+}
+
+// CreateChatGroup records the group groupID its creator, userID's device deviceID, made at epoch 0 with itself at leaf 0.
+func (s *DualTokenStore) CreateChatGroup(ctx context.Context, userID, deviceID string, groupID []byte) error {
+	if len(groupID) == 0 || len(groupID) > chatGroupIDMaxBytes {
+		return fmt.Errorf("%w: a group id is 1 to %d bytes", ErrChatDeliveryInvalid, chatGroupIDMaxBytes)
+	}
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `INSERT INTO chat_groups (group_id, created_by) VALUES ($1, $2) ON CONFLICT (group_id) DO NOTHING`, groupID, deviceID)
+	if err != nil {
+		return fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrChatGroupTaken
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO chat_group_members (group_id, device_id, leaf_index, joined_epoch, joined_seq, fetched_seq)
+		VALUES ($1, $2, 0, 0, 0, 0)`, groupID, deviceID); err != nil {
+		return fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// chatMembership reads deviceID's latest membership of groupID inside tx; ErrChatNotMember when it has none.
+func chatMembership(ctx context.Context, tx pgx.Tx, groupID []byte, deviceID string) (chatMember, error) {
+	var m chatMember
+	err := tx.QueryRow(ctx, `SELECT leaf_index, joined_seq, fetched_seq, left_seq FROM chat_group_members
+		WHERE group_id = $1 AND device_id = $2 ORDER BY joined_epoch DESC LIMIT 1`, groupID, deviceID).
+		Scan(&m.leaf, &m.joinedSeq, &m.fetchedSeq, &m.leftSeq)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return m, ErrChatNotMember
+	}
+	if err != nil {
+		return m, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	return m, nil
+}
+
+// PostChatMessage stores message, an MLSMessage for groupID from userID's device deviceID, for the group's other
+// member devices; welcome is the Welcome sent with a Commit that adds, for the devices it adds.
+func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID string, groupID, message, welcome []byte) (ChatPosted, error) {
+	if len(message) == 0 || len(message) > ChatMessageMaxBytes {
+		return ChatPosted{}, fmt.Errorf("%w: a message is 1 byte to 64 KB", ErrChatDeliveryInvalid)
+	}
+	if len(welcome) > ChatWelcomeMaxBytes {
+		return ChatPosted{}, fmt.Errorf("%w: a welcome is at most 256 KB", ErrChatDeliveryInvalid)
+	}
+	m, err := mlskeys.ReadMessage(message)
+	if err != nil {
+		return ChatPosted{}, fmt.Errorf("%w: %v", ErrChatDeliveryInvalid, err)
+	}
+	if !bytes.Equal(m.GroupID, groupID) {
+		return ChatPosted{}, fmt.Errorf("%w: the message is for another group", ErrChatDeliveryInvalid)
+	}
+	kind := "handshake"
+	switch {
+	case m.WireFormat == mlskeys.WirePrivateMessage && m.ContentType == mlskeys.ContentApplication:
+		kind = "application"
+	case m.WireFormat == mlskeys.WirePrivateMessage:
+		return ChatPosted{}, fmt.Errorf("%w: send proposals and commits as a public message, so the chat's members can be followed", ErrChatDeliveryInvalid)
+	}
+	if len(welcome) > 0 && m.ContentType != mlskeys.ContentCommit {
+		return ChatPosted{}, fmt.Errorf("%w: a welcome comes with the commit that adds", ErrChatDeliveryInvalid)
+	}
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
+		return ChatPosted{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ChatPosted{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var epoch, lastSeq int64
+	err = tx.QueryRow(ctx, `SELECT epoch, last_seq FROM chat_groups WHERE group_id = $1 FOR UPDATE`, groupID).Scan(&epoch, &lastSeq)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ChatPosted{}, ErrChatNotMember
+	}
+	if err != nil {
+		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	me, err := chatMembership(ctx, tx, groupID, deviceID)
+	if err != nil {
+		return ChatPosted{}, err
+	}
+	if me.leftSeq != nil {
+		return ChatPosted{}, ErrChatNotMember
+	}
+	if m.Epoch > math.MaxInt64 {
+		return ChatPosted{}, ErrChatEpoch
+	}
+	msgEpoch := int64(m.Epoch)
+	if msgEpoch > epoch || (kind == "handshake" && msgEpoch != epoch) {
+		return ChatPosted{}, ErrChatEpoch
+	}
+	if kind == "handshake" && int64(m.SenderLeaf) != me.leaf {
+		return ChatPosted{}, fmt.Errorf("%w: the message's sender is not this device's leaf", ErrChatDeliveryInvalid)
+	}
+	seq := lastSeq + 1
+	posted := ChatPosted{Seq: seq, Epoch: epoch}
+
+	switch m.ContentType {
+	case mlskeys.ContentProposal:
+		if _, err := tx.Exec(ctx, `INSERT INTO chat_group_proposals (group_id, epoch, proposal_ref, message) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (group_id, proposal_ref) DO NOTHING`, groupID, epoch, m.ProposalRef, message); err != nil {
+			return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+	case mlskeys.ContentCommit:
+		added, removed, err := s.applyChatCommit(ctx, tx, userID, groupID, epoch, seq, me.leaf, m.Commit, welcome)
+		if err != nil {
+			return ChatPosted{}, err
+		}
+		posted.Epoch, posted.Added, posted.Removed = epoch+1, added, removed
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO chat_messages (group_id, seq, sender_device, epoch, kind, ciphertext) VALUES ($1, $2, $3, $4, $5, $6)`,
+		groupID, seq, deviceID, msgEpoch, kind, message); err != nil {
+		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE chat_groups SET last_seq = $2, epoch = $3 WHERE group_id = $1`, groupID, seq, posted.Epoch); err != nil {
+		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	return posted, tx.Commit(ctx)
+}
+
+// applyChatCommit moves groupID's members on from a Commit at epoch, stored as seq, from the member at senderLeaf:
+// first its Removes, then its Adds, each added device at the leftmost free leaf; welcome goes to the added devices.
+func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID string, groupID []byte, epoch, seq, senderLeaf int64,
+	commit []mlskeys.ProposalOrRef, welcome []byte) (added, removed int, err error) {
+	var proposals []*mlskeys.Proposal
+	for _, p := range commit {
+		if p.Proposal != nil {
+			proposals = append(proposals, p.Proposal)
+			continue
+		}
+		var stored []byte
+		err := tx.QueryRow(ctx, `SELECT message FROM chat_group_proposals WHERE group_id = $1 AND epoch = $2 AND proposal_ref = $3`,
+			groupID, epoch, p.Ref).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, fmt.Errorf("%w: the commit names a proposal this chat was not sent in its epoch", ErrChatDeliveryInvalid)
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+		sm, err := mlskeys.ReadMessage(stored)
+		if err != nil || sm.Proposal == nil {
+			return 0, 0, fmt.Errorf("%w: a stored proposal does not read", ErrChatDeliveryInvalid)
+		}
+		proposals = append(proposals, sm.Proposal)
+	}
+
+	leaves := map[int64]string{}
+	rows, err := tx.Query(ctx, `SELECT leaf_index, device_id FROM chat_group_members WHERE group_id = $1 AND left_epoch IS NULL`, groupID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	for rows.Next() {
+		var leaf int64
+		var device string
+		if err := rows.Scan(&leaf, &device); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		leaves[leaf] = device
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+
+	for _, p := range proposals {
+		if p.Type != mlskeys.ProposalRemove {
+			continue
+		}
+		leaf := int64(p.RemoveLeaf)
+		if _, ok := leaves[leaf]; !ok || leaf == senderLeaf {
+			return 0, 0, fmt.Errorf("%w: the commit removes a leaf that is not another member", ErrChatDeliveryInvalid)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE chat_group_members SET left_epoch = $3, left_seq = $4
+			WHERE group_id = $1 AND leaf_index = $2 AND left_epoch IS NULL`, groupID, leaf, epoch+1, seq); err != nil {
+			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+		delete(leaves, leaf)
+		removed++
+	}
+
+	var refs [][]byte
+	var addedDevices []string
+	for _, p := range proposals {
+		if p.Type != mlskeys.ProposalAdd {
+			continue
+		}
+		var device, owner string
+		err := tx.QueryRow(ctx, `SELECT id, user_id FROM chat_devices WHERE signature_key = $1 AND revoked_at IS NULL`, p.Add.SignatureKey).
+			Scan(&device, &owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, fmt.Errorf("%w: the commit adds a key package of no live chat device", ErrChatDeliveryInvalid)
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+		if !mayChat(userID, owner) {
+			return 0, 0, ErrChatAddRefused
+		}
+		for _, d := range leaves {
+			if d == device {
+				return 0, 0, fmt.Errorf("%w: the commit adds a device that is a member", ErrChatDeliveryInvalid)
+			}
+		}
+		leaf := int64(0)
+		for ; ; leaf++ {
+			if _, taken := leaves[leaf]; !taken {
+				break
+			}
+		}
+		leaves[leaf] = device
+		if _, err := tx.Exec(ctx, `INSERT INTO chat_group_members (group_id, device_id, leaf_index, joined_epoch, joined_seq, fetched_seq)
+			VALUES ($1, $2, $3, $4, $5, $5)`, groupID, device, leaf, epoch+1, seq); err != nil {
+			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+		refs = append(refs, mlskeys.KeyPackageRef(p.Add.Raw))
+		addedDevices = append(addedDevices, device)
+		added++
+	}
+
+	if added > 0 || len(welcome) > 0 {
+		if added == 0 {
+			return 0, 0, fmt.Errorf("%w: a welcome comes with a commit that adds", ErrChatDeliveryInvalid)
+		}
+		if len(welcome) == 0 {
+			return 0, 0, fmt.Errorf("%w: a commit that adds comes with its welcome", ErrChatDeliveryInvalid)
+		}
+		w, err := mlskeys.ReadWelcome(welcome)
+		if err != nil {
+			return 0, 0, fmt.Errorf("%w: %v", ErrChatDeliveryInvalid, err)
+		}
+		if !sameRefs(w.KeyPackages, refs) {
+			return 0, 0, fmt.Errorf("%w: the welcome is not for exactly the devices the commit adds", ErrChatDeliveryInvalid)
+		}
+		for _, device := range addedDevices {
+			if _, err := tx.Exec(ctx, `INSERT INTO chat_welcomes (device_id, group_id, welcome) VALUES ($1, $2, $3)`,
+				device, groupID, welcome); err != nil {
+				return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+			}
+		}
+	}
+	// A new epoch voids the proposals of the last.
+	if _, err := tx.Exec(ctx, `DELETE FROM chat_group_proposals WHERE group_id = $1`, groupID); err != nil {
+		return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	return added, removed, nil
+}
+
+// sameRefs reports whether a and b hold the same references, in any order.
+func sameRefs(a, b [][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sorted := func(in [][]byte) [][]byte {
+		out := append([][]byte(nil), in...)
+		sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i], out[j]) < 0 })
+		return out
+	}
+	sa, sb := sorted(a), sorted(b)
+	for i := range sa {
+		if !bytes.Equal(sa[i], sb[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// FetchChatMessages hands userID's device deviceID up to limit of groupID's messages after the sequence number
+// after, oldest first. Asking for the messages after a number says the device has those up to it: once every member
+// device has, they are deleted. A device that left gets nothing after the Commit that removed it.
+func (s *DualTokenStore) FetchChatMessages(ctx context.Context, userID, deviceID string, groupID []byte, after int64, limit int) (ChatMessagePage, error) {
+	if limit <= 0 || limit > ChatFetchPageMax {
+		limit = ChatFetchPageMax
+	}
+	if after < 0 {
+		after = 0
+	}
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
+		return ChatMessagePage{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ChatMessagePage{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	page := ChatMessagePage{Messages: []ChatMessage{}}
+	var lastSeq int64
+	err = tx.QueryRow(ctx, `SELECT epoch, last_seq FROM chat_groups WHERE group_id = $1`, groupID).Scan(&page.Epoch, &lastSeq)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ChatMessagePage{}, ErrChatNotMember
+	}
+	if err != nil {
+		return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	me, err := chatMembership(ctx, tx, groupID, deviceID)
+	if err != nil {
+		return ChatMessagePage{}, err
+	}
+	upTo := lastSeq
+	if me.leftSeq != nil {
+		upTo = *me.leftSeq
+	}
+	from := max(after, me.joinedSeq)
+	rows, err := tx.Query(ctx, `SELECT seq, epoch, kind, ciphertext, created_at FROM chat_messages
+		WHERE group_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq LIMIT $4`, groupID, from, upTo, limit+1)
+	if err != nil {
+		return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	for rows.Next() {
+		var msg ChatMessage
+		var body []byte
+		if err := rows.Scan(&msg.Seq, &msg.Epoch, &msg.Kind, &body, &msg.SentAt); err != nil {
+			rows.Close()
+			return ChatMessagePage{}, err
+		}
+		msg.Message = b64url.EncodeToString(body)
+		page.Messages = append(page.Messages, msg)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return ChatMessagePage{}, err
+	}
+	if len(page.Messages) > limit {
+		page.Messages, page.More = page.Messages[:limit], true
+	}
+	if fetched := min(from, upTo); fetched > me.fetchedSeq {
+		if _, err := tx.Exec(ctx, `UPDATE chat_group_members SET fetched_seq = $3
+			WHERE group_id = $1 AND device_id = $2 AND joined_seq = $4`, groupID, deviceID, fetched, me.joinedSeq); err != nil {
+			return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+		// Every member device has the messages up to the least of their fetched marks: those go.
+		if _, err := tx.Exec(ctx, `DELETE FROM chat_messages WHERE group_id = $1
+			AND seq <= (SELECT min(fetched_seq) FROM chat_group_members WHERE group_id = $1 AND left_epoch IS NULL)`, groupID); err != nil {
+			return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
+		}
+	}
+	return page, tx.Commit(ctx)
+}
+
+// FetchChatWelcomes hands userID's device deviceID the Welcomes in its mailbox after the id after; asking for those
+// after an id deletes the ones up to it.
+func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID string, after int64) ([]ChatWelcome, error) {
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
+		return nil, err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM chat_welcomes WHERE device_id = $1 AND id <= $2`, deviceID, after); err != nil {
+		return nil, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, welcome, created_at FROM chat_welcomes WHERE device_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
+		deviceID, after, ChatFetchPageMax)
+	if err != nil {
+		return nil, fmt.Errorf("economy: chat delivery: %w", err)
+	}
+	defer rows.Close()
+	out := []ChatWelcome{}
+	for rows.Next() {
+		var w ChatWelcome
+		var body []byte
+		if err := rows.Scan(&w.ID, &body, &w.SentAt); err != nil {
+			return nil, err
+		}
+		w.Welcome = b64url.EncodeToString(body)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// SweepChatDelivery deletes the messages and Welcomes older than ChatMessageRetention, and the rate limit's rows older
+// than an hour. deleted counts the messages and Welcomes.
+func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, err error) {
+	cutoff := time.Now().Add(-ChatMessageRetention)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM chat_messages WHERE created_at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("economy: chat delivery sweep: %w", err)
+	}
+	deleted = tag.RowsAffected()
+	if tag, err = s.pool.Exec(ctx, `DELETE FROM chat_welcomes WHERE created_at < $1`, cutoff); err != nil {
+		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
+	}
+	deleted += tag.RowsAffected()
+	if _, err := s.pool.Exec(ctx, `DELETE FROM chat_delivery_calls WHERE minute < now() - interval '1 hour'`); err != nil {
+		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
+	}
+	return deleted, nil
+}
