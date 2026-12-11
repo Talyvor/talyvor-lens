@@ -33,6 +33,7 @@ var reviewed = map[string]string{
 	"internal/economy/agent_rules.go payeeIDs query":                                                                                                        "query from a fixed map keyed by payee kind",
 	"internal/economy/agent_wallet_kinds.go DualTokenStore.keepOwnerWallet insert":                                                                          "insert is a local string literal",
 	"internal/economy/agent_wallets.go DualTokenStore.openAgentWallet insert":                                                                               "insert is a local string literal",
+	"internal/economy/chat_people.go chatPeople query":                                                                                                      "every caller passes a constant built from the const chatProfileColumns; values as $n",
 	"internal/economy/company_loans.go DualTokenStore.loans `SELECT ` + loanColumns + ` FROM agent_loans ` + where + ` ORDER BY offered_at DESC, id`":       "where: literal clauses from all three callers, values as $n",
 	"internal/economy/credit_line.go DualTokenStore.setLinePause `UPDATE company_credit_lines SET ` + set + `, updated_at = now() WHERE workspace_id = $1`": "set: one of two literal assignments (pause/resume)",
 	"internal/economy/currency_accounts.go DualTokenStore.openCompanyCurrencyAccount insert":                                                                "insert is a local string literal",
