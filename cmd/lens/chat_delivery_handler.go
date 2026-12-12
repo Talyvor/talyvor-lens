@@ -30,6 +30,9 @@ import (
 //	GET  /v1/chat/devices/{deviceID}/welcomes?after=
 //	                                             the Welcomes in that device's mailbox after the id after
 //
+// B68.37: a Commit adding or removing another person's devices from a device whose person is not an admin of the chat
+// answers 403, and one taking it past 250 people 409 (chat_groups_handler.go has the chat's roles and name).
+//
 // A device that is not a member of the group gets 403; a device that is not the person's own, live, 404; past the
 // rate limit 429. Logs count only: never a ciphertext, a group, its members or who wrote to whom.
 
@@ -44,11 +47,12 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, economy.ErrChatDeliveryInvalid):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, economy.ErrChatNotMember), errors.Is(err, economy.ErrChatAddRefused):
+	case errors.Is(err, economy.ErrChatNotMember), errors.Is(err, economy.ErrChatAddRefused), errors.Is(err, economy.ErrChatNotAdmin):
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatDeviceNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, economy.ErrChatEpoch), errors.Is(err, economy.ErrChatGroupTaken):
+	case errors.Is(err, economy.ErrChatEpoch), errors.Is(err, economy.ErrChatGroupTaken), errors.Is(err, economy.ErrChatGroupFull),
+		errors.Is(err, economy.ErrChatLastAdmin):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrChatDeliveryBusy):
 		w.Header().Set("Retry-After", "60")
