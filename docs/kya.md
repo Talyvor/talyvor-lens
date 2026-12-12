@@ -165,15 +165,19 @@ sends with that request:
   `sig2` over `"@authority"` and `"@path"`, with `created`, `expires` (8 minutes later, or when the credential expires
   if sooner), `keyid`, `alg="Ed25519"`, a 64-byte `nonce` and the `tag`;
 - `agentic_consumer`: the Agentic Consumer Recognition Object for the request's body — `nonce` (the signature's),
-  `idToken`, `kid` (the signature's `keyid`), `alg` and `signature`.
+  `idToken`, `contextualData`, `kid` (the signature's `keyid`), `alg` and `signature`.
+
+`contextualData` is where the specification puts the person's device and location identifiers. Talyvor's is always
+the empty object, `{}`: no device, location or other data about the person leaves Lens in it.
 
 `idToken` is the credential as a JWT of `typ` `JWT+ext.id_token`, signed by Talyvor with the keys above: every claim
 of the credential, `aud` the merchant's origin (`https://shop.example`), `exp` the signature's, and `cnf.jwk` (RFC
 7800) the agent's own Ed25519 key, the one both signatures are made with. Its `jti` is the credential's, so revoking
 the credential revokes it.
 
-The object's `signature` is Ed25519, base64, over the compact JSON of its other four fields in the order above:
-`{"nonce":…,"idToken":…,"kid":…,"alg":…}`.
+The object's `signature` is Ed25519, base64, over the compact JSON of its other five fields in the order above:
+`{"nonce":…,"idToken":…,"contextualData":{},"kid":…,"alg":…}`. An object whose `contextualData` was changed after
+signing does not verify.
 
 ### Checking one
 
@@ -186,7 +190,8 @@ Online, ask Talyvor, which does all of that and also checks the credential still
 
     POST /v1/kya/verify/tap
     {"authority": "shop.example", "path": "/checkout", "signature_input": "…", "signature": "…",
-     "agentic_consumer": {"nonce": "…", "idToken": "…", "kid": "…", "alg": "Ed25519", "signature": "…"}}
+     "agentic_consumer": {"nonce": "…", "idToken": "…", "contextualData": {}, "kid": "…", "alg": "Ed25519",
+     "signature": "…"}}
 
 It answers `{"valid": true, "tag", "claims"}`, or `{"valid": false, "reason"}`. Each one verifies once: its nonce is
 then used.
