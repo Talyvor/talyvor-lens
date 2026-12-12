@@ -289,7 +289,7 @@ func (s *DualTokenStore) GrantAgentService(ctx context.Context, workspaceID, age
 		if err := refuseIfLockedDown(ctx, tx, workspaceID); err != nil {
 			return out, err
 		}
-		if err := s.authorizeSignedTx(ctx, tx, workspaceID, serviceGrantPurpose(agentID, providerID, g), a, ErrPasskeyRequired); err != nil {
+		if err := s.authorizeLooserTx(ctx, tx, workspaceID, serviceGrantPurpose(agentID, providerID, g), a, ErrPasskeyRequired); err != nil { // B71.1
 			return out, err
 		}
 	}

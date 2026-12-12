@@ -271,7 +271,15 @@ func (s *DualTokenStore) AuthorizeResume(ctx context.Context, workspaceID, agent
 	if err := refuseIfLockedDown(ctx, s.pool, workspaceID); err != nil { // B41.116
 		return err
 	}
-	return s.authorizeSigned(ctx, workspaceID, resumePurpose(agentID), a)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := s.authorizeLooserTx(ctx, tx, workspaceID, resumePurpose(agentID), a, ErrPasskeyRequired); err != nil { // B71.1
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // ListAgentSpendAlerts reads a workspace's alerts, newest first.
