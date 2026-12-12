@@ -82,7 +82,8 @@ func (c *b6835Invites) contact(a, b string) string {
 // B68.35 — a link made to share holds a 32-character token, works for 14 days and shows whoever opens it only the
 // sender's chosen name. Someone whose identity check has not passed can't use it and it stays as it was; the first
 // person with a passed check who uses it becomes the sender's contact, and then it is used for everyone. The sender
-// can't use their own link, an expired link is used by nobody, and Lens keeps only the token's SHA-256.
+// can't use their own link, someone whose ask the sender declined can't use it to overturn that, an expired link is
+// used by nobody, and Lens keeps only the token's SHA-256.
 func TestB6835_ALinkJoinsOnceAndExpires(t *testing.T) {
 	c := newB6835Invites(t, "ws-b6835-link")
 
@@ -139,14 +140,27 @@ func TestB6835_ALinkJoinsOnceAndExpires(t *testing.T) {
 		t.Fatalf("open a used link = %d; want 410", code)
 	}
 
+	if _, err := c.pool.Exec(context.Background(), `INSERT INTO chat_contacts (asker_id, asked_id, workspace_id, status, answered_at)
+		VALUES ($1, $2, $3, 'declined', now())`, c.bob, c.ada, c.ws); err != nil {
+		t.Fatal(err)
+	}
+	_, out = c.call(c.ada, http.MethodPost, "/v1/chat/invites", ``)
+	declined := strings.TrimPrefix(out["link"].(string), economy.ChatInviteLinkBase)
+	if code, out := c.call(c.bob, http.MethodPost, "/v1/chat/invites/"+declined+"/use", ``); code != http.StatusGone || c.contact(c.bob, c.ada) != "declined" {
+		t.Fatalf("Bob, whose ask Ada declined, uses her link = %d %v; want 410 and her decline kept", code, out)
+	}
+	if code, _ := c.raw("", http.MethodGet, "/v1/public/chat-invites/"+declined, ""); code != http.StatusOK {
+		t.Fatalf("open the link Bob could not use = %d; want 200: it stays as it was", code)
+	}
+
 	_, out = c.call(c.ada, http.MethodPost, "/v1/chat/invites", ``)
 	old := strings.TrimPrefix(out["link"].(string), economy.ChatInviteLinkBase)
 	if _, err := c.pool.Exec(context.Background(), `UPDATE chat_invites SET created_at = now() - interval '15 days',
 		expires_at = now() - interval '1 day' WHERE id = $1`, out["id"]); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := c.call(c.bob, http.MethodPost, "/v1/chat/invites/"+old+"/use", ``); code != http.StatusGone || c.contact(c.bob, c.ada) != "" {
-		t.Fatalf("Bob uses an expired link = %d %v; want 410 and no contact", code, out)
+	if code, out := c.call(c.dan, http.MethodPost, "/v1/chat/invites/"+old+"/use", ``); code != http.StatusGone {
+		t.Fatalf("Dan uses an expired link = %d %v; want 410", code, out)
 	}
 	if code, out := c.call(c.carol, http.MethodPost, "/v1/chat/invites", ``); code != http.StatusForbidden {
 		t.Fatalf("Carol, unchecked, makes a link = %d %v; want 403", code, out)

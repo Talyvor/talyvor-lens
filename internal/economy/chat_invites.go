@@ -211,7 +211,7 @@ func (s *DualTokenStore) ChatInviteFor(ctx context.Context, token string) (ChatI
 
 // UseChatInvite uses the link token for caller, once they have a handle and a passed identity check: it makes them
 // and its sender contacts and answers the sender. A link the two of them can't use (one blocked the other) answers
-// ErrChatInviteGone and stays as it was.
+// ErrChatInviteGone and stays as it was, as does one whose sender declined caller's ask.
 func (s *DualTokenStore) UseChatInvite(ctx context.Context, caller, token string) (ChatPerson, error) {
 	if err := s.chatInviter(ctx, caller); err != nil {
 		return ChatPerson{}, err
@@ -233,6 +233,11 @@ func (s *DualTokenStore) UseChatInvite(ctx context.Context, caller, token string
 	}
 	if blocked, err := chatBlocked(ctx, tx, caller, inviter); err != nil || blocked {
 		return ChatPerson{}, errors.Join(err, ErrChatInviteGone)
+	}
+	var declined bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_contacts
+		WHERE asker_id = $1 AND asked_id = $2 AND status = 'declined')`, caller, inviter).Scan(&declined); err != nil || declined {
+		return ChatPerson{}, errors.Join(err, ErrChatInviteGone) // the sender said no to caller: a link never overturns it
 	}
 	tag, err := tx.Exec(ctx, `UPDATE chat_contacts SET status = 'accepted', answered_at = now()
 		WHERE (asker_id = $1 AND asked_id = $2) OR (asker_id = $2 AND asked_id = $1)`, inviter, caller)

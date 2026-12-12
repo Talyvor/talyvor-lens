@@ -28,8 +28,9 @@ type InviteTexter interface {
 }
 
 // InviteText is the invite's words: who asked, and the link. Talyvor's name comes first, and the sender's chosen name
-// goes in only when it is plain letters, spaces, apostrophes and hyphens, at most 40: a name that could read as a link,
-// a number or an instruction is sent as "Someone", so nobody can make Talyvor's sender text their own words.
+// goes in only when it is at most three words of plain letters, apostrophes and hyphens, at most 30 characters: a name
+// that could read as a link, a number or an instruction is sent as "Someone", so nobody can make Talyvor's sender text
+// their own words.
 func InviteText(name, link string) string {
 	if !plainName(name) {
 		name = "Someone"
@@ -38,7 +39,7 @@ func InviteText(name, link string) string {
 }
 
 func plainName(name string) bool {
-	if name == "" || utf8.RuneCountInString(name) > 40 || strings.TrimSpace(name) != name {
+	if name == "" || utf8.RuneCountInString(name) > 30 || len(strings.Fields(name)) > 3 || strings.Join(strings.Fields(name), " ") != name {
 		return false
 	}
 	for _, r := range name {
