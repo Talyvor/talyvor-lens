@@ -49,6 +49,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"agent_receipt":          {"Receipt", reads},
 
 	"read_owner_messages":     {"Your owner's messages", reads},
+	"get_message_attachment":  {"What your owner attached", reads}, // B69.5
 	"message_owner":           {"Write to your owner", moves},
 	"service_suggest_connect": {"Show a service to connect", moves},
 	"service_search":          {"Search a service", reads},

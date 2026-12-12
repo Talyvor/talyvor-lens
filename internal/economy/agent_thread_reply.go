@@ -95,7 +95,16 @@ func (s *DualTokenStore) ThreadSince(ctx context.Context, workspaceID, agentID, 
 		page.Messages = append(page.Messages, m)
 		page.Cursor = threadCursor(m.CreatedAt, id)
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	rows.Close()
+	// B69.5: the agent sees what is attached, and reads each through get_message_attachment, a link's text included.
+	msgs := make([]*ThreadMessage, len(page.Messages))
+	for i := range page.Messages {
+		msgs[i] = &page.Messages[i]
+	}
+	return page, s.withAttachments(ctx, workspaceID, agentID, msgs, false)
 }
 
 // threadTurnPrompt is what the model reads for a reply turn: who it is, and its own thread, oldest first.
@@ -110,7 +119,15 @@ func threadTurnPrompt(name string, thread []ThreadMessage) string {
 		if m.Author == ThreadAgent {
 			who = "You"
 		}
-		fmt.Fprintf(&b, "\n%s (%s): %s\n", who, m.CreatedAt.UTC().Format("2 Jan 15:04 UTC"), m.Body)
+		body := m.Body
+		if len(m.Attachments) > 0 { // B69.5: what is attached is named, never read into the turn
+			kinds := make([]string, len(m.Attachments))
+			for i, a := range m.Attachments {
+				kinds[i] = "a " + a.Kind
+			}
+			body = strings.TrimSpace(body + " [attached: " + strings.Join(kinds, ", ") + "]")
+		}
+		fmt.Fprintf(&b, "\n%s (%s): %s\n", who, m.CreatedAt.UTC().Format("2 Jan 15:04 UTC"), body)
 	}
 	return b.String()
 }
@@ -118,7 +135,9 @@ func threadTurnPrompt(name string, thread []ThreadMessage) string {
 // threadTurnContext is the latest messages of the thread a turn reads, oldest first, at most threadTurnMessages and
 // threadTurnChars characters, the newest always kept.
 func (s *DualTokenStore) threadTurnContext(ctx context.Context, workspaceID, agentID string) ([]ThreadMessage, error) {
-	rows, err := s.pool.Query(ctx, `SELECT author, body, created_at FROM agent_thread_messages
+	rows, err := s.pool.Query(ctx, `SELECT author, body, created_at,
+		(SELECT array_agg(a.kind ORDER BY a.position) FROM agent_thread_attachments a WHERE a.message_id = m.id)
+		FROM agent_thread_messages m
 		WHERE workspace_id = $1 AND agent_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3`, workspaceID, agentID, threadTurnMessages)
 	if err != nil {
 		return nil, err
@@ -128,8 +147,12 @@ func (s *DualTokenStore) threadTurnContext(ctx context.Context, workspaceID, age
 	chars := 0
 	for rows.Next() {
 		var m ThreadMessage
-		if err := rows.Scan(&m.Author, &m.Body, &m.CreatedAt); err != nil {
+		var kinds []string
+		if err := rows.Scan(&m.Author, &m.Body, &m.CreatedAt, &kinds); err != nil {
 			return nil, err
+		}
+		for _, k := range kinds {
+			m.Attachments = append(m.Attachments, ThreadAttachment{Kind: k})
 		}
 		if chars += utf8.RuneCountInString(m.Body); chars > threadTurnChars && len(newest) > 0 {
 			break
