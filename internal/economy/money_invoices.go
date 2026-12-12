@@ -570,10 +570,15 @@ func (s *DualTokenStore) PayInvoiceByCard(ctx context.Context, c InvoiceCardPaym
 		AND partner_account_ref = $4`, "macc_"+uuid.NewString(), inv.WorkspaceID, inv.Currency, cardPartnerRef).Scan(&partner); err != nil {
 		return Invoice{}, fmt.Errorf("economy: card partner account: %w", err)
 	}
+	// B71.3: live money for an agent whose workspace has no live key lands in its company account.
+	to, _, err := s.keylessAgentHold(ctx, inv.AccountID, c.Funding)
+	if err != nil {
+		return Invoice{}, err
+	}
 	e := MoneyEntry{WorkspaceID: inv.WorkspaceID, Capability: CapabilityPaymentsIn, Kind: "invoice_card",
 		IdempotencyKey: "invoice_card:" + c.SessionID, Funding: c.Funding, Memo: "Card payment of invoice " + inv.Number,
 		Counterparty: c.Payer, PartnerRef: c.SessionID,
-		Postings: []MoneyPosting{{AccountID: partner, AmountMinor: -c.AmountMinor}, {AccountID: inv.AccountID, AmountMinor: c.AmountMinor}}}
+		Postings: []MoneyPosting{{AccountID: partner, AmountMinor: -c.AmountMinor}, {AccountID: to, AmountMinor: c.AmountMinor}}}
 	// As PostMoney does: screened before the locks (B50.15), and judged by monitoring once it has moved.
 	if err := s.screenBeforeLocks(ctx, e); err != nil {
 		return Invoice{}, err
@@ -586,7 +591,9 @@ func (s *DualTokenStore) PayInvoiceByCard(ctx context.Context, c InvoiceCardPaym
 	if e, err = postMoneyTx(ctx, tx, e, screenedBeforeLocks{}); err != nil {
 		return Invoice{}, err
 	}
-	if err := acceptInvoicePayment(ctx, tx, inv, e.ID, "card", c.Funding, c.PaymentIntent, c.AmountMinor, c.ProcessorFeeMinor); err != nil {
+	landed := inv // its fee is taken where the money landed
+	landed.AccountID = to
+	if err := acceptInvoicePayment(ctx, tx, landed, e.ID, "card", c.Funding, c.PaymentIntent, c.AmountMinor, c.ProcessorFeeMinor); err != nil {
 		return Invoice{}, err
 	}
 	if err := commitMoney(ctx, tx); err != nil {
@@ -644,10 +651,12 @@ func (s *DualTokenStore) ReturnInvoiceCardPayment(ctx context.Context, paymentIn
 	if err != nil {
 		return Invoice{}, err
 	}
-	var partner string
+	var partner, landed string // B71.3: where it landed is not the invoice's account when it was held for a key
 	for _, p := range paid.Postings {
 		if p.AmountMinor < 0 {
 			partner = p.AccountID
+		} else {
+			landed = p.AccountID
 		}
 	}
 	at := strconv.FormatInt(refunded, 10)
@@ -655,7 +664,7 @@ func (s *DualTokenStore) ReturnInvoiceCardPayment(ctx context.Context, paymentIn
 	if _, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: inv.WorkspaceID, Capability: CapabilityPaymentsIn, Kind: "invoice_card_returned",
 		IdempotencyKey: "invoice_card_returned:" + entryID + ":" + at, Funding: paid.Funding, Memo: "Card payment of invoice " + inv.Number + " refunded",
 		Counterparty: paid.Counterparty, PartnerRef: paid.PartnerRef,
-		Postings: []MoneyPosting{{AccountID: inv.AccountID, AmountMinor: -(refunded - returned)}, {AccountID: partner, AmountMinor: refunded - returned}}},
+		Postings: []MoneyPosting{{AccountID: landed, AmountMinor: -(refunded - returned)}, {AccountID: partner, AmountMinor: refunded - returned}}},
 		screenedBeforeLocks{}); err != nil {
 		return Invoice{}, err
 	}
@@ -667,7 +676,7 @@ func (s *DualTokenStore) ReturnInvoiceCardPayment(ctx context.Context, paymentIn
 		if _, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: inv.WorkspaceID, Capability: CapabilityMerchantAcceptance, Kind: "acceptance_fee_returned",
 			IdempotencyKey: "acceptance_fee_returned:" + entryID + ":" + at, Funding: paid.Funding,
 			Memo:     "Talyvor's fee for accepting a payment of invoice " + inv.Number + ", given back with its refund",
-			Postings: []MoneyPosting{{AccountID: revenue, AmountMinor: -back}, {AccountID: inv.AccountID, AmountMinor: back}}}, nil); err != nil {
+			Postings: []MoneyPosting{{AccountID: revenue, AmountMinor: -back}, {AccountID: landed, AmountMinor: back}}}, nil); err != nil {
 			return Invoice{}, err
 		}
 	}

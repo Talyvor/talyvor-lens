@@ -157,6 +157,11 @@ func TestMoneyLedger_AThousandRandomEntriesKeepEveryBalance(t *testing.T) {
 	}
 	planGatesOnPlan(t, pool, ws, "team", false) // live money needs a plan with live money, and a clearance
 	liveVerified(t, pool, ws)                   // and, B30.4, a verification level
+	// B71.3: and, to reach its agent's account, a phone key.
+	if _, err := pool.Exec(gb, `INSERT INTO workspace_device_keys (id, workspace_id, platform, public_key, attestation)
+		VALUES ('dev_' || $1, $1, 'test', '\x00', '\x00')`, ws); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.ClearCapability(gb, CapabilityCurrencyAccounts, "nicolai", ClearanceTerms{Reference: "B30.2 test",
 		Licence: "EMI-900123", Partner: "Test Payments Ltd", Countries: []string{"GB"}, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)

@@ -947,7 +947,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		case errors.Is(err, economy.ErrWalletMoveExpired), errors.Is(err, money.ErrRefused), errors.Is(err, money.ErrInsufficientFunds):
 			writeJSONErr(w, http.StatusConflict, err.Error())
 		case errors.As(err, &refusal), errors.As(err, new(*screening.Refusal)), errors.Is(err, economy.ErrWalletMoveUnsigned),
-			errors.Is(err, passkey.ErrInvalid):
+			errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.3
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrAgentWalletsOff), errors.Is(err, economy.ErrNoRampPartner), errors.Is(err, partners.ErrScreeningUnavailable):
 			writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
@@ -2174,7 +2174,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 				errors.Is(err, economy.ErrMoneyAccountNotOpen), errors.Is(err, economy.ErrPayeeCannotBePaid):
 				writeJSONErr(w, http.StatusConflict, err.Error())
 			case errors.Is(err, economy.ErrAgentRule), errors.Is(err, economy.ErrApprovalRequired), errors.Is(err, economy.ErrCapabilityNotCleared),
-				errors.Is(err, workspace.ErrMoneyWall):
+				errors.Is(err, workspace.ErrMoneyWall), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.3: the payee's workspace has no key
 				writeJSONErr(w, http.StatusForbidden, err.Error())
 			case errors.Is(err, economy.ErrAccountNotOpened):
 				writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
