@@ -127,7 +127,7 @@ func cleanJPEG(b []byte) ([]byte, error) {
 		if marker == 0xDA { // a scan: its coded data runs to the next marker that is not a stuffed byte or a restart
 			j := i
 			for ; j+1 < len(b); j++ {
-				if b[j] == 0xFF && b[j+1] != 0x00 && !(b[j+1] >= 0xD0 && b[j+1] <= 0xD7) && b[j+1] != 0xFF {
+				if b[j] == 0xFF && b[j+1] != 0x00 && (b[j+1] < 0xD0 || b[j+1] > 0xD7) && b[j+1] != 0xFF {
 					break
 				}
 			}
@@ -179,14 +179,12 @@ func withOrientation(jpeg []byte, orientation uint16) []byte {
 	if orientation == 0 {
 		return jpeg
 	}
-	exif := []byte("Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08" + // the TIFF header, its first directory at 8
+	seg := []byte("\xFF\xE1\x00\x22" + // APP1, 34 bytes with its length
+		"Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08" + // the TIFF header, its first directory at 8
 		"\x00\x01" + // one entry
 		"\x01\x12\x00\x03\x00\x00\x00\x01") // Orientation, SHORT, one of them
-	exif = binary.BigEndian.AppendUint16(exif, orientation)
-	exif = append(exif, 0, 0, 0, 0, 0, 0) // the value's padding, and no next directory
-	seg := []byte{0xFF, 0xE1}
-	seg = binary.BigEndian.AppendUint16(seg, uint16(len(exif)+2))
-	seg = append(seg, exif...)
+	seg = binary.BigEndian.AppendUint16(seg, orientation)
+	seg = append(seg, 0, 0, 0, 0, 0, 0) // the value's padding, and no next directory
 	return append(append(jpeg[:2:2], seg...), jpeg[2:]...)
 }
 
@@ -252,6 +250,6 @@ func cleanWebP(b []byte) ([]byte, error) {
 		}
 		i = end
 	}
-	binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8))
+	binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8)) //nolint:gosec // G115: out is no larger than the RIFF it came from
 	return out, nil
 }

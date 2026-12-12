@@ -53,11 +53,10 @@ func boxes(b []byte, from, to int) ([]box, error) {
 			if i+16 > to {
 				return nil, errors.New("a HEIC box is cut short")
 			}
-			large := binary.BigEndian.Uint64(b[i+8:])
-			if large > uint64(to-i) {
+			if binary.BigEndian.Uint32(b[i+8:]) != 0 {
 				return nil, errors.New("a HEIC box runs past the file")
 			}
-			size, head = int(large), 16
+			size, head = int(binary.BigEndian.Uint32(b[i+12:])), 16
 		}
 		if size < head || size > to-i {
 			return nil, errors.New("a HEIC box runs past the file")
@@ -68,14 +67,15 @@ func boxes(b []byte, from, to int) ([]box, error) {
 	return out, nil
 }
 
-// reader reads big-endian fields from b[pos:end], remembering the first read past end.
+// reader reads big-endian fields from b[pos:end], remembering the first read past end. A field of 8 bytes must fit
+// in 4: nothing in a 10 MB photo lies further.
 type reader struct {
 	b        []byte
 	pos, end int
 	short    bool
 }
 
-func (r *reader) uint(n int) uint64 {
+func (r *reader) uint(n int) int {
 	if n == 0 {
 		return 0
 	}
@@ -84,12 +84,20 @@ func (r *reader) uint(n int) uint64 {
 		r.pos = r.end
 		return 0
 	}
-	var v uint64
-	for _, c := range r.b[r.pos : r.pos+n] {
-		v = v<<8 | uint64(c)
-	}
+	field := r.b[r.pos : r.pos+n]
 	r.pos += n
-	return v
+	if n > 4 {
+		if binary.BigEndian.Uint32(field) != 0 {
+			r.short = true
+			return 0
+		}
+		field = field[n-4:]
+	}
+	var v uint32
+	for _, c := range field {
+		v = v<<8 | uint32(c)
+	}
+	return int(v)
 }
 
 func (r *reader) cstring() string {
@@ -105,7 +113,7 @@ func (r *reader) cstring() string {
 }
 
 // metadataItems are the ids of meta's Exif and XMP items, read from its iinf box.
-func metadataItems(b []byte, iinf box) (map[uint64]bool, error) {
+func metadataItems(b []byte, iinf box) (map[int]bool, error) {
 	r := &reader{b: b, pos: iinf.start, end: iinf.end}
 	version := r.uint(1)
 	r.uint(3)
@@ -121,7 +129,7 @@ func metadataItems(b []byte, iinf box) (map[uint64]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := map[uint64]bool{}
+	items := map[int]bool{}
 	for _, e := range entries {
 		if e.typ != "infe" {
 			continue
@@ -129,7 +137,7 @@ func metadataItems(b []byte, iinf box) (map[uint64]bool, error) {
 		r := &reader{b: b, pos: e.start, end: e.end}
 		v := r.uint(1)
 		r.uint(3)
-		var id uint64
+		var id int
 		typ, contentType := "mime", ""
 		switch {
 		case v < 2:
@@ -230,20 +238,20 @@ func cleanHEIC(in []byte) ([]byte, error) {
 			return nil, errors.New("an iloc field size this cannot read")
 		}
 	}
-	var count uint64
+	var count int
 	if v < 2 {
 		count = r.uint(2)
 	} else {
 		count = r.uint(4)
 	}
 	for ; count > 0 && !r.short; count-- {
-		var id uint64
+		var id int
 		if v < 2 {
 			id = r.uint(2)
 		} else {
 			id = r.uint(4)
 		}
-		method := uint64(0)
+		method := 0
 		if v > 0 {
 			method = r.uint(2) & 0x0F
 		}
@@ -256,12 +264,12 @@ func cleanHEIC(in []byte) ([]byte, error) {
 			if !items[id] {
 				continue
 			}
-			var from, to uint64
+			var from, to int
 			switch {
 			case method == 0 && dataRef == 0:
-				from, to = 0, uint64(len(b))
+				from, to = 0, len(b)
 			case method == 1 && idat != nil:
-				from, to = uint64(idat.start), uint64(idat.end)
+				from, to = idat.start, idat.end
 			default:
 				return nil, errors.New("metadata stored where this cannot reach")
 			}
