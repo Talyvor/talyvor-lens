@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,9 +47,10 @@ func (p *b6826Pusher) settle(want int) []b6826Push {
 	return append([]b6826Push(nil), p.sent...)
 }
 
-const (
-	b6826AdaToken   = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
-	b6826PhoneToken = "b1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+// Made-up push tokens: an APNs token is 64 hex characters.
+var (
+	b6826AdaToken   = strings.Repeat("a1", 32)
+	b6826PhoneToken = strings.Repeat("b2", 32)
 	b6826TabToken   = "fcm-token:APA91bH_b6826-registration.token"
 )
 
