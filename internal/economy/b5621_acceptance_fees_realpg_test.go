@@ -184,6 +184,11 @@ func TestB5621_ALivePaymentStaysInSandboxUntilAcceptingPaymentsIsCleared(t *test
 	}
 	planGatesOnPlan(t, pool, ws, "team", false)
 	liveVerified(t, pool, ws)
+	// B71.3: live money reaches the selling agent's account only once the workspace has a key.
+	if _, err := pool.Exec(gb, `INSERT INTO workspace_device_keys (id, workspace_id, platform, public_key, attestation)
+		VALUES ('dev_' || $1, $1, 'test', '\x00', '\x00')`, ws); err != nil {
+		t.Fatal(err)
+	}
 	_, _, _, sellerGBP := b5621Issuer(t, gb, s, ws, "")
 	clear := func(key string) {
 		t.Helper()
