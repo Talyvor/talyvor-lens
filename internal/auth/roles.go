@@ -143,7 +143,7 @@ var approverRoutes = []string{
 // threadWriteRoutes and threadReadRoutes are what roles may do in an agent's thread beside reading it (B68.2): write to the agent, all but
 // Viewer, and mark it read, every role, Viewer included, as it moves only that person's own read marker.
 var (
-	threadWriteRoutes = []string{"/v1/workspaces/*/agents/*/messages"}
+	threadWriteRoutes = []string{"/v1/workspaces/*/agents/*/messages", "/v1/workspaces/*/agents/*/attachments"} // B69.5: and attach to them
 	threadReadRoutes  = []string{"/v1/workspaces/*/agents/*/read"}
 )
 
