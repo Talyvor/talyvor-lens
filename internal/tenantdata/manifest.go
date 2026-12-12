@@ -300,6 +300,7 @@ var Manifest = map[string]Entry{
 	"service_search_options":       {Delete, "B69.3: what each agent's own searches of a service answered, so it adds an option to a plan by reference"},
 	"plans":                        {Delete, "B69.3: the plans the workspace's agents made"},
 	"plan_items":                   {Delete, "B69.3: each plan's items, as their service quoted them"},
+	"plan_shares":                  {Delete, "B69.4: each plan's live link, its token and what the owner chose its page shows"},
 	"agent_approvers":              {Delete, "B45.28: which agent approves which agent's requests, up to what, and the owner's signed AP2 open mandate that said so"},
 	"agent_lxc_subbudgets":         {Delete, ""},
 	"agent_workspace_pauses":       {Delete, ""},

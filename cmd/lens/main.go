@@ -3253,6 +3253,8 @@ func run() error {
 
 		// B28.452 — a shared chat, read by anyone holding its link; the token is the whole credential.
 		pub.Get("/v1/public/chat-shares/{token}", publicChatShareHandler(pool))
+		// B69.4 — a shared plan's page, read by anyone holding its link: only what the owner chose it shows.
+		pub.Get("/v1/public/plan-shares/{token}", publicPlanShareHandler(dualToken))
 
 		// B51.2 — whether a card can be charged, for /pricing: "live", "test" or "off". Never any part of the key.
 		pub.Get("/v1/pricing", publicPricingHandler(billing.CardPayments(cfg.BillingEnabled, cfg.StripeSecretKey)))
@@ -5247,6 +5249,7 @@ func run() error {
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
+		mountPlanShareRoutes(authed, dualToken)                                         // B69.4: share a plan by link
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
 		mountWorkspaceMoneyKindRoutes(authed, dualToken)                                // B59.6
