@@ -458,7 +458,7 @@ func postMoneyTx(ctx context.Context, tx pgx.Tx, e MoneyEntry, screener PaymentS
 	// or an invoice issuer's agent account — and is held open until tx ends: a freeze or a close waits for the money
 	// already moving. An agent's sub-account also carries its company account's state (B30.24), read off that row as
 	// it is held open too, so a freeze of the company's account waits for its agents' money as well.
-	rows, err := tx.Query(ctx, `SELECT a.id, a.currency, a.status, a.purpose, COALESCE(a.parent_account_id, '')
+	rows, err := tx.Query(ctx, `SELECT a.id, a.currency, a.status, a.purpose, COALESCE(a.parent_account_id, ''), a.workspace_id, COALESCE(a.agent_id, '')
 		FROM money_accounts a
 		WHERE (a.id = ANY($1) OR a.id IN (SELECT parent_account_id FROM money_accounts WHERE id = ANY($1)))
 		  AND (a.workspace_id = $2 OR (a.workspace_id = $3 AND a.purpose IN ('company', 'agent'))) FOR SHARE`,
@@ -466,12 +466,11 @@ func postMoneyTx(ctx context.Context, tx pgx.Tx, e MoneyEntry, screener PaymentS
 	if err != nil {
 		return MoneyEntry{}, fmt.Errorf("economy: post money: %w", err)
 	}
-	type held struct{ currency, status, purpose, parent string }
-	accounts := map[string]held{}
+	accounts := map[string]heldAccount{}
 	for rows.Next() {
 		var id string
-		var h held
-		if err := rows.Scan(&id, &h.currency, &h.status, &h.purpose, &h.parent); err != nil {
+		var h heldAccount
+		if err := rows.Scan(&id, &h.currency, &h.status, &h.purpose, &h.parent, &h.workspace, &h.agent); err != nil {
 			rows.Close()
 			return MoneyEntry{}, fmt.Errorf("economy: post money: %w", err)
 		}
@@ -515,6 +514,10 @@ func postMoneyTx(ctx context.Context, tx pgx.Tx, e MoneyEntry, screener PaymentS
 	}
 	// B30.4: live money moves within the limit for one movement at the workspace's verification level.
 	if e.Funding == FundingLive {
+		// B71.3: and reaches an agent from Talyvor's own accounts only once its workspace has a live key.
+		if err := agentLiveKeyFirst(ctx, tx, postings, accounts); err != nil {
+			return MoneyEntry{}, err
+		}
 		over, err := overLevelLimit(ctx, tx, e.WorkspaceID, c, postings)
 		if err != nil {
 			return MoneyEntry{}, err

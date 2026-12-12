@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // money_live_key.go — B58.7: NO LIVE PAYMENT BY A PERSON UNTIL THE WORKSPACE HAS A KEY.
@@ -78,4 +80,85 @@ func looserLiveKeyFirst(ctx context.Context, q pgxDB, workspaceID string) error 
 		return nil
 	}
 	return liveKeyFirst(ctx, q, workspaceID, FundingLive)
+}
+
+// B71.3 — NO LIVE MONEY TO AN AGENT UNTIL ITS WORKSPACE HAS A KEY.
+//
+// B71.1 refuses a change that widens what an agent may spend while its workspace has held live money and has no key, so
+// one that had never held any could loosen an agent's rules first, on a session alone, and have live money reach the
+// agent after. Live money now reaches an agent only once its workspace has a live passkey or phone key. Moved to it from
+// an account Talyvor holds — the company's (an owner's move, an allowance, a task budget), another agent's, another
+// workspace's, or suspense — it is refused with B58.7's sentence before anything is kept. Paid to it from outside, where
+// it cannot be refused — a payment in quoting its reference or paid to its account's details, a card payment of an
+// invoice it issued, an Instant transfer to it — it lands in the company account in its currency instead
+// (keylessAgentHold), where no agent spends it and no person pays it out without a key (B58.7); the owner moves it to the
+// agent once a key is added. A top-up of its wallet by card, bank or another wallet waits for a key before a partner is
+// asked. Money coming back to an agent (a refund, a payment returned, a hold released), its crypto wallet's account, which
+// nothing in Lens spends, and test money are unchanged.
+
+// heldAccount is an account an entry posts to, as postMoneyTx holds it open: its parent is its company account, and
+// agent the agent it is for, if any.
+type heldAccount struct{ currency, status, purpose, parent, workspace, agent string }
+
+// agentLiveKeyFirst refuses live postings that move money into an agent's account from an account Talyvor holds that is
+// not the agent's — a company, agent, pot or suspense account — while the agent's workspace has no live key.
+func agentLiveKeyFirst(ctx context.Context, q pgxDB, postings []MoneyPosting, accounts map[string]heldAccount) error {
+	var from []string // the agents each account Talyvor holds the money leaves is for ("" for the company or suspense)
+	for _, p := range postings {
+		switch h := accounts[p.AccountID]; {
+		case p.AmountMinor >= 0:
+		case h.purpose == MoneyCompany, h.purpose == MoneyAgent, h.purpose == MoneyPot, h.purpose == MoneySuspense:
+			from = append(from, h.agent)
+		}
+	}
+	judged := map[string]bool{}
+	for _, p := range postings {
+		h := accounts[p.AccountID]
+		if p.AmountMinor <= 0 || h.agent == "" || h.purpose == MoneyChain || judged[h.workspace] {
+			continue
+		}
+		for _, agent := range from {
+			if agent == h.agent {
+				continue
+			}
+			if err := liveKeyFirst(ctx, q, h.workspace, FundingLive); err != nil {
+				return err
+			}
+			judged[h.workspace] = true
+			break
+		}
+	}
+	return nil
+}
+
+// keylessAgentHold answers where live money paid from outside to accountID lands (B71.3): accountID itself, unless it is
+// an agent's (not its crypto wallet's) in a workspace with no live key, when held is true and to is the company account
+// in its currency — the one above it first — or, with none open, the workspace's suspense account.
+func (s *DualTokenStore) keylessAgentHold(ctx context.Context, accountID, funding string) (to string, held bool, err error) {
+	if funding != FundingLive {
+		return accountID, false, nil
+	}
+	var ws, currency, company string
+	var agent bool
+	err = s.pool.QueryRow(ctx, `SELECT a.workspace_id, a.currency, a.agent_id IS NOT NULL AND a.purpose <> 'chain',
+		COALESCE((SELECT c.id FROM money_accounts c WHERE c.workspace_id = a.workspace_id AND c.currency = a.currency
+			AND c.purpose = 'company' AND c.status = 'open' ORDER BY COALESCE(c.id = a.parent_account_id, false) DESC, c.created_at LIMIT 1), '')
+		FROM money_accounts a WHERE a.id = $1`, accountID).Scan(&ws, &currency, &agent, &company)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !agent) {
+		return accountID, false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("economy: live money: %w", err)
+	}
+	if err := liveKeyFirst(ctx, s.pool, ws, FundingLive); err == nil {
+		return accountID, false, nil
+	} else if !errors.Is(err, ErrKeyBeforeLivePayment) {
+		return "", false, err
+	}
+	if company == "" {
+		if company, err = s.suspenseAccount(ctx, ws, currency); err != nil {
+			return "", false, err
+		}
+	}
+	return company, true, nil
 }
