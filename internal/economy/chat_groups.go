@@ -126,6 +126,11 @@ func moveChatGroupPeople(ctx context.Context, tx pgx.Tx, groupID []byte, seq int
 		if err := addChatGroupEvent(ctx, tx, groupID, seq, "added", actor, p); err != nil {
 			return err
 		}
+		// B68.38: their ask to join by a link is answered.
+		if _, err := tx.Exec(ctx, `UPDATE chat_group_join_requests SET status = 'added', answered_at = now()
+			WHERE group_id = $1 AND user_id = $2 AND status = 'waiting'`, groupID, p); err != nil {
+			return fmt.Errorf("economy: chat groups: %w", err)
+		}
 	}
 	if arrived {
 		var people int

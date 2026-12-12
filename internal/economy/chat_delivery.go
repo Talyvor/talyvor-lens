@@ -374,7 +374,11 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		if !admin && owner != userID {
 			return 0, 0, ErrChatNotAdmin
 		}
-		if ok, err := mayChat(ctx, tx, userID, owner); err != nil {
+		ok, err := mayChat(ctx, tx, userID, owner)
+		if err == nil && !ok {
+			ok, err = chatJoinAsked(ctx, tx, userID, owner, groupID) // B68.38: they asked to join by a link
+		}
+		if err != nil {
 			return 0, 0, err
 		} else if !ok {
 			return 0, 0, ErrChatAddRefused
