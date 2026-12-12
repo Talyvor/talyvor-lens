@@ -537,7 +537,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	var result any
 	switch params.Name {
 	case "agent_balance", "agent_request_approval", "agent_request_limit", "agent_pay", "agent_receipt", "read_owner_messages", "message_owner", "service_suggest_connect", "service_search",
-		"plan_create", "plan_add_option", "plan_get":
+		"plan_create", "plan_add_option", "plan_get", "get_message_attachment":
 		if s.agentBank == nil || (isThreadTool(params.Name) && s.threads == nil) {
 			return rpcErr(id, rpcErrMethodNotFnd, "unknown tool: "+params.Name)
 		}
@@ -593,6 +593,9 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	}
 	if err != nil {
 		return rpcErr(id, rpcErrInternal, err.Error())
+	}
+	if blocks, ok := result.(toolContent); ok { // B69.5: an attachment's photo or PDF, as MCP image and resource blocks
+		return rpcOK(id, map[string]any{"content": blocks})
 	}
 	// MCP wraps tool results in a content array of typed text blocks.
 	body, mErr := json.Marshal(result)

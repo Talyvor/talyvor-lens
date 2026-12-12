@@ -58,6 +58,8 @@ type ThreadMessage struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Stopped is, on an owner's message, the plain line saying why the agent wrote no reply to it (B68.3).
 	Stopped string `json:"stopped,omitempty"`
+	// Attachments are, on an owner's message, its photos, PDFs and links, in order (B69.5).
+	Attachments []ThreadAttachment `json:"attachments,omitempty"`
 }
 
 // ThreadPage is one page of a thread, newest first; NextCursor fetches the older page after it, "" when there is none.
@@ -71,13 +73,7 @@ type ThreadPage struct {
 // CleanThreadBody is body as it is kept: valid UTF-8, without control characters but line breaks and tabs, trimmed,
 // without key-shaped strings. An empty one, or one over ThreadBodyMax characters, is refused in words.
 func CleanThreadBody(body string) (string, error) {
-	body = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return -1
-		}
-		return r
-	}, strings.ToValidUTF8(strings.ReplaceAll(body, "\r\n", "\n"), ""))
-	body = strings.TrimSpace(body)
+	body = cleanBody(body)
 	if body == "" {
 		return "", fmt.Errorf("%w: a message needs some text", ErrThreadBody)
 	}
@@ -85,6 +81,25 @@ func CleanThreadBody(body string) (string, error) {
 		return "", fmt.Errorf("%w: the message is %d characters, and it may be at most %d", ErrThreadBody, n, ThreadBodyMax)
 	}
 	return redact.Secrets(body), nil
+}
+
+// CleanOwnerBody is CleanThreadBody, but a message carrying attachments (B69.5) may have no text: then it is "".
+func CleanOwnerBody(body string, attachments int) (string, error) {
+	if attachments > 0 && cleanBody(body) == "" {
+		return "", nil
+	}
+	return CleanThreadBody(body)
+}
+
+// cleanBody is body as valid UTF-8, without control characters but line breaks and tabs, trimmed.
+func cleanBody(body string) string {
+	body = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(strings.ReplaceAll(body, "\r\n", "\n"), ""))
+	return strings.TrimSpace(body)
 }
 
 // threadAgent refuses ErrAgentNotFound unless agentID is one of workspaceID's agents.
@@ -110,11 +125,17 @@ func (s *DualTokenStore) PostThreadMessage(ctx context.Context, workspaceID, age
 // messages in the last minute. An agent's reply turn was admitted under the cap before it was asked (B68.3), so its
 // reply, already paid for, is kept uncapped.
 func (s *DualTokenStore) postThreadMessage(ctx context.Context, workspaceID, agentID, author, authorID, body string, capped bool) (ThreadMessage, error) {
+	return s.postThreadMessageWith(ctx, workspaceID, agentID, author, authorID, body, capped, nil, nil)
+}
+
+// postThreadMessageWith is postThreadMessage carrying an owner's uploads and links (B69.5); with them the body may be "".
+func (s *DualTokenStore) postThreadMessageWith(ctx context.Context, workspaceID, agentID, author, authorID, body string, capped bool,
+	uploads, links []string) (ThreadMessage, error) {
 	m := ThreadMessage{Author: author, AuthorID: authorID, Body: body}
-	if author != ThreadOwner && author != ThreadAgent {
-		return m, fmt.Errorf("economy: a thread's author is %q or %q", ThreadOwner, ThreadAgent)
+	if author != ThreadOwner && author != ThreadAgent || author == ThreadAgent && len(uploads)+len(links) > 0 {
+		return m, fmt.Errorf("economy: a thread's author is %q or %q, and only the owner's side attaches", ThreadOwner, ThreadAgent)
 	}
-	if body == "" || authorID == "" {
+	if body == "" && len(uploads)+len(links) == 0 || authorID == "" {
 		return m, fmt.Errorf("%w: a message needs some text and its author", ErrThreadBody)
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -144,6 +165,12 @@ func (s *DualTokenStore) postThreadMessage(ctx context.Context, workspaceID, age
 		return m, err
 	}
 	m.ID = strconv.FormatInt(id, 10)
+	if len(uploads)+len(links) > 0 {
+		var err error
+		if m.Attachments, err = attachToMessage(ctx, tx, workspaceID, agentID, authorID, id, uploads, links); err != nil {
+			return m, err
+		}
+	}
 	return m, tx.Commit(ctx)
 }
 
@@ -210,6 +237,13 @@ func (s *DualTokenStore) ThreadMessages(ctx context.Context, workspaceID, agentI
 		return page, err
 	}
 	rows.Close()
+	msgs := make([]*ThreadMessage, len(page.Messages))
+	for i := range page.Messages {
+		msgs[i] = &page.Messages[i]
+	}
+	if err := s.withAttachments(ctx, workspaceID, agentID, msgs, true); err != nil {
+		return page, err
+	}
 	var read time.Time
 	err = s.pool.QueryRow(ctx, `SELECT read_at FROM agent_thread_reads WHERE workspace_id = $1 AND agent_id = $2 AND user_id = $3`,
 		workspaceID, agentID, userID).Scan(&read)
