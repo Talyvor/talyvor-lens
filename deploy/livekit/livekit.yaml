@@ -1,0 +1,23 @@
+# B68.48 — the LiveKit media server for calls in Talyvor Chat, beside lens (docker-compose.yaml, service
+# `livekit`, profile `calls`). Its API key and secret are not here: the container reads LENS_LIVEKIT_API_KEY and
+# LENS_LIVEKIT_API_SECRET from lens.env and hands the server only those two (LIVEKIT_KEYS).
+#
+# Nothing here can store a call: no egress (recording), no ingress, no webhook. Those are separate LiveKit services
+# and this repository runs none of them (cmd/lens/compose_livekit_test.go).
+port: 7880 # signalling (HTTP and WebSocket), reached only through Caddy on calls.talyvor.com, never published
+log_level: info
+rtc:
+  # Media. One UDP port for every call (LiveKit's UDP mux), so the firewall opens one port, not a range.
+  udp_port: 7882
+  # ICE over TCP, for networks that block UDP.
+  tcp_port: 7881
+  # The server finds the address phones reach it on by STUN.
+  use_external_ip: true
+turn:
+  # The built-in TURN relay, for phones behind a NAT that direct media cannot cross.
+  enabled: true
+  udp_port: 3478
+  domain: calls.talyvor.com
+room:
+  # A room exists only while a call is in it. Room names are opaque (B68.49 mints them), never a person or a chat.
+  empty_timeout: 60
