@@ -287,6 +287,7 @@ var Manifest = map[string]Entry{
 	"agent_approvals":              {Delete, ""},
 	"agent_thread_messages":        {Delete, "B68.2: what the owner, a person with a role and the agent wrote to each other in the agent's thread"},
 	"agent_thread_reads":           {Delete, "B68.2: when each person last read an agent's thread"},
+	"agent_thread_attachments":     {Delete, "B69.5: the photos (without their metadata), PDFs and links an owner sent an agent in its thread, and uploads not yet sent"},
 	"chat_devices":                 {Delete, "B68.21: each person's encrypted-chat devices: their name and the public halves of their MLS keys, never a private key"},
 	"chat_key_packages":            {Delete, "B68.21: MLS key packages a chat device uploaded for others to add it to a chat, and who claimed each"},
 	"chat_directory_reads":         {Delete, "B68.21: when each person read the chat key directory, for its rate limit; kept an hour"},
