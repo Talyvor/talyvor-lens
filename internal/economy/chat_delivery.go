@@ -158,6 +158,11 @@ func (s *DualTokenStore) CreateChatGroup(ctx context.Context, userID, deviceID s
 		VALUES ($1, $2, 0, 0, 0, 0)`, groupID, deviceID); err != nil {
 		return fmt.Errorf("economy: chat delivery: %w", err)
 	}
+	// B68.37: the person who makes a chat is its first admin.
+	if _, err := tx.Exec(ctx, `INSERT INTO chat_group_roles (group_id, user_id, role, granted_by) VALUES ($1, $2, 'admin', $2)`,
+		groupID, userID); err != nil {
+		return fmt.Errorf("economy: chat delivery: %w", err)
+	}
 	return tx.Commit(ctx)
 }
 
@@ -271,12 +276,16 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 
 // applyChatCommit moves groupID's members on from a Commit at epoch, stored as seq, from the member at senderLeaf:
 // first its Removes, then its Adds, each added device at the leftmost free leaf; welcome goes to the added devices.
+// B68.37: a sender who is not an admin adds and removes only their own devices, and commits the Remove a person's own
+// device proposed to leave; the chat's people and their roles follow (chat_groups.go).
 func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID string, groupID []byte, epoch, seq, senderLeaf int64,
 	commit []mlskeys.ProposalOrRef, welcome []byte) (added, removed int, err error) {
 	var proposals []*mlskeys.Proposal
+	var proposers []int64 // the leaf that proposed each
 	for _, p := range commit {
 		if p.Proposal != nil {
 			proposals = append(proposals, p.Proposal)
+			proposers = append(proposers, senderLeaf)
 			continue
 		}
 		var stored []byte
@@ -293,28 +302,37 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 			return 0, 0, fmt.Errorf("%w: a stored proposal does not read", ErrChatDeliveryInvalid)
 		}
 		proposals = append(proposals, sm.Proposal)
+		proposers = append(proposers, int64(sm.SenderLeaf))
 	}
 
 	leaves := map[int64]string{}
-	rows, err := tx.Query(ctx, `SELECT leaf_index, device_id FROM chat_group_members WHERE group_id = $1 AND left_epoch IS NULL`, groupID)
+	people := map[int64]string{} // each leaf's person
+	before, leaving := map[string]bool{}, map[string]bool{}
+	rows, err := tx.Query(ctx, `SELECT m.leaf_index, m.device_id, d.user_id FROM chat_group_members m JOIN chat_devices d ON d.id = m.device_id
+		WHERE m.group_id = $1 AND m.left_epoch IS NULL`, groupID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 	}
 	for rows.Next() {
 		var leaf int64
-		var device string
-		if err := rows.Scan(&leaf, &device); err != nil {
+		var device, person string
+		if err := rows.Scan(&leaf, &device, &person); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
-		leaves[leaf] = device
+		leaves[leaf], people[leaf], before[person] = device, person, true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, 0, err
 	}
+	role, err := chatGroupRole(ctx, tx, groupID, userID)
+	if err != nil {
+		return 0, 0, err
+	}
+	admin := role == chatRoleAdmin
 
-	for _, p := range proposals {
+	for i, p := range proposals {
 		if p.Type != mlskeys.ProposalRemove {
 			continue
 		}
@@ -322,11 +340,19 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		if _, ok := leaves[leaf]; !ok || leaf == senderLeaf {
 			return 0, 0, fmt.Errorf("%w: the commit removes a leaf that is not another member", ErrChatDeliveryInvalid)
 		}
+		person, ownGoing := people[leaf], people[leaf] == people[proposers[i]]
+		if !admin && person != userID && !ownGoing {
+			return 0, 0, ErrChatNotAdmin
+		}
+		if ownGoing {
+			leaving[person] = true
+		}
 		if _, err := tx.Exec(ctx, `UPDATE chat_group_members SET left_epoch = $3, left_seq = $4
 			WHERE group_id = $1 AND leaf_index = $2 AND left_epoch IS NULL`, groupID, leaf, epoch+1, seq); err != nil {
 			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 		}
 		delete(leaves, leaf)
+		delete(people, leaf)
 		removed++
 	}
 
@@ -345,6 +371,9 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		if err != nil {
 			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 		}
+		if !admin && owner != userID {
+			return 0, 0, ErrChatNotAdmin
+		}
 		if ok, err := mayChat(ctx, tx, userID, owner); err != nil {
 			return 0, 0, err
 		} else if !ok {
@@ -361,7 +390,7 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 				break
 			}
 		}
-		leaves[leaf] = device
+		leaves[leaf], people[leaf] = device, owner
 		if _, err := tx.Exec(ctx, `INSERT INTO chat_group_members (group_id, device_id, leaf_index, joined_epoch, joined_seq, fetched_seq)
 			VALUES ($1, $2, $3, $4, $5, $5)`, groupID, device, leaf, epoch+1, seq); err != nil {
 			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
@@ -391,6 +420,13 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 				return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 			}
 		}
+	}
+	after := map[string]bool{}
+	for _, person := range people {
+		after[person] = true
+	}
+	if err := moveChatGroupPeople(ctx, tx, groupID, seq, userID, before, after, leaving); err != nil {
+		return 0, 0, err
 	}
 	// A new epoch voids the proposals of the last.
 	if _, err := tx.Exec(ctx, `DELETE FROM chat_group_proposals WHERE group_id = $1`, groupID); err != nil {
@@ -523,9 +559,9 @@ func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID
 	return out, rows.Err()
 }
 
-// SweepChatDelivery deletes the messages and Welcomes older than ChatMessageRetention, the media older than
-// ChatMediaRetention (B68.24), and the rate limit's rows older than an hour. deleted counts the messages, Welcomes and
-// media.
+// SweepChatDelivery deletes the messages, Welcomes and membership events (B68.37) older than ChatMessageRetention,
+// the media older than ChatMediaRetention (B68.24), and the rate limit's rows older than an hour. deleted counts the
+// messages, Welcomes, events and media.
 func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, err error) {
 	cutoff := time.Now().Add(-ChatMessageRetention)
 	tag, err := s.pool.Exec(ctx, `DELETE FROM chat_messages WHERE created_at < $1`, cutoff)
@@ -534,6 +570,11 @@ func (s *DualTokenStore) SweepChatDelivery(ctx context.Context) (deleted int64, 
 	}
 	deleted = tag.RowsAffected()
 	if tag, err = s.pool.Exec(ctx, `DELETE FROM chat_welcomes WHERE created_at < $1`, cutoff); err != nil {
+		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
+	}
+	deleted += tag.RowsAffected()
+	// B68.37: a chat's membership events go when its messages would.
+	if tag, err = s.pool.Exec(ctx, `DELETE FROM chat_group_events WHERE created_at < $1`, cutoff); err != nil {
 		return deleted, fmt.Errorf("economy: chat delivery sweep: %w", err)
 	}
 	deleted += tag.RowsAffected()
