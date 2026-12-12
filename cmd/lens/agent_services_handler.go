@@ -75,7 +75,7 @@ func writeServiceErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, economy.ErrServiceNotYet):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown),
-		errors.Is(err, economy.ErrServiceNotGranted):
+		errors.Is(err, economy.ErrServiceNotGranted), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, partners.ErrServiceUnavailable):
 		writeJSONErr(w, http.StatusBadGateway, err.Error())
