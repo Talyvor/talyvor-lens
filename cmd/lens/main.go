@@ -5248,6 +5248,7 @@ func run() error {
 		mountChatGroupRoutes(authed, dualToken)                                         // B68.37: encrypted groups' admins, name and membership events
 		mountChatMediaRoutes(authed, dualToken)                                         // B68.24: the encrypted media store for encrypted chats
 		mountChatBackupRoutes(authed, dualToken)                                        // B68.25: the encrypted key backup store for encrypted chats
+		mountChatPushRoutes(authed, dualToken)                                          // B68.26: a push for a new chat message, with no content
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
