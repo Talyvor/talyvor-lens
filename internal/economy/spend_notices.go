@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/talyvor/lens/internal/approvalchat"
 	"github.com/talyvor/lens/internal/nativepush"
 )
 
@@ -258,6 +260,7 @@ func (s *DualTokenStore) NotifySpending(ctx context.Context, workspaceID string,
 	if err != nil {
 		return 0, err
 	}
+	s.postReceipts(ctx, workspaceID, sp.Payments)
 	if len(sp.Payments) > 0 && on(NoticePayment) {
 		if err := loadBudgets(); err != nil {
 			return 0, err
@@ -421,6 +424,33 @@ func (s *DualTokenStore) pushSpendNotice(ctx context.Context, workspaceID string
 	payload, _ := json.Marshal(map[string]any{"type": "spend_notice", "kind": n.Kind, "notice_id": n.ID, "workspace_id": workspaceID,
 		"title": n.Title, "body": n.Body})
 	s.pushWeb(ctx, workspaceID, payload)
+}
+
+// ReceiptLinkBase, with the agent's id, is the page a receipt's button opens: the agent who paid.
+const ReceiptLinkBase = "https://app.talyvor.com/agents/"
+
+// postReceipts posts, B68.65, a receipt of each payment an agent made to the workspace's Slack, Teams or Discord when
+// its webhook is sent receipts: the agent, the payee and the amount, and a button that opens the agent in Talyvor.
+// The store posts each payment once; a failed post is logged, never the notices' failure.
+func (s *DualTokenStore) postReceipts(ctx context.Context, workspaceID string, payments []SpendPayment) {
+	if s.approvalChat == nil {
+		return
+	}
+	for _, p := range payments {
+		if p.AgentID == "" {
+			continue
+		}
+		var agent string
+		if err := s.pool.QueryRow(ctx, `SELECT name FROM agent_accounts WHERE id = $1 AND workspace_id = $2`, p.AgentID, workspaceID).
+			Scan(&agent); err != nil {
+			slog.Warn("approval chat: receipt: read the agent", slog.String("err", err.Error()))
+			continue
+		}
+		if err := s.approvalChat.PostReceipt(ctx, workspaceID, approvalchat.Receipt{EntryID: p.EntryID, Agent: agent,
+			To: strings.TrimSpace(p.Merchant), Amount: minorString(p.AmountMinor, p.Currency), URL: ReceiptLinkBase + p.AgentID}); err != nil {
+			slog.Warn("approval chat", slog.String("err", err.Error()))
+		}
+	}
 }
 
 // covers reports whether p counts against b, as SpendBudgets counts it.

@@ -465,19 +465,19 @@ func openAPIPaths() map[string]any {
 		},
 		"/v1/workspaces/{wsID}/approval-chat": map[string]any{
 			"get": map[string]any{
-				"summary":     "The Slack or Teams webhook this workspace's approvals are posted to",
-				"description": `{"on": the plan includes Slack and Teams approvals, "hook": {"kind","host","updated_at"} or null}. The webhook's URL is never returned. Present only when the deployment holds custody (LENS_PROVIDER_SECRET_KEK).`,
+				"summary":     "The Slack, Teams or Discord webhook this workspace's approvals and receipts are posted to",
+				"description": `{"on": the plan includes Slack and Teams approvals, "hook": {"kind","host","approvals","receipts","updated_at"} or null}. The webhook's URL is never returned. Present only when the deployment holds custody (LENS_PROVIDER_SECRET_KEK).`,
 				"parameters":  []map[string]any{{"name": "wsID", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
 				"responses":   map[string]any{"200": map[string]any{"description": "on, hook"}},
 			},
 			"put": map[string]any{
-				"summary":     "Connect Slack or Teams: each approval filed is posted there with a button that opens it in Talyvor",
-				"description": `Body {"kind":"slack" or "teams","url":"<incoming webhook>"}. Owner or admin only (403). A URL that is not a Slack or Teams webhook is refused (400); a plan without Slack and Teams approvals is refused in words (402). Nothing posted there decides an approval: that is done in Talyvor with the passkey. Answers with the kind and host only.`,
+				"summary":     "Connect Slack, Teams or Discord: each approval filed, each payment an agent made, or both, is posted there with a button that opens it in Talyvor",
+				"description": `Body {"kind":"slack", "teams" or "discord","url":"<incoming webhook>","approvals":true (the default),"receipts":false (the default)}. Owner or admin only (403). A URL that is not a Slack, Teams or Discord webhook, or one sent neither approvals nor receipts, is refused (400); a plan without Slack and Teams approvals is refused in words (402). A receipt names the agent, the payee and the amount, never a balance, an account number or a card. Nothing posted there decides an approval, and nothing is taken back: that is done in Talyvor with the passkey. Answers with the kind, host, approvals and receipts only.`,
 				"parameters":  []map[string]any{{"name": "wsID", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
 				"responses":   map[string]any{"200": map[string]any{"description": "kind, host, updated_at"}},
 			},
 			"delete": map[string]any{
-				"summary":     "Disconnect Slack or Teams",
+				"summary":     "Disconnect Slack, Teams or Discord",
 				"description": "Owner or admin only (403). 404 when none is saved.",
 				"parameters":  []map[string]any{{"name": "wsID", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
 				"responses":   map[string]any{"204": map[string]any{"description": "removed"}},

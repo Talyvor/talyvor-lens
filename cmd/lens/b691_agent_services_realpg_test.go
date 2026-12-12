@@ -26,7 +26,7 @@ import (
 // workspace has a device key, connecting is signed over a challenge naming the agent, the service, the abilities and
 // the limit; widening without that signature is refused and changes nothing; narrowing and disconnecting apply at
 // once. An agent's own key reads only its own services and connects nothing; another workspace finds no such agent.
-// Only search can be granted or used until bookings open; a service with no door yet connects to nothing and keeps one
+// Change and cancel can be neither granted nor used until they open (search and, since B69.6, book can); a service with no door yet connects to nothing and keeps one
 // "Tell me when" row per workspace. An agent's suggestion is a card in its thread drawn from Lens's list.
 func TestB691_ServicesAnAgentCanHold(t *testing.T) {
 	pool := agentRoutesDB(t)
@@ -146,13 +146,13 @@ func TestB691_ServicesAnAgentCanHold(t *testing.T) {
 		t.Fatalf("a narrow = %d %v, held %q; want 200 at once", code, out, held(juno.ID))
 	}
 
-	// Book is refused in stage 1: neither granted nor used. Search is used only where it was given.
-	if code, out := call(ownerA, http.MethodPut, onA+"/sandbox", `{"abilities":["search","book"],"limit_minor":24000,"currency":"EUR"}`); code != http.StatusConflict ||
+	// Change is refused until it opens (B69.6 opened book): neither granted nor used. Search is used only where it was given.
+	if code, out := call(ownerA, http.MethodPut, onA+"/sandbox", `{"abilities":["search","change"],"limit_minor":24000,"currency":"EUR"}`); code != http.StatusConflict ||
 		!strings.HasPrefix(out["error"].(string), "Not yet") || held(juno.ID) != "search 24000 EUR" {
-		t.Fatalf("granting book = %d %v, held %q; want 409 Not yet and nothing changed", code, out, held(juno.ID))
+		t.Fatalf("granting change = %d %v, held %q; want 409 Not yet and nothing changed", code, out, held(juno.ID))
 	}
-	if _, err := store.AuthorizeServiceCall(ctx, wsA, juno.ID, "sandbox", economy.ServiceBook); !errors.Is(err, economy.ErrServiceNotYet) {
-		t.Fatalf("a book call = %v, want ErrServiceNotYet", err)
+	if _, err := store.AuthorizeServiceCall(ctx, wsA, juno.ID, "sandbox", economy.ServiceChange); !errors.Is(err, economy.ErrServiceNotYet) {
+		t.Fatalf("a change call = %v, want ErrServiceNotYet", err)
 	}
 	if c, err := store.AuthorizeServiceCall(ctx, wsA, juno.ID, "sandbox", economy.ServiceSearch); err != nil || c.LimitMinor != 24000 {
 		t.Fatalf("Juno's search call = %+v %v, want its connection", c, err)

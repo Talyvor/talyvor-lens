@@ -45,9 +45,11 @@ type ApprovalPusher interface {
 	PublicKey() string
 }
 
-// ApprovalChat posts an approval to the workspace's Slack or Teams (internal/approvalchat.Store, B56.16).
+// ApprovalChat posts an approval, or an agent's payment's receipt (B68.65), to the workspace's Slack, Teams or Discord
+// (internal/approvalchat.Store, B56.16).
 type ApprovalChat interface {
 	Post(ctx context.Context, workspaceID string, a approvalchat.Approval) error
+	PostReceipt(ctx context.Context, workspaceID string, r approvalchat.Receipt) error
 }
 
 // SetApprovalChat turns on the Slack or Teams post sent for each approval filed, to a workspace that saved a webhook.

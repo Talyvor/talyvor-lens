@@ -51,6 +51,7 @@ const (
 	ProofRuleQuietHours     = "quiet_hours"    // started in the agent's quiet hours, whatever its amount (B41.109)
 	ProofRulePayeeCountry   = "payee_country"  // to a payee in a country the rules ask about, whatever its amount (B41.110)
 	ProofRulePayeeCurrency  = "payee_currency" // to a payee paid in a currency the rules ask about, whatever its amount (B41.110)
+	ProofRuleServiceLimit   = "service_limit"  // a booking above the most its service connection allows for one booking (B69.6)
 )
 
 // ProofShown is one approval as the owner was shown it and signed it.

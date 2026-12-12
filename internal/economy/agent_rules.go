@@ -210,6 +210,9 @@ type AgentRequest struct {
 	// Approved: the owner signed for this payment in advance — a pull within the mandate they approved (B55.24) — so
 	// it needs no approval of its own. Every other rule still judges it.
 	Approved bool
+	// AboveServiceLimit: a booking above the most its service connection allows for one booking (B69.6), so it waits
+	// for the owner's approval, whatever the rules allow. Every rule still judges it.
+	AboveServiceLimit bool
 	// Own is the movement in its own currency when it moves money from a currency account or a card, as the rules
 	// judge it (B61.12, judgedAmount); zero for LXC, and PaidFrom's account or card amount stands in for it.
 	Own partners.Money
@@ -884,7 +887,7 @@ func agentSpentIn(ctx context.Context, tx pgx.Tx, workspaceID, agentID string, s
 	// under their entry key as the rules let them through, the charges on its reusable cards (B54.6), and the purchases
 	// its agent card held on its currency account (B30.30). So do (B50.53) its Instant transfers unless they were
 	// reversed, its payments to people and its currency payments to other agents, and its card spends unless the issuer
-	// refused the card, as the rules recorded them under their ref. Each of the last four sources is named by the ref the
+	// refused the card, and (B69.6) its bookings unless the service did not book them, as the rules recorded them under their ref. Each of the last four sources is named by the ref the
 	// rules judged it by, so what they recorded of it in currency replaces its µLXC.
 	err := tx.QueryRow(ctx, `WITH moved (ulxc, ref) AS (
 		SELECT (SELECT COALESCE(-sum(amount_ulxc), 0) FROM agent_postings
@@ -899,7 +902,9 @@ func agentSpentIn(ctx context.Context, tx pgx.Tx, workspaceID, agentID string, s
 		     AND (p.ref LIKE 'invoice_agent:%' OR p.ref LIKE 'mandate_pull:%' OR p.ref LIKE 'person_pay:%' OR p.ref LIKE 'agent_money_pay:%'
 		       OR (p.ref LIKE 'itr\_%' AND NOT EXISTS (SELECT 1 FROM instant_transfers t WHERE t.id = p.ref AND t.status = 'reversed'))
 		       OR (p.ref LIKE 'card_spend:%' AND NOT EXISTS (SELECT 1 FROM money_card_spends c
-		         WHERE c.id = substr(p.ref, length('card_spend:') + 1) AND c.status = 'failed')))
+		         WHERE c.id = substr(p.ref, length('card_spend:') + 1) AND c.status = 'failed'))
+		       OR (p.ref LIKE 'service\_book:%' AND EXISTS (SELECT 1 FROM service_bookings b
+		         WHERE p.ref = 'service_book:' || b.id || ':' || b.attempt AND b.status IN ('booking', 'booked'))))
 		UNION ALL SELECT value_ulxc, 'card_charge:' || partner || ':' || id FROM money_card_authorizations
 		   WHERE workspace_id = $1 AND agent_id = $4 AND approved AND created_at >= $3
 		UNION ALL SELECT amount_ulxc, authorization_id FROM agent_card_authorizations
@@ -1074,14 +1079,15 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		return err
 	}
 	req := agentRequestFrom(ctx)
-	prepared := req.Payment && prepareOnly(ctx) // B52.41: it waits for the owner's approval, whatever the rules allow
+	prepared := req.Payment && prepareOnly(ctx)         // B52.41: it waits for the owner's approval, whatever the rules allow
+	overService := req.Payment && req.AboveServiceLimit // B69.6: and so does a booking above its service's limit
 	// B28.315: a Business's payment over its second-approver line waits for two approvers, whatever the rules allow.
 	overLine, err := s.paymentOverSecondLine(ctx, tx, workspaceID, req, amount)
 	if err != nil {
 		return err
 	}
 	r, err := agentRulesInForce(ctx, tx, agentID, req.At) // with its boosts in force then (B28.308)
-	if errors.Is(err, pgx.ErrNoRows) && (prepared || overLine) {
+	if errors.Is(err, pgx.ErrNoRows) && (prepared || overLine || overService) {
 		r, err = AgentRules{}, nil // judged by no rules, as below, then held for the approval
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1273,7 +1279,7 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 	ask := place == PlaceAsk && !req.Approved // B41.110: and so does one to a payee the rules ask about
 	above := j.approvalAbove > 0 && j.amount > j.approvalAbove && !req.Approved
 	var used *usedApproval
-	if prepared || overLine || quiet || ask || above {
+	if prepared || overLine || quiet || ask || above || overService {
 		need := &ApprovalNeededError{AmountULXC: amount, workspaceID: workspaceID, agentID: agentID, req: req,
 			asksAbove: r.ApprovalAboveULXC, monthLeft: monthLeft, rule: ProofRuleApprovalAbove,
 			inRules: rulesSheet{currency: r.currency(), asksAbove: r.ApprovalAboveMinor, monthLeft: monthLeftMinor}}
@@ -1282,6 +1288,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		}
 		if quiet && !above {
 			need.rule, need.asksAbove, need.inRules.asksAbove = ProofRuleQuietHours, 0, 0
+		}
+		if overService && !above && !quiet && !ask {
+			need.rule, need.asksAbove, need.inRules.asksAbove = ProofRuleServiceLimit, 0, 0
 		}
 		if prepared {
 			need.rule = ProofRulePrepared
@@ -1312,7 +1321,7 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		}
 		if used == nil {
 			allowed := false // a prepared payment, one over the second-approver line, in quiet hours or to a payee asked about is never "always allowed"
-			if !prepared && !overLine && !quiet && !ask {
+			if !prepared && !overLine && !quiet && !ask && !overService {
 				if allowed, err = s.withinPayeeAllowance(ctx, tx, workspaceID, agentID, r, j, ids, amount, day, month); err != nil {
 					return err
 				}
