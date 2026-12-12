@@ -146,32 +146,50 @@ func (s *DualTokenStore) postThreadMessageWith(ctx context.Context, workspaceID,
 	if err := threadAgent(ctx, tx, workspaceID, agentID); err != nil {
 		return m, err
 	}
-	// One writer at a time per thread, so the count below is the thread's own.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent_thread:' || $1 || ':' || $2, 0))`,
-		workspaceID, agentID); err != nil {
+	if err := lockThread(ctx, tx, workspaceID, agentID, capped); err != nil {
 		return m, err
 	}
-	var recent int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM agent_thread_messages
-		WHERE workspace_id = $1 AND agent_id = $2 AND created_at > now() - interval '1 minute'`, workspaceID, agentID).Scan(&recent); err != nil {
+	id, err := keepThreadMessage(ctx, tx, workspaceID, agentID, &m)
+	if err != nil {
 		return m, err
 	}
-	if capped && recent >= ThreadPerMinute {
-		return m, ErrThreadBusy
-	}
-	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO agent_thread_messages (workspace_id, agent_id, author, author_id, body)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`, workspaceID, agentID, author, authorID, body).Scan(&id, &m.CreatedAt); err != nil {
-		return m, err
-	}
-	m.ID = strconv.FormatInt(id, 10)
 	if len(uploads)+len(links) > 0 {
-		var err error
 		if m.Attachments, err = attachToMessage(ctx, tx, workspaceID, agentID, authorID, id, uploads, links); err != nil {
 			return m, err
 		}
 	}
 	return m, tx.Commit(ctx)
+}
+
+// lockThread takes the thread of workspaceID's agent agentID for this transaction, one writer at a time, so the count
+// below is the thread's own; capped, it refuses ErrThreadBusy once the thread has taken ThreadPerMinute messages in the
+// last minute.
+func lockThread(ctx context.Context, tx pgx.Tx, workspaceID, agentID string, capped bool) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent_thread:' || $1 || ':' || $2, 0))`,
+		workspaceID, agentID); err != nil {
+		return err
+	}
+	var recent int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM agent_thread_messages
+		WHERE workspace_id = $1 AND agent_id = $2 AND created_at > now() - interval '1 minute'`, workspaceID, agentID).Scan(&recent); err != nil {
+		return err
+	}
+	if capped && recent >= ThreadPerMinute {
+		return ErrThreadBusy
+	}
+	return nil
+}
+
+// keepThreadMessage inserts m in the thread of workspaceID's agent agentID under lockThread, setting its id and when it
+// was kept.
+func keepThreadMessage(ctx context.Context, tx pgx.Tx, workspaceID, agentID string, m *ThreadMessage) (int64, error) {
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO agent_thread_messages (workspace_id, agent_id, author, author_id, body)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`, workspaceID, agentID, m.Author, m.AuthorID, m.Body).Scan(&id, &m.CreatedAt); err != nil {
+		return 0, err
+	}
+	m.ID = strconv.FormatInt(id, 10)
+	return id, nil
 }
 
 // threadCursor is the position of the last message of a page: the next page starts after it.

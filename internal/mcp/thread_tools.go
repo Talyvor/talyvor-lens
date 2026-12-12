@@ -38,6 +38,8 @@ type ThreadBank interface {
 	GetPlan(ctx context.Context, workspaceID, planID string) (economy.Plan, error)
 	// B69.5: get_message_attachment reads a photo, PDF or link the owner sent in the agent's own thread.
 	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
+	// B69.44: ask_owner asks the owner up to three questions, each answered with one tap, in the agent's own thread.
+	AskOwner(ctx context.Context, workspaceID, agentID string, in []economy.ThreadQuestionIn) (economy.ThreadQuestions, error)
 }
 
 // SetThreads enables the thread tools; they need the agent tools too (SetAgentBank).
@@ -45,7 +47,7 @@ func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
 func isThreadTool(name string) bool {
 	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
-		name == "get_message_attachment" || isPlanTool(name)
+		name == "get_message_attachment" || name == "ask_owner" || isPlanTool(name)
 }
 
 func isPlanTool(name string) bool {
@@ -79,6 +81,22 @@ func threadToolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 				"body": map[string]any{"type": "string", "description": "the message, as plain text"},
 			}, "required": []string{"body"}},
+		},
+		{
+			"name": "ask_owner",
+			"description": "Ask your owner up to 3 questions at once in your chat with them, such as the dates, who is coming and the " +
+				"budget for a trip: each a short label and 2 to 5 short answers, at most 40 characters each, which your owner answers with " +
+				"one tap. Each answer reaches you as your owner's message (\"Dates: Fri 11 to Sun 13 Dec\") when they give it; read it " +
+				"with read_owner_messages. Anything shaped like a key or a secret is cut.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"questions": map[string]any{"type": "array", "minItems": 1, "maxItems": economy.QuestionsMax, "items": map[string]any{
+					"type": "object", "properties": map[string]any{
+						"label": map[string]any{"type": "string", "description": "what you ask, in a word or two, such as Dates"},
+						"answers": map[string]any{"type": "array", "maxItems": economy.QuestionAnswersMax,
+							"items": map[string]any{"type": "string"}, "description": "2 to 5 answers your owner chooses from, in order"},
+					}, "required": []string{"label", "answers"},
+				}},
+			}, "required": []string{"questions"}},
 		},
 		{
 			"name": "service_suggest_connect",
@@ -153,6 +171,8 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		Ref     string `json:"ref"`
 		State   string `json:"state"`
 		Attach  string `json:"attachment"`
+		// B69.44: ask_owner's questions.
+		Questions []economy.ThreadQuestionIn `json:"questions"`
 		partners.ServiceQuery
 	}
 	if len(raw) > 0 {
@@ -201,6 +221,16 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 			return nil, refused(err)
 		}
 		return g, nil
+	}
+	if name == "ask_owner" { // B69.44
+		asked, err := s.threads.AskOwner(ctx, workspaceID, agentID, args.Questions)
+		if errors.Is(err, economy.ErrQuestions) {
+			return nil, &toolRefusal{err.Error()}
+		}
+		if err != nil {
+			return nil, refused(err)
+		}
+		return asked, nil
 	}
 	if name == "get_message_attachment" {
 		return s.messageAttachment(ctx, workspaceID, agentID, args.Attach)

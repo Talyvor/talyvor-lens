@@ -52,7 +52,8 @@ const (
 	timelineServiceSuggestions // B69.1
 	timelinePlans              // B69.3
 	timelinePlanItems          // B69.3
-	timelineLast               = timelinePlanItems
+	timelineQuestions          // B69.44
+	timelineLast               = timelineQuestions
 )
 
 // ThreadMoney is an amount in its currency's minor units ("LXC" for credits, in µLXC).
@@ -123,19 +124,21 @@ type ThreadReceipt struct {
 // ThreadItem is one item of a thread's timeline: one of Message, Request (on a request or a decision) or Receipt.
 // An agent's task is a Message by the agent with About naming the card it comes before.
 type ThreadItem struct {
-	Kind     string             `json:"kind"`
-	At       time.Time          `json:"at"`
-	About    string             `json:"about,omitempty"`
-	Message  *ThreadMessage     `json:"message,omitempty"`
-	Request  *ThreadRequest     `json:"request,omitempty"`
-	Receipt  *ThreadReceipt     `json:"receipt,omitempty"`
-	Service  *ServiceSuggestion `json:"service,omitempty"` // B69.1
-	Plan     *Plan              `json:"plan,omitempty"`    // B69.3: the plan as it is now
-	Option   *ThreadPlanOption  `json:"option,omitempty"`  // B69.3
-	words    *ThreadMessage     // the agent's task on a card
-	source   int
-	sourceID string
-	sortID   int64 // a message's id, ordered as a number
+	Kind    string             `json:"kind"`
+	At      time.Time          `json:"at"`
+	About   string             `json:"about,omitempty"`
+	Message *ThreadMessage     `json:"message,omitempty"`
+	Request *ThreadRequest     `json:"request,omitempty"`
+	Receipt *ThreadReceipt     `json:"receipt,omitempty"`
+	Service *ServiceSuggestion `json:"service,omitempty"` // B69.1
+	Plan    *Plan              `json:"plan,omitempty"`    // B69.3: the plan as it is now
+	Option  *ThreadPlanOption  `json:"option,omitempty"`  // B69.3
+	// Questions are the questions the agent asked its owner at once, with the answers chosen so far (B69.44).
+	Questions *ThreadQuestions `json:"questions,omitempty"`
+	words     *ThreadMessage   // the agent's task on a card
+	source    int
+	sourceID  string
+	sortID    int64 // a message's id, ordered as a number
 }
 
 // ThreadTimelinePage is one page of a thread's timeline, oldest first.
@@ -181,7 +184,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 		return timelineKey{}, ErrThreadCursor
 	}
 	k := timelineKey{at: time.UnixMicro(us), source: src, id: parts[2]}
-	if src == timelineMessages || src == timelineServiceSuggestions || src == timelinePlanItems {
+	if src == timelineMessages || src == timelineServiceSuggestions || src == timelinePlanItems || src == timelineQuestions {
 		if k.num, err = strconv.ParseInt(k.id, 10, 64); err != nil {
 			return timelineKey{}, ErrThreadCursor
 		}
@@ -194,7 +197,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 // it is 0 when its id is below $6, k's id as this source orders its ids.
 func (k timelineKey) args(source int, workspaceID, agentID string, n int) []any {
 	var id any = k.id
-	if source == timelineMessages || source == timelineServiceSuggestions || source == timelinePlanItems {
+	if source == timelineMessages || source == timelineServiceSuggestions || source == timelinePlanItems || source == timelineQuestions {
 		id = k.num
 	}
 	return []any{workspaceID, agentID, k.at, n, k.source - source, id}
@@ -222,7 +225,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	var items []ThreadItem
 	for _, read := range []func(context.Context, string, string, timelineKey, int) ([]ThreadItem, error){
 		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges, s.timelineServiceSuggestions,
-		s.timelinePlans, s.timelinePlanItems,
+		s.timelinePlans, s.timelinePlanItems, s.timelineQuestions,
 	} {
 		got, err := read(ctx, workspaceID, agentID, k, limit+1)
 		if err != nil {
