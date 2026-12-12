@@ -266,7 +266,13 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 	if _, err := tx.Exec(ctx, `UPDATE chat_groups SET last_seq = $2, epoch = $3 WHERE group_id = $1`, groupID, seq, posted.Epoch); err != nil {
 		return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
 	}
-	return posted, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return ChatPosted{}, err
+	}
+	if kind == "application" {
+		s.pushChatMessage(ctx, groupID, userID) // B68.26: "New message" to the devices that can read it, once a burst
+	}
+	return posted, nil
 }
 
 // applyChatCommit moves groupID's members on from a Commit at epoch, stored as seq, from the member at senderLeaf:
@@ -492,7 +498,11 @@ func (s *DualTokenStore) FetchChatMessages(ctx context.Context, userID, deviceID
 			return ChatMessagePage{}, fmt.Errorf("economy: chat delivery: %w", err)
 		}
 	}
-	return page, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return ChatMessagePage{}, err
+	}
+	s.chatPushSeen(ctx, deviceID) // B68.26: it fetched, so the next message pushes it again
+	return page, nil
 }
 
 // FetchChatWelcomes hands userID's device deviceID the Welcomes in its mailbox after the id after; asking for those

@@ -33,12 +33,14 @@ import (
 var ErrGone = errors.New("nativepush: the device token is gone")
 
 // Message is what a phone shows; Data travels with it for the app to open the right screen. Category names the app's
-// notification category, whose buttons the phone shows with it (B41.134: "payment_request" carries Approve).
+// notification category, whose buttons the phone shows with it (B41.134: "payment_request" carries Approve). Collapse,
+// when set, has the phone show the latest push of that key in place of the ones before (B68.26: "chat").
 type Message struct {
 	Title    string
 	Body     string
 	Data     map[string]string
 	Category string
+	Collapse string
 }
 
 var b64 = base64.RawURLEncoding
@@ -192,6 +194,9 @@ func (a *APNs) Send(ctx context.Context, token string, m Message) error {
 	h.Set("apns-push-type", "alert")
 	h.Set("apns-priority", "10")
 	h.Set("apns-expiration", fmt.Sprint(time.Now().Add(24*time.Hour).Unix()))
+	if m.Collapse != "" {
+		h.Set("apns-collapse-id", m.Collapse)
+	}
 	h.Set("Content-Type", "application/json")
 	status, out, err := post(ctx, a.Client, a.Host+"/3/device/"+token, h, body)
 	if err != nil {
@@ -373,8 +378,12 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 	if m.Category != "" {
 		data["categoryId"] = m.Category // the app reads it to show the category's buttons (expo-notifications)
 	}
+	android := map[string]string{"priority": "HIGH"}
+	if m.Collapse != "" {
+		android["collapse_key"] = m.Collapse
+	}
 	body, _ := json.Marshal(map[string]any{"message": map[string]any{"token": token,
-		"notification": map[string]string{"title": m.Title, "body": m.Body}, "data": data, "android": map[string]string{"priority": "HIGH"}}})
+		"notification": map[string]string{"title": m.Title, "body": m.Body}, "data": data, "android": android}})
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+access)
 	h.Set("Content-Type", "application/json")
