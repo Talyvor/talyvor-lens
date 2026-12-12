@@ -267,13 +267,21 @@ func (s *DualTokenStore) timelineMessages(ctx context.Context, workspaceID, agen
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread messages: %w", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ThreadItem, error) {
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ThreadItem, error) {
 		var m ThreadMessage
 		var id int64
 		err := row.Scan(&id, &m.Author, &m.AuthorID, &m.Body, &m.CreatedAt, &m.Stopped)
 		m.ID = strconv.FormatInt(id, 10)
 		return ThreadItem{Kind: ThreadItemMessage, At: m.CreatedAt, Message: &m, source: timelineMessages, sourceID: m.ID, sortID: id}, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	msgs := make([]*ThreadMessage, len(items))
+	for i := range items {
+		msgs[i] = items[i].Message
+	}
+	return items, s.withAttachments(ctx, workspaceID, agentID, msgs, true) // B69.5
 }
 
 // agentWords is the agent's task on the card about, as its own message; nil when it gave none.

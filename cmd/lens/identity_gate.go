@@ -99,6 +99,7 @@ var identityOpenRoutes = map[string]string{
 	"POST /v1/workspaces/{}/agents/{}/approver/challenge":             "a rule's passkey challenge",
 	"POST /v1/workspaces/{}/agents/{}/messages":                       "a message to the agent: no money moves (B68.2)",
 	"POST /v1/workspaces/{}/agents/{}/read":                           "a read marker (B68.2)",
+	"POST /v1/workspaces/{}/agents/{}/attachments":                    "a photo or PDF for a message to the agent: no money moves (B69.5)",
 	"PUT /v1/workspaces/{}/agents/{}/services/{}":                     "a rule: which service the agent may use (B69.1)",
 	"DELETE /v1/workspaces/{}/agents/{}/services/{}":                  "a rule: which service the agent may use (B69.1)",
 	"POST /v1/workspaces/{}/agents/{}/services/{}/challenge":          "a rule's passkey challenge (B69.1)",
