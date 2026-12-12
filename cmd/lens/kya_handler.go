@@ -139,7 +139,7 @@ func mountKYATAPPublicRoutes(r chi.Router, svc kyaTAPService) {
 		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10)).Decode(&in); err != nil ||
 			in.SignatureInput == "" || in.Signature == "" || in.AgenticConsumer.IDToken == "" {
 			writeJSONErr(w, http.StatusBadRequest,
-				`body must be {"authority", "path", "signature_input", "signature", "agentic_consumer": {"nonce", "idToken", "kid", "alg", "signature"}}`)
+				`body must be {"authority", "path", "signature_input", "signature", "agentic_consumer": {"nonce", "idToken", "contextualData", "kid", "alg", "signature"}}`)
 			return
 		}
 		res, err := svc.Verify(req.Context(), in)
