@@ -36,6 +36,8 @@ type ThreadBank interface {
 	AddPlanOption(ctx context.Context, workspaceID, agentID, planID, providerID, ref, state string) (economy.Plan, economy.PlanItem, error)
 	Plans(ctx context.Context, workspaceID, agentID string) ([]economy.Plan, error)
 	GetPlan(ctx context.Context, workspaceID, planID string) (economy.Plan, error)
+	// B69.6: service_book books one chosen item of the agent's own plan, through its rules and today's signed approval.
+	BookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string) (economy.ServiceBooking, error)
 	// B69.5: get_message_attachment reads a photo, PDF or link the owner sent in the agent's own thread.
 	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
 }
@@ -45,7 +47,7 @@ func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
 func isThreadTool(name string) bool {
 	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
-		name == "get_message_attachment" || isPlanTool(name)
+		name == "get_message_attachment" || name == "service_book" || isPlanTool(name)
 }
 
 func isPlanTool(name string) bool {
@@ -136,6 +138,18 @@ func threadToolDefinitions() []map[string]any {
 				"plan": map[string]any{"type": "string", "description": "the plan's id; absent: all your plans"},
 			}},
 		},
+		{
+			"name": "service_book",
+			"description": "Book one chosen item of one of your plans at its service, at the full price the plan holds, from your own account. " +
+				"Inside your rules and the service's limit it books and answers \"booked\". Above them it asks your owner first and books " +
+				"nothing: it answers \"awaiting_approval\"; call it again with the same plan and item once your owner approved. Asking " +
+				"again is safe: an item at the same price is booked and paid once. A trip that mixes travel or a stay with anything else is " +
+				"not booked until a service carries package protection.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"plan": map[string]any{"type": "string", "description": "the plan's id, from plan_create or plan_get"},
+				"item": map[string]any{"type": "string", "description": "the chosen item's id, as plan_get shows it"},
+			}, "required": []string{"plan", "item"}},
+		},
 	}
 }
 
@@ -153,6 +167,7 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		Ref     string `json:"ref"`
 		State   string `json:"state"`
 		Attach  string `json:"attachment"`
+		Item    string `json:"item"`
 		partners.ServiceQuery
 	}
 	if len(raw) > 0 {
@@ -205,6 +220,9 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 	if name == "get_message_attachment" {
 		return s.messageAttachment(ctx, workspaceID, agentID, args.Attach)
 	}
+	if name == "service_book" {
+		return s.bookPlanItem(ctx, workspaceID, agentID, args.Plan, args.Item)
+	}
 	if name == "read_owner_messages" {
 		page, err := s.threads.ThreadSince(ctx, workspaceID, agentID, args.Cursor, args.Limit)
 		if err != nil {
@@ -221,6 +239,33 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		return nil, refused(err)
 	}
 	return m, nil
+}
+
+// bookPlanItem books item itemID of agentID's own plan planID (B69.6). Waiting for the owner is an answer, not a
+// refusal: the agent reads the approval it waits for, and asks again once it is approved.
+func (s *Server) bookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string) (any, error) {
+	b, err := s.threads.BookPlanItem(ctx, workspaceID, agentID, planID, itemID)
+	var need *economy.ApprovalNeededError
+	if errors.As(err, &need) && need.ApprovalID != "" {
+		b.Status, b.ApprovalID = economy.BookingAwaitingApproval, need.ApprovalID
+		return map[string]any{"booking": b, "note": "Your owner is asked to approve this booking. Nothing is booked or paid until they do; " +
+			"then call service_book again with the same plan and item."}, nil
+	}
+	for _, e := range []error{economy.ErrPlan, economy.ErrPlanNotFound, economy.ErrPlanNotYours, economy.ErrAgentNotFound, economy.ErrServiceNotFound,
+		economy.ErrServiceNotYet, economy.ErrServiceNotGranted, economy.ErrServicePackage, economy.ErrServiceBooking, economy.ErrAgentRule,
+		economy.ErrAgentFunds, economy.ErrMoneyAccountNotFound, economy.ErrMoneyAccountNotOpen} {
+		if errors.Is(err, e) {
+			return nil, &toolRefusal{err.Error()}
+		}
+	}
+	var changed *economy.ApprovalChangedError
+	if errors.As(err, &changed) {
+		return nil, &toolRefusal{err.Error()}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"booking": b}, nil
 }
 
 // toolContent is a tool's answer as MCP content blocks of its own, such as an image, rather than one block of JSON text.
