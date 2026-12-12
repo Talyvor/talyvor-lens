@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -26,7 +27,16 @@ import (
 //	                                                        (1 to 100); with the caller's read marker (read_at)
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/messages   {"body"}: the owner or a person with a role writes to the
 //	                                                        agent; text only, up to 4,000 characters, key-shaped
-//	                                                        strings cut; 60 messages a minute per thread
+//	                                                        strings cut; 60 messages a minute per thread. B69.5:
+//	                                                        "attachments" (ids of the sender's uploads) and "links",
+//	                                                        at most 4 in all; with any, "body" may be empty
+//	POST /v1/workspaces/{wsID}/agents/{agentID}/attachments B69.5: the request body is one photo (JPEG, PNG, HEIC or
+//	                                                        WebP) or PDF, up to 10 MB, its type read from its bytes; a
+//	                                                        photo is kept without its metadata (EXIF, GPS); 201 with
+//	                                                        its id, which the message that sends it names
+//	GET  /v1/workspaces/{wsID}/agents/{agentID}/attachments/{attachmentID}
+//	                                                        B69.5: a sent message's photo or PDF as kept, or a link as
+//	                                                        {"kind": "link", "url"}
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/read       the caller has read the thread up to now
 //	GET  /v1/workspaces/{wsID}/agents/{agentID}/thread     B68.4: the thread as the apps draw it, one page oldest first:
 //	                                                        the messages, the agent's approvals as requests and decisions
@@ -48,6 +58,10 @@ type agentThreads interface {
 	ThreadMessages(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadPage, error)
 	ThreadTimeline(ctx context.Context, workspaceID, agentID, userID, cursor string, limit int) (economy.ThreadTimelinePage, error)
 	MarkThreadRead(ctx context.Context, workspaceID, agentID, userID string) (time.Time, error)
+	// B69.5: a photo, a PDF or a link in an owner's message.
+	UploadThreadAttachment(ctx context.Context, workspaceID, agentID, uploadedBy string, b []byte) (economy.ThreadAttachment, error)
+	PostOwnerMessage(ctx context.Context, workspaceID, agentID, authorID, body string, uploads, links []string) (economy.ThreadMessage, error)
+	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
 	ChatList(ctx context.Context, workspaceID, userID string) (economy.ChatList, error)
 }
 
@@ -88,8 +102,16 @@ func writeThreadErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, economy.ErrAgentNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, economy.ErrThreadBody), errors.Is(err, economy.ErrThreadCursor):
+	case errors.Is(err, economy.ErrThreadBody), errors.Is(err, economy.ErrThreadCursor), errors.Is(err, economy.ErrThreadAttachment):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, economy.ErrAttachmentNotFound):
+		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, economy.ErrAttachmentTooBig):
+		writeJSONErr(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, economy.ErrAttachmentType):
+		writeJSONErr(w, http.StatusUnsupportedMediaType, err.Error())
+	case errors.Is(err, economy.ErrAttachmentsWaiting):
+		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrThreadBusy):
 		w.Header().Set("Retry-After", "60")
 		writeJSONErr(w, http.StatusTooManyRequests, err.Error())
@@ -234,30 +256,80 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier
 	}, workspace.Roles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/messages", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		var in struct {
-			Body string `json:"body"`
+			Body        string   `json:"body"`
+			Attachments []string `json:"attachments"` // B69.5
+			Links       []string `json:"links"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10)).Decode(&in); err != nil {
 			writeJSONErr(w, http.StatusBadRequest, "body must be {\"body\": \"the message, as text\"}")
 			return
 		}
-		body, err := economy.CleanThreadBody(in.Body)
+		body, err := economy.CleanOwnerBody(in.Body, len(in.Attachments)+len(in.Links))
 		if err != nil {
 			writeThreadErr(w, err)
 			return
 		}
+		links := make([]string, len(in.Links))
+		for i, l := range in.Links {
+			if links[i], err = economy.CleanThreadLink(l); err != nil {
+				writeThreadErr(w, err)
+				return
+			}
+		}
 		wsID, agentID := chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID")
-		m, err := bank.PostThreadMessage(req.Context(), wsID, agentID, economy.ThreadOwner, threadPerson(req), body)
+		m, err := bank.PostOwnerMessage(req.Context(), wsID, agentID, threadPerson(req), body, in.Attachments, links)
 		if err != nil {
 			writeThreadErr(w, err)
 			return
 		}
 		slog.Info("agent thread: message kept", "workspace_id", wsID, "agent_id", agentID, "author", m.Author,
-			"chars", utf8.RuneCountInString(m.Body))
+			"chars", utf8.RuneCountInString(m.Body), "attachments", len(m.Attachments))
 		writeJSONOK(w, http.StatusCreated, m)
 		if reply != nil { // B68.3
 			reply(wsID, agentID, m.ID)
 		}
 	}, threadWriterRoles...))
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/attachments", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) { // B69.5
+		b, err := io.ReadAll(io.LimitReader(req.Body, economy.ThreadAttachmentBytesMax+1))
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "the photo or PDF could not be read: send it again")
+			return
+		}
+		if len(b) > economy.ThreadAttachmentBytesMax {
+			writeThreadErr(w, economy.ErrAttachmentTooBig)
+			return
+		}
+		wsID, agentID := chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID")
+		a, err := bank.UploadThreadAttachment(req.Context(), wsID, agentID, threadPerson(req), b)
+		if err != nil {
+			writeThreadErr(w, err)
+			return
+		}
+		slog.Info("agent thread: attachment uploaded", "workspace_id", wsID, "agent_id", agentID, "kind", a.Kind, "bytes", a.Bytes)
+		writeJSONOK(w, http.StatusCreated, a)
+	}, threadWriterRoles...))
+	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/attachments/{attachmentID}", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) { // B69.5
+		a, data, err := bank.ThreadAttachment(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), chi.URLParam(req, "attachmentID"))
+		if err != nil {
+			writeThreadErr(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		if a.Kind == economy.AttachmentLink {
+			writeJSONOK(w, http.StatusOK, a)
+			return
+		}
+		// Only what Lens kept, in the type read from its bytes, and never run as a page.
+		w.Header().Set("Content-Type", a.Type)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		if a.Kind == economy.AttachmentPDF {
+			w.Header().Set("Content-Disposition", `attachment; filename="attachment-`+a.ID+`.pdf"`)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	}, workspace.Roles...))
 	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/read", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) {
 		at, err := bank.MarkThreadRead(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), threadPerson(req))
 		if err != nil {
