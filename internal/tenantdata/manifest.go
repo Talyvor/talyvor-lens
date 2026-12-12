@@ -291,6 +291,7 @@ var Manifest = map[string]Entry{
 	"chat_key_packages":            {Delete, "B68.21: MLS key packages a chat device uploaded for others to add it to a chat, and who claimed each"},
 	"chat_directory_reads":         {Delete, "B68.21: when each person read the chat key directory, for its rate limit; kept an hour"},
 	"chat_profiles":                {Delete, "B68.23: each person's chat handle and the name they chose to show"},
+	"chat_key_backups":             {Delete, "B68.25: each person's sealed backup of their chat keys and history, which Lens cannot open, and its version"},
 	"chat_contacts":                {Delete, "B68.23: who asked whom to be a chat contact, and whether it was accepted or declined; keyed by the asker's workspace"},
 	"chat_blocks":                  {Delete, "B68.23: whom each person blocked in chat; keyed by the blocker's workspace"},
 	"chat_people_finds":            {Delete, "B68.23: when each person looked someone up in chat, for its limit an hour; never what they looked for; kept an hour"},
