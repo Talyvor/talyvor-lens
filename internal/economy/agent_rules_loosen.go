@@ -471,7 +471,7 @@ func (s *DualTokenStore) ChangeAgentRules(ctx context.Context, workspaceID, agen
 		return now, err
 	}
 	if j.Looser {
-		if err := s.authorizeSignedTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
+		if err := s.authorizeLooserTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
 			return now, err
 		}
 	}
@@ -500,7 +500,7 @@ func (s *DualTokenStore) BoostAgentRuleSigned(ctx context.Context, workspaceID, 
 	if b, err = s.boostAgentRule(ctx, tx, workspaceID, agentID, b); err != nil {
 		return b, err
 	}
-	if err := s.authorizeSignedTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
+	if err := s.authorizeLooserTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
 		return b, err
 	}
 	return b, tx.Commit(ctx)

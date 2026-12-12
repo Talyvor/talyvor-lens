@@ -222,7 +222,7 @@ func (s *DualTokenStore) ApproveRulesProposal(ctx context.Context, workspaceID, 
 		return now, err
 	}
 	if j.Looser {
-		if err := s.authorizeSignedTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
+		if err := s.authorizeLooserTx(ctx, tx, workspaceID, purpose, a, ErrRulesUnsigned); err != nil {
 			return now, err
 		}
 	}

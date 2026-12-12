@@ -62,3 +62,20 @@ func unclearedLive(ctx context.Context, q pgxDB, funding, key string) error {
 	}
 	return nil
 }
+
+// looserLiveKeyFirst (B71.1) is liveKeyFirst for a change that widens what workspaceID's agents may spend — rules
+// loosened, a boost, a schedule made, paying more or resumed, an agent resumed. A signature over one is asked only once
+// the workspace has a key, so with none a session alone, opened with a code sent by text or email, could let an agent
+// pay more live money with nobody's signature. It is refused while any account of the workspace has held live money and
+// no passkey or phone key can sign; a workspace that has only ever held test money changes its agents as before.
+func looserLiveKeyFirst(ctx context.Context, q pgxDB, workspaceID string) error {
+	var live bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM money_accounts a JOIN money_postings p ON p.account_id = a.id
+		WHERE a.workspace_id = $1 AND p.funding = $2)`, workspaceID, FundingLive).Scan(&live); err != nil {
+		return fmt.Errorf("economy: live money: %w", err)
+	}
+	if !live {
+		return nil
+	}
+	return liveKeyFirst(ctx, q, workspaceID, FundingLive)
+}
