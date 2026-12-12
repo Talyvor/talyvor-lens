@@ -5246,6 +5246,7 @@ func run() error {
 		mountChatMediaRoutes(authed, dualToken)                                         // B68.24: the encrypted media store for encrypted chats
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
+		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
 		mountWorkspaceMoneyKindRoutes(authed, dualToken)                                // B59.6

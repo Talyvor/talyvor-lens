@@ -71,5 +71,10 @@ func (s *DualTokenStore) SearchService(ctx context.Context, workspaceID, agentID
 	if opts == nil {
 		opts = []partners.ServiceOption{}
 	}
+	if agentID != "" { // B69.3: what it answered, so the agent can add an option to a plan by its reference
+		if err := s.recordSearchOptions(ctx, workspaceID, agentID, providerID, opts); err != nil {
+			return out, err
+		}
+	}
 	return ServiceSearchResult{Service: p, Note: ServiceOutsideNote, Options: opts}, nil
 }
