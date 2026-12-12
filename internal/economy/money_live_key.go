@@ -92,9 +92,9 @@ func looserLiveKeyFirst(ctx context.Context, q pgxDB, workspaceID string) error 
 // it cannot be refused — a payment in quoting its reference or paid to its account's details, a card payment of an
 // invoice it issued, an Instant transfer to it — it lands in the company account in its currency instead
 // (keylessAgentHold), where no agent spends it and no person pays it out without a key (B58.7); the owner moves it to the
-// agent once a key is added. A top-up of its wallet by card, bank or another wallet waits for a key before a partner is
-// asked. Money coming back to an agent (a refund, a payment returned, a hold released), its crypto wallet's account, which
-// nothing in Lens spends, and test money are unchanged.
+// agent once a key is added. A wallet move into its account (a top-up by card or bank, from another wallet, a convert)
+// waits for a key before a partner is asked. Money coming back to an agent (a refund, a payment returned, a hold
+// released), its crypto wallet's account, which nothing in Lens spends, and test money are unchanged.
 
 // heldAccount is an account an entry posts to, as postMoneyTx holds it open: its parent is its company account, and
 // agent the agent it is for, if any.
