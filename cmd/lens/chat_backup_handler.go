@@ -23,7 +23,7 @@ import (
 //	GET    /v1/chat/backup?device_id=                 the sealed bytes; none 404
 //	DELETE /v1/chat/backup?device_id=                 removes them — 200 {"version"}; none 404
 //
-// Past the device's rate limit 429. Logs count only: never the sealed bytes.
+// A linked computer (B68.55) gets 403: only a phone restores the backup. Past the device's rate limit 429. Logs count only: never the sealed bytes.
 
 type chatBackupBank interface {
 	PutChatBackup(ctx context.Context, workspaceID, userID, deviceID string, base int64, sealed []byte) (int64, error)
@@ -42,6 +42,8 @@ func writeChatBackupErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrChatBackupNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, economy.ErrChatWebDeviceBackup):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	default:
 		writeChatDeliveryErr(w, err)
 	}
