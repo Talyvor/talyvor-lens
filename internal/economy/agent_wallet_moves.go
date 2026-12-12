@@ -695,8 +695,8 @@ func (s *DualTokenStore) ConfirmWalletMove(ctx context.Context, workspaceID, age
 	if err := s.mayConfirm(ctx, m, by, workspaceOwner); err != nil {
 		return WalletMove{}, err
 	}
-	// B71.3: a top-up brings an agent's wallet live money, which waits for a live key before a partner is asked.
-	if m.Status == "quoted" && m.stage == "" && m.Route != WalletMoveCashOut && m.Route != WalletMoveConvert {
+	// B71.3: a move that brings an agent's wallet live money waits for a live key before a partner is asked.
+	if m.Status == "quoted" && m.stage == "" {
 		if _, held, err := s.keylessAgentHold(ctx, m.ToAccountID, m.Funding); err != nil {
 			return WalletMove{}, err
 		} else if held {
