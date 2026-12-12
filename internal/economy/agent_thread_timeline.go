@@ -362,12 +362,15 @@ func approvalItem(a AgentApproval, rule string) ThreadItem {
 	return it
 }
 
-// timelineProofs reads the agent's payments from their records: what was sent, and the approval each used.
+// timelineProofs reads the agent's payments from their records: what was sent, and the approval each used. A booking's
+// payment (B69.6) is a receipt naming its service once the service booked it, and never while it is not booked.
 func (s *DualTokenStore) timelineProofs(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.id, p.created_at, p.sent, p.approval_id, COALESCE(a.decided_by, ''),
 			COALESCE(a.approved_by_agent_id, '')
 		FROM payment_proofs p LEFT JOIN agent_approvals a ON a.id = p.approval_id AND a.workspace_id = p.workspace_id
 		WHERE p.workspace_id = $1 AND p.agent_id = $2 AND (p.created_at < $3 OR (p.created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND p.id < $6))))
+		  AND (p.payment_ref NOT LIKE 'service\_book:%' OR EXISTS (SELECT 1 FROM service_bookings b WHERE b.workspace_id = p.workspace_id
+		    AND p.payment_ref = 'service_book:' || b.id || ':' || b.attempt AND b.status = 'booked'))
 		ORDER BY p.created_at DESC, p.id DESC LIMIT $4`, k.args(timelineProofs, workspaceID, agentID, n)...)
 	if err != nil {
 		return nil, fmt.Errorf("economy: thread payments: %w", err)
