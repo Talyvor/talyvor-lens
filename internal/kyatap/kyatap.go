@@ -57,23 +57,31 @@ func (s *Service) agentKey(agentID string) ed25519.PrivateKey {
 	return s.derive("talyvor kya trusted agent protocol v1 agent " + agentID)
 }
 
-// ConsumerObject is the Agentic Consumer Recognition Object, in the specification's field names.
+// ConsumerObject is the Agentic Consumer Recognition Object, in the specification's field names and order.
+// ContextualData is where the specification puts the person's device and location identifiers: Talyvor's is always
+// the empty object (B71.2), so nothing about the person leaves Lens this way. A check takes it as sent, so its
+// signature shows whether it was changed.
 type ConsumerObject struct {
-	Nonce     string `json:"nonce"`
-	IDToken   string `json:"idToken"`
-	Kid       string `json:"kid"`
-	Alg       string `json:"alg"`
-	Signature string `json:"signature"`
+	Nonce          string          `json:"nonce"`
+	IDToken        string          `json:"idToken"`
+	ContextualData json.RawMessage `json:"contextualData"`
+	Kid            string          `json:"kid"`
+	Alg            string          `json:"alg"`
+	Signature      string          `json:"signature"`
 }
+
+// emptyContextualData is the only contextualData Talyvor sends.
+var emptyContextualData = json.RawMessage(`{}`)
 
 // signed is what the object's signature covers: every field but the signature, in the order above, as compact JSON.
 func (o ConsumerObject) signed() []byte {
 	b, _ := json.Marshal(struct {
-		Nonce   string `json:"nonce"`
-		IDToken string `json:"idToken"`
-		Kid     string `json:"kid"`
-		Alg     string `json:"alg"`
-	}{o.Nonce, o.IDToken, o.Kid, o.Alg})
+		Nonce          string          `json:"nonce"`
+		IDToken        string          `json:"idToken"`
+		ContextualData json.RawMessage `json:"contextualData"`
+		Kid            string          `json:"kid"`
+		Alg            string          `json:"alg"`
+	}{o.Nonce, o.IDToken, o.ContextualData, o.Kid, o.Alg})
 	return b
 }
 
@@ -123,7 +131,8 @@ func (s *Service) Present(ctx context.Context, workspaceID, agentID string, in R
 		expires = cred.ExpiresAt
 	}
 	p := Presentation{ExpiresAt: expires, Verify: VerifyPath,
-		AgenticConsumer: ConsumerObject{Nonce: base64.StdEncoding.EncodeToString(nonce), IDToken: token, Kid: kid, Alg: Alg}}
+		AgenticConsumer: ConsumerObject{Nonce: base64.StdEncoding.EncodeToString(nonce), IDToken: token,
+			ContextualData: emptyContextualData, Kid: kid, Alg: Alg}}
 	p.SignatureInput, p.Signature, err = agentsig.SignTAP(priv, in.Authority, in.Path, agentsig.TAPSignature{Tag: in.Tag,
 		KeyID: kid, Nonce: p.AgenticConsumer.Nonce, Created: now, Expires: expires})
 	if err != nil {
