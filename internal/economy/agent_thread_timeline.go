@@ -37,6 +37,10 @@ const (
 	ThreadItemReceipt  = "receipt"
 	// ThreadItemService is a service the agent showed its owner to connect (B69.1), drawn from Lens's list.
 	ThreadItemService = "service"
+	// ThreadItemPlan is a plan the agent made (B69.3) and ThreadItemOption an option it added to one, each drawn from
+	// Lens's record of the plan and of the agent's search, never from the agent's words.
+	ThreadItemPlan   = "plan"
+	ThreadItemOption = "option"
 )
 
 // Where an item comes from, in the order items made at the same instant are drawn.
@@ -46,6 +50,9 @@ const (
 	timelineProofs
 	timelineCardCharges
 	timelineServiceSuggestions // B69.1
+	timelinePlans              // B69.3
+	timelinePlanItems          // B69.3
+	timelineLast               = timelinePlanItems
 )
 
 // ThreadMoney is an amount in its currency's minor units ("LXC" for credits, in µLXC).
@@ -123,6 +130,8 @@ type ThreadItem struct {
 	Request  *ThreadRequest     `json:"request,omitempty"`
 	Receipt  *ThreadReceipt     `json:"receipt,omitempty"`
 	Service  *ServiceSuggestion `json:"service,omitempty"` // B69.1
+	Plan     *Plan              `json:"plan,omitempty"`    // B69.3: the plan as it is now
+	Option   *ThreadPlanOption  `json:"option,omitempty"`  // B69.3
 	words    *ThreadMessage     // the agent's task on a card
 	source   int
 	sourceID string
@@ -168,11 +177,11 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 	}
 	us, err1 := strconv.ParseInt(parts[0], 10, 64)
 	src, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || src < timelineMessages || src > timelineServiceSuggestions {
+	if err1 != nil || err2 != nil || src < timelineMessages || src > timelineLast {
 		return timelineKey{}, ErrThreadCursor
 	}
 	k := timelineKey{at: time.UnixMicro(us), source: src, id: parts[2]}
-	if src == timelineMessages || src == timelineServiceSuggestions {
+	if src == timelineMessages || src == timelineServiceSuggestions || src == timelinePlanItems {
 		if k.num, err = strconv.ParseInt(k.id, 10, 64); err != nil {
 			return timelineKey{}, ErrThreadCursor
 		}
@@ -185,7 +194,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 // it is 0 when its id is below $6, k's id as this source orders its ids.
 func (k timelineKey) args(source int, workspaceID, agentID string, n int) []any {
 	var id any = k.id
-	if source == timelineMessages || source == timelineServiceSuggestions {
+	if source == timelineMessages || source == timelineServiceSuggestions || source == timelinePlanItems {
 		id = k.num
 	}
 	return []any{workspaceID, agentID, k.at, n, k.source - source, id}
@@ -201,7 +210,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	if err := threadAgent(ctx, s.pool, workspaceID, agentID); err != nil {
 		return page, err
 	}
-	k := timelineKey{at: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), source: timelineServiceSuggestions + 1}
+	k := timelineKey{at: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), source: timelineLast + 1}
 	if cursor != "" {
 		var err error
 		if k, err = parseTimelineCursor(cursor); err != nil {
@@ -213,6 +222,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	var items []ThreadItem
 	for _, read := range []func(context.Context, string, string, timelineKey, int) ([]ThreadItem, error){
 		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges, s.timelineServiceSuggestions,
+		s.timelinePlans, s.timelinePlanItems,
 	} {
 		got, err := read(ctx, workspaceID, agentID, k, limit+1)
 		if err != nil {
@@ -436,4 +446,58 @@ type skipTwo struct {
 
 func (s skipTwo) Scan(dest ...any) error {
 	return s.row.Scan(append([]any{s.first, s.second}, dest...)...)
+}
+
+// ThreadPlanOption is an option the agent added to a plan (B69.3), with the plan's id and title.
+type ThreadPlanOption struct {
+	PlanID    string   `json:"plan_id"`
+	PlanTitle string   `json:"plan_title"`
+	Item      PlanItem `json:"item"`
+}
+
+// timelinePlans reads the plans the agent made, each as it is now: its items, days and totals.
+func (s *DualTokenStore) timelinePlans(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+planColumns+` FROM plans
+		WHERE workspace_id = $1 AND agent_id = $2 AND (created_at < $3 OR (created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND id < $6))))
+		ORDER BY created_at DESC, id DESC LIMIT $4`, k.args(timelinePlans, workspaceID, agentID, n)...)
+	if err != nil {
+		return nil, fmt.Errorf("economy: thread plans: %w", err)
+	}
+	plans, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Plan, error) {
+		var p Plan
+		return p, row.Scan(planDest(&p)...)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("economy: thread plans: %w", err)
+	}
+	if plans, err = withItems(ctx, s.pool, workspaceID, plans); err != nil {
+		return nil, err
+	}
+	out := make([]ThreadItem, 0, len(plans))
+	for i := range plans {
+		p := &plans[i]
+		out = append(out, ThreadItem{Kind: ThreadItemPlan, At: p.CreatedAt, About: p.ID, Plan: p, source: timelinePlans, sourceID: p.ID})
+	}
+	return out, nil
+}
+
+// timelinePlanItems reads the options the agent added to its plans, each in its state now.
+func (s *DualTokenStore) timelinePlanItems(ctx context.Context, workspaceID, agentID string, k timelineKey, n int) ([]ThreadItem, error) {
+	rows, err := s.pool.Query(ctx, `SELECT i.id, i.plan_id, i.provider_id, i.ref, i.kind, COALESCE(to_char(i.day, 'YYYY-MM-DD'), ''), i.title,
+			i.place, i.starts_at, i.ends_at, i.price_minor, i.currency, i.cancellable_until, i.holds_until, i.picture_url, i.source,
+			i.test, i.state, i.created_at, p.title
+		FROM plan_items i JOIN plans p ON p.id = i.plan_id AND p.workspace_id = i.workspace_id
+		WHERE i.workspace_id = $1 AND p.agent_id = $2 AND (i.created_at < $3 OR (i.created_at = $3 AND ($5::int > 0 OR ($5::int = 0 AND i.id < $6))))
+		ORDER BY i.created_at DESC, i.id DESC LIMIT $4`, k.args(timelinePlanItems, workspaceID, agentID, n)...)
+	if err != nil {
+		return nil, fmt.Errorf("economy: thread plan options: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ThreadItem, error) {
+		var o ThreadPlanOption
+		var err error
+		o.PlanID, o.Item, err = scanPlanItem(withRule{row, &o.PlanTitle})
+		num, _ := strconv.ParseInt(o.Item.ID, 10, 64)
+		return ThreadItem{Kind: ThreadItemOption, At: o.Item.AddedAt, About: o.PlanID, Option: &o, source: timelinePlanItems,
+			sourceID: o.Item.ID, sortID: num}, err
+	})
 }
