@@ -400,6 +400,8 @@ type DualTokenStore struct {
 	holderScreener AccountHolderScreener
 	// personLookupsPerHour is how many people an account may look up an hour (B61.32); 0, the default.
 	personLookupsPerHour int
+	// inviteTextsPerDay is how many invites a person may text a day (B68.35); 0, the default.
+	inviteTextsPerDay int
 	// unusual is when a payment request item's amount is far above its payee's usual (B41.103); zero, never.
 	unusual unusualAmount
 	// started is when this store was made: RunCoveredPayments tries only what this Lens prepared (B55.21).
