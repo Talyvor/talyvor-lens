@@ -2167,7 +2167,8 @@ func run() error {
 	go haComps.leader.Run(ctx, "revoke-calls", 30*time.Second, func(lctx context.Context) {
 		retryRevokeCalls(lctx, dualToken, sanctionsAlert.sink)
 	})
-	// B68.22 — encrypted chats' messages and Welcomes no device fetched go after 30 days, swept each hour.
+	// B68.22 — encrypted chats' messages and Welcomes no device fetched go after 30 days, swept each hour; and media
+	// after 30 days (B68.24).
 	go haComps.leader.Run(ctx, "chat-delivery-retention", 30*time.Second, func(lctx context.Context) {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
@@ -5244,6 +5245,7 @@ func run() error {
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatDeliveryRoutes(authed, dualToken)                                      // B68.22: the delivery service for encrypted chats
+		mountChatMediaRoutes(authed, dualToken)                                         // B68.24: the encrypted media store for encrypted chats
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items

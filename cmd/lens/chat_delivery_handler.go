@@ -19,10 +19,11 @@ import (
 // devices (B68.21), named in the call; a group id is the MLS group id, base64url.
 //
 //	POST /v1/chat/groups                         {"device_id", "group_id"}: a group that device made, at epoch 0 — 201
-//	POST /v1/chat/groups/{groupID}/messages      {"device_id", "message", "welcome"}: an MLSMessage (a PrivateMessage,
-//	                                             or a proposal or Commit as a PublicMessage), with the Welcome of a
-//	                                             Commit that adds, base64url — 201 {"seq", "epoch"}; a Commit for an
-//	                                             epoch the group has left 409
+//	POST /v1/chat/groups/{groupID}/messages      {"device_id", "message", "welcome", "media"}: an MLSMessage (a
+//	                                             PrivateMessage, or a proposal or Commit as a PublicMessage), with the
+//	                                             Welcome of a Commit that adds, base64url, and the ids of the media an
+//	                                             application message carries (B68.24) — 201 {"seq", "epoch"}; a Commit
+//	                                             for an epoch the group has left 409
 //	GET  /v1/chat/groups/{groupID}/messages?device_id=&after=&limit=
 //	                                             the messages after the sequence number after: asking says the device
 //	                                             has those up to it, and once every member device has, they go
@@ -34,7 +35,7 @@ import (
 
 type chatDeliveryBank interface {
 	CreateChatGroup(ctx context.Context, userID, deviceID string, groupID []byte) error
-	PostChatMessage(ctx context.Context, userID, deviceID string, groupID, message, welcome []byte) (economy.ChatPosted, error)
+	PostChatMessage(ctx context.Context, userID, deviceID string, groupID, message, welcome []byte, media []string) (economy.ChatPosted, error)
 	FetchChatMessages(ctx context.Context, userID, deviceID string, groupID []byte, after int64, limit int) (economy.ChatMessagePage, error)
 	FetchChatWelcomes(ctx context.Context, userID, deviceID string, after int64) ([]economy.ChatWelcome, error)
 }
@@ -78,9 +79,10 @@ func mountChatDeliveryRoutes(r chi.Router, bank chatDeliveryBank) {
 	}))
 	r.Post("/v1/chat/groups/{groupID}/messages", chatPerson(func(w http.ResponseWriter, req *http.Request, _, user string) {
 		var in struct {
-			DeviceID string `json:"device_id"`
-			Message  string `json:"message"`
-			Welcome  string `json:"welcome"`
+			DeviceID string   `json:"device_id"`
+			Message  string   `json:"message"`
+			Welcome  string   `json:"welcome"`
+			Media    []string `json:"media"`
 		}
 		err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 512<<10)).Decode(&in)
 		group, err1 := passkey.Decode64(chi.URLParam(req, "groupID"))
@@ -94,7 +96,7 @@ func mountChatDeliveryRoutes(r chi.Router, bank chatDeliveryBank) {
 			writeJSONErr(w, http.StatusBadRequest, `body must be {"device_id", "message", and a commit's "welcome"}, base64url`)
 			return
 		}
-		posted, err := bank.PostChatMessage(req.Context(), user, in.DeviceID, group, message, welcome)
+		posted, err := bank.PostChatMessage(req.Context(), user, in.DeviceID, group, message, welcome, in.Media)
 		if err != nil {
 			slog.Info("chat delivery: message refused", "status", "refused")
 			writeChatDeliveryErr(w, err)
