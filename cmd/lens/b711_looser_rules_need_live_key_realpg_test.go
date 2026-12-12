@@ -93,7 +93,16 @@ func TestB711_LooserRulesWaitForALiveKey(t *testing.T) {
 					{AccountID: partner, AmountMinor: -500_00}, {AccountID: company.ID, AmountMinor: 500_00}}}); err != nil {
 				t.Fatal(err)
 			}
+			// B71.3: live money reaches an agent only while the workspace has a key, so a keyless workspace's agent holds
+			// some once its key was revoked after the move.
+			if _, err := pool.Exec(ctx, `INSERT INTO workspace_device_keys (id, workspace_id, platform, public_key, attestation)
+				VALUES ($1, $2, 'test', '\x00', '\x00')`, "dev_funding_"+ws, ws); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := store.MoveAgentMoney(ctx, ws, acct.ID, economy.ToAgent, 100_00, economy.FundingLive, "fund-live", "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE workspace_device_keys SET revoked_at = now() WHERE id = $1`, "dev_funding_"+ws); err != nil {
 				t.Fatal(err)
 			}
 		}

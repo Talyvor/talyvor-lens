@@ -29,8 +29,8 @@ import (
 // a new one, so the history stays.
 //
 // THE CHECK. Every service call (B69.2 on) goes through AuthorizeServiceCall, on the server: a service the agent was
-// not given, or an ability it was not given there, is ErrServiceNotGranted. Until bookings exist (B69.6) only search
-// can be granted or used; book, change and cancel are ErrServiceNotYet.
+// not given, or an ability it was not given there, is ErrServiceNotGranted. Search and, since B69.6, book can be granted
+// and used; change and cancel are ErrServiceNotYet.
 //
 // ASKING. The agent may show its owner a service to connect, as a card in its thread (SuggestServiceConnect, MCP
 // service_suggest_connect). It names a service from the list and grants nothing; the card is drawn from the list and
@@ -46,8 +46,8 @@ const (
 
 var serviceAbilities = []string{ServiceSearch, ServiceBook, ServiceChange, ServiceCancel}
 
-// serviceAbilitiesNow are the abilities that may be granted and used today: search only, until B69.6 books.
-var serviceAbilitiesNow = map[string]bool{ServiceSearch: true}
+// serviceAbilitiesNow are the abilities that may be granted and used today: search, and book (B69.6).
+var serviceAbilitiesNow = map[string]bool{ServiceSearch: true, ServiceBook: true}
 
 // serviceCurrencies are the currencies a connection's limit may be in.
 var serviceCurrencies = map[string]bool{"GBP": true, "EUR": true, "USD": true}
@@ -192,7 +192,7 @@ func normalServiceGrant(p ServiceProvider, g ServiceGrant) (ServiceGrant, error)
 			return g, fmt.Errorf("%w: %s does not offer %s", ErrServiceGrant, p.Name, a)
 		}
 		if !serviceAbilitiesNow[a] {
-			return g, fmt.Errorf("%w: an agent can only search at a service until bookings open", ErrServiceNotYet)
+			return g, fmt.Errorf("%w: an agent can only search and book at a service until changes and cancellations open", ErrServiceNotYet)
 		}
 		want[a] = true
 	}
