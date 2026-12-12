@@ -551,7 +551,7 @@ func (s *DualTokenStore) ResumeAgentSchedule(ctx context.Context, workspaceID, s
 	if !sc.Paused {
 		return sc, nil
 	}
-	if err := s.authorizeSignedTx(ctx, tx, workspaceID, scheduleResumePurpose(sc.ID), a, ErrScheduleUnsigned); err != nil {
+	if err := s.authorizeLooserTx(ctx, tx, workspaceID, scheduleResumePurpose(sc.ID), a, ErrScheduleUnsigned); err != nil {
 		return sc, err
 	}
 	next := sc.NextRunAt.UTC()
