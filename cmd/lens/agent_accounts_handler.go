@@ -536,7 +536,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, economy.ErrAgentDetails):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown):
+		case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -630,7 +630,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 	writeRules := func(w http.ResponseWriter, rules economy.AgentRules, err error) {
 		switch {
 		case writeRoomPlanLimit(w, err): // B32.32: a room wallet's monthly limit past its owner's plan
-		case errors.Is(err, economy.ErrRulesUnsigned), errors.Is(err, passkey.ErrInvalid): // B55.13
+		case errors.Is(err, economy.ErrRulesUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B55.13, B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrRulesVersionNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -1218,7 +1218,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 	writeBoosts := func(w http.ResponseWriter, status int, body any, err error) {
 		switch {
 		case writeRoomPlanLimit(w, err): // B32.32: a room wallet's monthly limit past its owner's plan
-		case errors.Is(err, economy.ErrRulesUnsigned), errors.Is(err, passkey.ErrInvalid): // B55.13
+		case errors.Is(err, economy.ErrRulesUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B55.13, B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrBoostNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -1589,7 +1589,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		_ = json.NewDecoder(req.Body).Decode(&in)
 		err := bank.AuthorizeResume(req.Context(), chi.URLParam(req, "wsID"), agentID, in.Assertion)
 		switch {
-		case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown):
+		case errors.Is(err, economy.ErrPasskeyRequired), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -1743,7 +1743,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		}
 		sc, err := bank.EditAgentSchedule(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "scheduleID"), in.ScheduleEdit, time.Now(), in.Assertion)
 		switch {
-		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrScheduleNotFound), errors.Is(err, economy.ErrAgentNotFound), errors.Is(err, economy.ErrPayeeNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -1774,7 +1774,7 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 	}))
 	pauseOrResume := func(w http.ResponseWriter, sc economy.AgentSchedule, err error) {
 		switch {
-		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+		case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrScheduleNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
@@ -2726,7 +2726,7 @@ func writeScheduleChallenge(w http.ResponseWriter, challenge string, creds []str
 // writeScheduleUnsigned refuses a B28.477 schedule act its signature did not let through.
 func writeScheduleUnsigned(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid):
+	case errors.Is(err, economy.ErrScheduleUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	default:
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())

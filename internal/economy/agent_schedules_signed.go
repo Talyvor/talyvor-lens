@@ -161,17 +161,17 @@ func (s *DualTokenStore) AuthorizeScheduleCreate(ctx context.Context, workspaceI
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := s.authorizeSignedTx(ctx, tx, workspaceID, scheduleCreatePurpose(fromAgentID, in), a, ErrScheduleUnsigned); err != nil {
+	if err := s.authorizeLooserTx(ctx, tx, workspaceID, scheduleCreatePurpose(fromAgentID, in), a, ErrScheduleUnsigned); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
 // authorizeScheduleEditTx lets editing was by e to now through inside EditAgentSchedule's transaction: at once when it
-// tightens control or changes nothing it pays, and otherwise as authorizeSignedTx does.
+// tightens control or changes nothing it pays, and otherwise as authorizeLooserTx does.
 func (s *DualTokenStore) authorizeScheduleEditTx(ctx context.Context, tx pgx.Tx, workspaceID string, was, now AgentSchedule, e ScheduleEdit, a *passkey.Assertion) error {
 	if !scheduleEditLoosens(was, now) {
 		return nil
 	}
-	return s.authorizeSignedTx(ctx, tx, workspaceID, scheduleEditPurpose(was.ID, e), a, ErrScheduleUnsigned)
+	return s.authorizeLooserTx(ctx, tx, workspaceID, scheduleEditPurpose(was.ID, e), a, ErrScheduleUnsigned)
 }

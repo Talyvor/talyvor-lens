@@ -439,6 +439,15 @@ func (s *DualTokenStore) authorizeSigned(ctx context.Context, workspaceID, purpo
 	return tx.Commit(ctx)
 }
 
+// authorizeLooserTx is authorizeSignedTx for a change that widens what an agent may spend: first refused, before
+// anything is kept, while the workspace holds live money and has no live key (B71.1).
+func (s *DualTokenStore) authorizeLooserTx(ctx context.Context, tx pgx.Tx, workspaceID, purpose string, a *passkey.Assertion, unsigned error) error {
+	if err := looserLiveKeyFirst(ctx, tx, workspaceID); err != nil {
+		return err
+	}
+	return s.authorizeSignedTx(ctx, tx, workspaceID, purpose, a, unsigned)
+}
+
 // authorizeSignedTx is authorizeSigned inside tx; unsigned is the refusal of an act that carried no assertion.
 func (s *DualTokenStore) authorizeSignedTx(ctx context.Context, tx pgx.Tx, workspaceID, purpose string, a *passkey.Assertion, unsigned error) error {
 	var n int

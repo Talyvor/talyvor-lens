@@ -104,7 +104,7 @@ func (s *DualTokenStore) setAgentEndsAt(ctx context.Context, tx pgx.Tx, workspac
 		if err := refuseIfLockedDown(ctx, tx, workspaceID); err != nil { // B41.116
 			return err
 		}
-		if err := s.authorizeSignedTx(ctx, tx, workspaceID, endDatePurpose(agentID, endsAt), a, ErrPasskeyRequired); err != nil {
+		if err := s.authorizeLooserTx(ctx, tx, workspaceID, endDatePurpose(agentID, endsAt), a, ErrPasskeyRequired); err != nil { // B71.1
 			return err
 		}
 	}
