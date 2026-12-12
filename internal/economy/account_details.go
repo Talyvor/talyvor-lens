@@ -187,6 +187,11 @@ func (s *DualTokenStore) ReceivePayment(ctx context.Context, in InboundPayment) 
 			return MoneyEntry{}, fmt.Errorf("economy: receive payment: %w", err)
 		}
 	}
+	if matched { // B71.3: live money for an agent whose workspace has no live key lands in its company account
+		if to, _, err = s.keylessAgentHold(ctx, to, in.Funding); err != nil {
+			return MoneyEntry{}, err
+		}
+	}
 	if !matched {
 		if to, err = s.suspenseAccount(ctx, ws, currency); err != nil {
 			return MoneyEntry{}, err

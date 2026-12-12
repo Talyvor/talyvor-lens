@@ -769,6 +769,11 @@ func (s *DualTokenStore) instantCredit(ctx context.Context, t InstantTransfer) (
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(NULLIF((SELECT name FROM workspaces WHERE id = $1), ''), $1)`, t.WorkspaceID).Scan(&sender); err != nil {
 		return "", fmt.Errorf("%w: %v", errLegUnanswered, err)
 	}
+	// B71.3: live money for an agent whose workspace has no live key lands in its company account.
+	to, _, err := s.keylessAgentHold(ctx, t.ToAccountID, t.Funding)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", errLegUnanswered, err)
+	}
 	// B50.54: screened before the transaction, on a connection of its own.
 	capability, through := CapabilityStablecoins, []MoneyPosting{{AmountMinor: -t.onchainMinor, Currency: CurrencyUSDC}}
 	if t.ReceiveCurrency != CurrencyUSDC {
@@ -794,7 +799,7 @@ func (s *DualTokenStore) instantCredit(ctx context.Context, t InstantTransfer) (
 	}
 	postings := []MoneyPosting{{AccountID: chain, AmountMinor: -t.onchainMinor}}
 	if t.ReceiveCurrency == CurrencyUSDC {
-		postings = append(postings, MoneyPosting{AccountID: t.ToAccountID, AmountMinor: t.onchainMinor, Currency: CurrencyUSDC})
+		postings = append(postings, MoneyPosting{AccountID: to, AmountMinor: t.onchainMinor, Currency: CurrencyUSDC})
 	} else {
 		sold, err := routeAccount(ctx, tx, t.toWorkspaceID, CurrencyUSDC, MoneyPartner, "instant:convert", "Instant transfer conversions")
 		if err != nil {
@@ -807,7 +812,7 @@ func (s *DualTokenStore) instantCredit(ctx context.Context, t InstantTransfer) (
 		postings = append(postings,
 			MoneyPosting{AccountID: sold, AmountMinor: t.onchainMinor, Currency: CurrencyUSDC},
 			MoneyPosting{AccountID: bought, AmountMinor: -t.ReceiveMinor, Currency: t.ReceiveCurrency},
-			MoneyPosting{AccountID: t.ToAccountID, AmountMinor: t.ReceiveMinor, Currency: t.ReceiveCurrency})
+			MoneyPosting{AccountID: to, AmountMinor: t.ReceiveMinor, Currency: t.ReceiveCurrency})
 	}
 	e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: t.toWorkspaceID, Capability: capability, Kind: "instant_transfer_credit",
 		IdempotencyKey: t.ID + ":" + InstantLegCredit, Funding: t.Funding, Counterparty: sender,
