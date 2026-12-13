@@ -38,6 +38,13 @@ talyvor.com {
 	redir https://app.talyvor.com/marketing{?query} 301
 }
 
+calls.talyvor.com {
+	# B68.48 — call signalling (HTTP and WebSocket) to the LiveKit media server, which runs only with
+	# `docker compose --profile calls`. Until it does this answers 502, and lens answers "Calls aren't on yet."
+	# Media does not pass through here: it goes straight to the server's published UDP and TCP ports.
+	reverse_proxy livekit:7880
+}
+
 app.talyvor.com {
 	# B17.27 — the same wait for the app: a screen opened while talyvor-bff restarts
 	# (every suite deploy) loads once it is back instead of showing a 502.
