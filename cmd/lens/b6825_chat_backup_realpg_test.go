@@ -31,6 +31,7 @@ func (c *b6825Chat) backup(user, method, device, base string, body []byte) (int,
 		path += "&base_version=" + base
 	}
 	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	c.sign(req, "")
 	req = req.WithContext(auth.WithAuthContext(req.Context(), &auth.AuthContext{WorkspaceID: c.ws, AuthMethod: auth.MethodJWT, UserID: user}))
 	w := httptest.NewRecorder()
 	c.r.ServeHTTP(w, req)

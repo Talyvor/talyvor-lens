@@ -34,6 +34,7 @@ func (c *b6824Chat) raw(user, method, path string, body io.Reader, length int64,
 	c.t.Helper()
 	req := httptest.NewRequest(method, path, body)
 	req.ContentLength = length
+	c.sign(req, "")
 	if token != "" {
 		req.Header.Set("Chat-Media-Token", token)
 	}
