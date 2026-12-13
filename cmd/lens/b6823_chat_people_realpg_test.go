@@ -62,6 +62,7 @@ func newB6823People(t *testing.T, ws string) *b6823People {
 func (c *b6823People) raw(user, method, path, body string) (int, string) {
 	c.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	c.sign(req, body)
 	req = req.WithContext(auth.WithAuthContext(req.Context(), &auth.AuthContext{WorkspaceID: c.ws, AuthMethod: auth.MethodJWT, UserID: user}))
 	w := httptest.NewRecorder()
 	c.r.ServeHTTP(w, req)
