@@ -52,6 +52,8 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatDeviceNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, economy.ErrChatDeviceUnproven): // B50.73
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatEpoch), errors.Is(err, economy.ErrChatGroupTaken), errors.Is(err, economy.ErrChatGroupFull),
 		errors.Is(err, economy.ErrChatLastAdmin):
 		writeJSONErr(w, http.StatusConflict, err.Error())

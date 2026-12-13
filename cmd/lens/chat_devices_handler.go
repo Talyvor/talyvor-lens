@@ -26,6 +26,12 @@ import (
 //	                                                  economy.ChatDeviceApprovalMessage)}, base64url — 201
 //	GET  /v1/chat/devices                            the person's devices, revoked ones included, and the list version
 //	POST /v1/chat/devices/{deviceID}/revoke          revoked at once, unsigned
+//	POST /v1/chat/devices/{deviceID}/session/challenge
+//	                                                  B50.73: the challenge that device signs to open a session
+//	POST /v1/chat/devices/{deviceID}/session          {"challenge", "signature"}: the device's MLS key over
+//	                                                  economy.ChatDeviceSessionMessage — 201 {"token", "expires_at"};
+//	                                                  every call naming the device sends the token in
+//	                                                  Chat-Device-Token, or is refused 403
 //	POST /v1/chat/devices/{deviceID}/key-packages    {"key_packages": [base64url, …]}: MLS key packages signed by that
 //	                                                  device's key; at most 100 held
 //	GET  /v1/chat/people/{userID}/devices            someone's live devices and their list version
@@ -33,7 +39,7 @@ import (
 //	                                                  handed out once. POST, not GET: a claim uses a package up
 //
 // The two people routes answer only for a person the caller may chat with (404 otherwise, as for nobody) and are
-// rate limited per caller (429). An API key, an agent or a role session gets 403. Logs counts only, never a key.
+// rate limited per caller (429); the session routes count against the device's delivery limit. An API key, an agent or a role session gets 403. Logs counts only, never a key.
 
 type chatDevicesBank interface {
 	ChatDeviceChallenge(ctx context.Context, workspaceID, userID string, signatureKey []byte) (economy.ChatDeviceChallenge, error)
@@ -41,6 +47,8 @@ type chatDevicesBank interface {
 	ListChatDevices(ctx context.Context, userID string) (economy.ChatDeviceList, error)
 	RevokeChatDevice(ctx context.Context, userID, deviceID string) (economy.ChatDeviceList, error)
 	UploadChatKeyPackages(ctx context.Context, userID, deviceID string, packages [][]byte) (int, error)
+	ChatDeviceSessionChallenge(ctx context.Context, workspaceID, userID, deviceID string) (string, error)
+	OpenChatDeviceSession(ctx context.Context, workspaceID, userID, deviceID, challenge string, signature []byte) (economy.ChatDeviceSession, error)
 	ChatDirectory(ctx context.Context, workspaceID, caller, target string, claim bool) (economy.ChatDirectoryEntry, error)
 }
 
@@ -52,8 +60,19 @@ func chatPerson(next func(w http.ResponseWriter, req *http.Request, workspaceID,
 			writeJSONErr(w, http.StatusForbidden, "chat devices are the person's own: sign in to add, list or revoke them")
 			return
 		}
+		// B50.73: the device session token the call sent, for the routes that name a device to check.
+		req = req.WithContext(economy.WithChatDeviceToken(req.Context(), req.Header.Get(economy.ChatDeviceTokenHeader)))
 		next(w, req, actx.WorkspaceID, actx.UserID)
 	}
+}
+
+// writeChatDeviceSessionErr answers a device session route's err; past the device's delivery limit 429.
+func writeChatDeviceSessionErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, economy.ErrChatDeliveryBusy) {
+		writeChatDeliveryErr(w, err)
+		return
+	}
+	writeChatDeviceErr(w, err)
 }
 
 func writeChatDeviceErr(w http.ResponseWriter, err error) {
@@ -136,6 +155,33 @@ func mountChatDeviceRoutes(r chi.Router, bank chatDevicesBank) {
 		}
 		slog.Info("chat devices: revoked", "workspace_id", ws, "device_id", chi.URLParam(req, "deviceID"), "version", list.Version)
 		writeJSONOK(w, http.StatusOK, list)
+	}))
+	r.Post("/v1/chat/devices/{deviceID}/session/challenge", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
+		challenge, err := bank.ChatDeviceSessionChallenge(req.Context(), ws, user, chi.URLParam(req, "deviceID"))
+		if err != nil {
+			writeChatDeviceSessionErr(w, err)
+			return
+		}
+		writeJSONOK(w, http.StatusOK, map[string]string{"challenge": challenge})
+	}))
+	r.Post("/v1/chat/devices/{deviceID}/session", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
+		var in struct {
+			Challenge string `json:"challenge"`
+			Signature string `json:"signature"`
+		}
+		err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<10)).Decode(&in)
+		sig, err1 := passkey.Decode64(in.Signature)
+		if err != nil || err1 != nil || in.Challenge == "" || len(sig) == 0 {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"challenge", "signature"}, the signature base64url`)
+			return
+		}
+		session, err := bank.OpenChatDeviceSession(req.Context(), ws, user, chi.URLParam(req, "deviceID"), in.Challenge, sig)
+		if err != nil {
+			writeChatDeviceSessionErr(w, err)
+			return
+		}
+		slog.Info("chat devices: session opened", "workspace_id", ws)
+		writeJSONOK(w, http.StatusCreated, session)
 	}))
 	r.Post("/v1/chat/devices/{deviceID}/key-packages", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
 		var in struct {

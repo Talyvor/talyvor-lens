@@ -121,17 +121,24 @@ func (s *DualTokenStore) countChatDeliveryCall(ctx context.Context, deviceID str
 	return nil
 }
 
-// liveChatDevice checks deviceID is userID's own live chat device, and counts the call.
+// liveChatDevice checks deviceID is userID's own live chat device, counts the call, and checks the call carries that
+// device's unexpired session token (B50.73): naming a device is not being it.
 func (s *DualTokenStore) liveChatDevice(ctx context.Context, userID, deviceID string) error {
-	var ok bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL)`,
-		deviceID, userID).Scan(&ok); err != nil {
+	var live, proven bool
+	if err := s.pool.QueryRow(ctx, `SELECT true, EXISTS (SELECT 1 FROM chat_device_sessions WHERE token_hash = $3 AND device_id = d.id AND expires_at > now())
+		FROM chat_devices d WHERE d.id = $1 AND d.user_id = $2 AND d.revoked_at IS NULL`, deviceID, userID, chatDeviceTokenHash(ctx)).Scan(&live, &proven); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("economy: chat delivery: %w", err)
 	}
-	if !ok {
+	if !live {
 		return ErrChatDeviceNotFound
 	}
-	return s.countChatDeliveryCall(ctx, deviceID)
+	if err := s.countChatDeliveryCall(ctx, deviceID); err != nil {
+		return err
+	}
+	if !proven {
+		return ErrChatDeviceUnproven
+	}
+	return nil
 }
 
 // CreateChatGroup records the group groupID its creator, userID's device deviceID, made at epoch 0 with itself at leaf 0.
