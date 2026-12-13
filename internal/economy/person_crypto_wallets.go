@@ -93,7 +93,7 @@ func (s *DualTokenStore) lookUpPersonWallet(ctx context.Context, workspaceID, to
 	}
 	floor := time.Now().Add(personFindFloor)
 	defer func() { time.Sleep(time.Until(floor)) }()
-	p, found, err := s.resolvePerson(ctx, to)
+	p, found, err := s.resolvePerson(ctx, "", to)
 	switch {
 	case err != nil:
 		return foundPerson{}, "", err

@@ -191,6 +191,35 @@ func chatTargetUser(ctx context.Context, q pgxDB, ref string) (string, error) {
 	return user, nil
 }
 
+type chatUserKey struct{}
+
+// WithChatUser carries the person a session names, as the chat routes know them, to the money calls that read their
+// contacts (B68.78): paying a contact by their chat id, and a statement naming one.
+func WithChatUser(ctx context.Context, user string) context.Context {
+	return context.WithValue(ctx, chatUserKey{}, user)
+}
+
+func chatUserFrom(ctx context.Context) string {
+	user, _ := ctx.Value(chatUserKey{}).(string)
+	return user
+}
+
+// chatContactUser is the user the person id ref names when they are caller's accepted contact and neither blocked the
+// other (mayChat), or "" for anyone else, caller included (B68.78).
+func chatContactUser(ctx context.Context, q pgxDB, caller, ref string) (string, error) {
+	if caller == "" || !strings.HasPrefix(ref, chatProfilePrefix) {
+		return "", nil
+	}
+	user, err := chatTargetUser(ctx, q, ref)
+	if err != nil || user == "" || user == caller {
+		return "", err
+	}
+	if ok, err := mayChat(ctx, q, caller, user); err != nil || !ok {
+		return "", err
+	}
+	return user, nil
+}
+
 // chatPeople reads the profiles query selects (chatProfileColumns), in its order, each with whether its identity check
 // stands.
 func chatPeople(ctx context.Context, q pgxDB, query string, args ...any) ([]ChatPerson, error) {

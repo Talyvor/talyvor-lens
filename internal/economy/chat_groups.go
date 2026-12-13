@@ -49,10 +49,11 @@ var (
 
 // ChatGroupPerson is one of a chat's people as a member device reads them.
 type ChatGroupPerson struct {
-	Person *string   `json:"person"` // their chat profile's id; null for someone who has none
-	Role   string    `json:"role"`   // admin or member
-	You    bool      `json:"you,omitempty"`
-	Since  time.Time `json:"since"`
+	Person *string         `json:"person"`          // their chat profile's id; null for someone who has none, and for an agent
+	Agent  *ChatGroupAgent `json:"agent,omitempty"` // B68.39: an AI agent, with its owner
+	Role   string          `json:"role"`            // admin or member
+	You    bool            `json:"you,omitempty"`
+	Since  time.Time       `json:"since"`
 }
 
 // ChatGroup is a chat as a member device reads it.
@@ -65,12 +66,13 @@ type ChatGroup struct {
 
 // ChatGroupEvent is one membership event: kind added, removed, left, made_admin or made_member.
 type ChatGroupEvent struct {
-	ID      int64     `json:"id"`
-	Seq     int64     `json:"seq"` // the message it came with
-	Kind    string    `json:"kind"`
-	By      *string   `json:"by"` // the chat profile's id of who did it; null when Lens did
-	Subject *string   `json:"person"`
-	At      time.Time `json:"at"`
+	ID      int64           `json:"id"`
+	Seq     int64           `json:"seq"` // the message it came with
+	Kind    string          `json:"kind"`
+	By      *string         `json:"by"` // the chat profile's id of who did it; null when Lens did
+	Subject *string         `json:"person"`
+	Agent   *ChatGroupAgent `json:"agent,omitempty"` // B68.39: the AI agent added, removed or gone, when it is one
+	At      time.Time       `json:"at"`
 }
 
 // chatGroupRole is userID's role in groupID inside tx: "" when they hold none.
@@ -164,7 +166,8 @@ func moveChatGroupPeople(ctx context.Context, tx pgx.Tx, groupID []byte, seq int
 	var promoted string
 	err := tx.QueryRow(ctx, `UPDATE chat_group_roles SET role = 'admin', granted_by = NULL, granted_at = now()
 		WHERE group_id = $1 AND NOT EXISTS (SELECT 1 FROM chat_group_roles WHERE group_id = $1 AND role = 'admin')
-		  AND user_id = (SELECT user_id FROM chat_group_roles WHERE group_id = $1 ORDER BY joined_at, user_id LIMIT 1)
+		  AND user_id = (SELECT user_id FROM chat_group_roles WHERE group_id = $1 AND user_id NOT LIKE 'agent:%'
+		                 ORDER BY joined_at, user_id LIMIT 1)
 		RETURNING user_id`, groupID).Scan(&promoted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -311,8 +314,9 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 		p := b64url.EncodeToString(picture)
 		g.Picture = &p
 	}
-	rows, err := tx.Query(ctx, `SELECT p.id, r.role, r.user_id = $2, r.joined_at FROM chat_group_roles r
+	rows, err := tx.Query(ctx, `SELECT p.id, r.role, r.user_id = $2, r.joined_at, `+chatGroupAgentColumns+` FROM chat_group_roles r
 		LEFT JOIN chat_profiles p ON p.user_id = r.user_id
+		`+chatGroupAgentJoinRoles+`
 		WHERE r.group_id = $1 ORDER BY r.joined_at, r.user_id`, groupID, userID)
 	if err != nil {
 		return ChatGroup{}, fmt.Errorf("economy: chat groups: %w", err)
@@ -320,9 +324,11 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 	defer rows.Close()
 	for rows.Next() {
 		var p ChatGroupPerson
-		if err := rows.Scan(&p.Person, &p.Role, &p.You, &p.Since); err != nil {
+		var a chatGroupAgentRow
+		if err := rows.Scan(&p.Person, &p.Role, &p.You, &p.Since, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
 			return ChatGroup{}, err
 		}
+		p.Agent = a.agent()
 		g.People = append(g.People, p)
 	}
 	return g, rows.Err()
@@ -336,9 +342,10 @@ func (s *DualTokenStore) FetchChatGroupEvents(ctx context.Context, userID, devic
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `SELECT e.id, e.seq, e.kind, a.id, s.id, e.created_at FROM chat_group_events e
+	rows, err := tx.Query(ctx, `SELECT e.id, e.seq, e.kind, a.id, s.id, e.created_at, `+chatGroupAgentColumns+` FROM chat_group_events e
 		LEFT JOIN chat_profiles a ON a.user_id = e.actor_id
 		LEFT JOIN chat_profiles s ON s.user_id = e.subject_id
+		`+chatGroupAgentJoinEvents+`
 		WHERE e.group_id = $1 AND e.id > $2 AND e.seq >= $3 ORDER BY e.id LIMIT $4`, groupID, after, me.joinedSeq, ChatFetchPageMax)
 	if err != nil {
 		return nil, fmt.Errorf("economy: chat groups: %w", err)
@@ -347,10 +354,38 @@ func (s *DualTokenStore) FetchChatGroupEvents(ctx context.Context, userID, devic
 	out := []ChatGroupEvent{}
 	for rows.Next() {
 		var e ChatGroupEvent
-		if err := rows.Scan(&e.ID, &e.Seq, &e.Kind, &e.By, &e.Subject, &e.At); err != nil {
+		var a chatGroupAgentRow
+		if err := rows.Scan(&e.ID, &e.Seq, &e.Kind, &e.By, &e.Subject, &e.At, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
 			return nil, err
 		}
+		e.Agent = a.agent()
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// B68.39: an agent among a chat's people, or an event's subject, read beside them by its "agent:<id>".
+const chatGroupAgentColumns = `ag.id, ag.name, agp.id, agp.name`
+
+const (
+	chatGroupAgentJoinRoles = `LEFT JOIN agent_accounts ag ON r.user_id LIKE 'agent:%' AND ag.id = substr(r.user_id, 7)
+		LEFT JOIN chat_profiles agp ON agp.user_id = ag.owner_user_id`
+	chatGroupAgentJoinEvents = `LEFT JOIN agent_accounts ag ON e.subject_id LIKE 'agent:%' AND ag.id = substr(e.subject_id, 7)
+		LEFT JOIN chat_profiles agp ON agp.user_id = ag.owner_user_id`
+)
+
+type chatGroupAgentRow struct{ id, name, owner, ownerName *string }
+
+func (a chatGroupAgentRow) agent() *ChatGroupAgent {
+	if a.id == nil {
+		return nil
+	}
+	out := &ChatGroupAgent{ID: *a.id, Label: ChatAgentLabel, Owner: a.owner}
+	if a.name != nil {
+		out.Name = *a.name
+	}
+	if a.ownerName != nil {
+		out.OwnerName = *a.ownerName
+	}
+	return out
 }

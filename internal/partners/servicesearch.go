@@ -61,6 +61,9 @@ type ServiceOption struct {
 	PriceHoldsUntil  *time.Time `json:"price_holds_until,omitempty"`
 	Source           string     `json:"source"`
 	Test             bool       `json:"test"`
+	// TicketLimit is the most tickets the seller sells to one buyer for it (B69.8); 0 when it named none, and then Lens
+	// buys none of its tickets.
+	TicketLimit int `json:"ticket_limit,omitempty"`
 }
 
 // ServiceSearcher searches one service.
@@ -139,6 +142,7 @@ func cleanOption(o ServiceOption, serviceID string, test bool) ServiceOption {
 	o.Where = CleanOutsideText(o.Where, serviceWhereMax)
 	o.Source = CleanOutsideText(o.Source, serviceSourceMax)
 	o.PictureURL = cleanPicture(o.PictureURL)
+	o.TicketLimit = max(0, o.TicketLimit)
 	if o.Price != nil {
 		if _, ok := serviceCurrencies[o.Price.Currency]; !ok || o.Price.Minor < 0 {
 			o.Price = nil
@@ -229,17 +233,18 @@ type testServiceSample struct {
 	minor                   int64
 	nights                  int  // a stay's nights, an event's or a table's hours
 	cancellable             bool // until a day before
+	ticketLimit             int  // an event's most tickets to one buyer
 }
 
 var testServiceSamples = []testServiceSample{
-	{"stays", "stay-harbour", "Harbour Rooms, double room with breakfast", "Old Town", 14200, 1, true},
-	{"stays", "stay-garden", "Garden Lofts, studio flat", "Riverside", 11800, 1, false},
-	{"flights", "flight-morning", "Morning flight, economy, one bag", "Sandbox Airport", 8900, 2, true},
-	{"flights", "flight-evening", "Evening flight, economy", "Sandbox Airport", 6400, 2, false},
-	{"events", "event-quartet", "String quartet, stalls seat", "Concert Hall", 4500, 2, false},
-	{"events", "event-comedy", "Comedy night, standing", "Arts Centre", 2200, 3, true},
-	{"tables", "table-bistro", "Bistro, table for the party at 19:30", "Market Square", 0, 2, true},
-	{"tables", "table-noodle", "Noodle bar, table for the party at 20:00", "High Street", 0, 2, true},
+	{"stays", "stay-harbour", "Harbour Rooms, double room with breakfast", "Old Town", 14200, 1, true, 0},
+	{"stays", "stay-garden", "Garden Lofts, studio flat", "Riverside", 11800, 1, false, 0},
+	{"flights", "flight-morning", "Morning flight, economy, one bag", "Sandbox Airport", 8900, 2, true, 0},
+	{"flights", "flight-evening", "Evening flight, economy", "Sandbox Airport", 6400, 2, false, 0},
+	{"events", "event-quartet", "String quartet, stalls seat", "Concert Hall", 4500, 2, false, 2},
+	{"events", "event-comedy", "Comedy night, standing", "Arts Centre", 2200, 3, true, 6},
+	{"tables", "table-bistro", "Bistro, table for the party at 19:30", "Market Square", 0, 2, true, 0},
+	{"tables", "table-noodle", "Noodle bar, table for the party at 20:00", "High Street", 0, 2, true, 0},
 }
 
 // Search answers the samples of q's kind (all of them when it names none), on q's dates (two weeks from today when it
@@ -288,7 +293,7 @@ func (p *TestServiceProvider) Search(_ context.Context, q ServiceQuery) ([]Servi
 			to = from.Add(time.Duration(s.nights) * time.Hour)
 		}
 		o := ServiceOption{Ref: "test_" + s.ref + "_" + day.Format("20060102"), Kind: s.kind, Title: s.title, Where: s.where,
-			From: &from, To: &to, PriceHoldsUntil: &holds, Source: "Sandbox test service", Test: true}
+			From: &from, To: &to, PriceHoldsUntil: &holds, Source: "Sandbox test service", Test: true, TicketLimit: s.ticketLimit}
 		if q.Where != "" {
 			o.Where = s.where + ", " + q.Where
 		}

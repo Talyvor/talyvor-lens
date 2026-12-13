@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"regexp"
 	"strings"
 )
 
@@ -21,17 +24,108 @@ import (
 var ErrServiceBookingRefused = errors.New("partners: the service did not book it")
 
 // ServiceBookingRequest is one item to book: its reference at the service, the full price Lens holds for it (nil: the
-// service gave no full price, "Pay there"), and Lens's key for this booking.
+// service gave no full price, "Pay there"), Lens's key for this booking, and the travellers it is for (B69.7), opened
+// from Lens's locked store for this call only.
 type ServiceBookingRequest struct {
-	Key   string `json:"key"`
-	Ref   string `json:"ref"`
-	Price *Money `json:"price"`
+	Key        string             `json:"key"`
+	Ref        string             `json:"ref"`
+	Price      *Money             `json:"price"`
+	Travellers []TravellerDetails `json:"travellers,omitempty"`
 }
 
-// ServiceBooking is a booking the service confirmed: its own reference for it.
-type ServiceBooking struct {
-	Code string `json:"code"`
+// TravellerDetails is one traveller as a service needs them to book (B69.7): the name as on the passport, the date of
+// birth, the nationality, the passport and the loyalty numbers. They travel only from Lens's locked store to the
+// service. Printed with fmt or logged with slog, a TravellerDetails shows nothing of itself.
+type TravellerDetails struct {
+	GivenNames     string          `json:"given_names"`
+	Surname        string          `json:"surname"`
+	DateOfBirth    string          `json:"date_of_birth,omitempty"`
+	Nationality    string          `json:"nationality,omitempty"`
+	PassportNumber string          `json:"passport_number,omitempty"`
+	PassportExpiry string          `json:"passport_expiry,omitempty"`
+	Loyalty        []LoyaltyNumber `json:"loyalty,omitempty"`
 }
+
+// LoyaltyNumber is a traveller's number in one programme.
+type LoyaltyNumber struct {
+	Programme string `json:"programme"`
+	Number    string `json:"number"`
+}
+
+// travellerRedacted is all a traveller's details print as.
+const travellerRedacted = "[traveller details]"
+
+// Format prints travellerRedacted for every verb, so no fmt call, %v, %+v or %#v, prints a detail.
+func (TravellerDetails) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, travellerRedacted) }
+
+// LogValue logs travellerRedacted.
+func (TravellerDetails) LogValue() slog.Value { return slog.StringValue(travellerRedacted) }
+
+// Values is every detail as text, so that an answer from a service can be cleaned of any of them.
+func (t TravellerDetails) Values() []string {
+	out := []string{t.GivenNames, t.Surname, t.DateOfBirth, t.PassportNumber, t.PassportExpiry}
+	for _, l := range t.Loyalty {
+		out = append(out, l.Number)
+	}
+	return out
+}
+
+// ServiceBooking is a booking the service confirmed: its own reference for it, and the tickets it issued (B69.8).
+type ServiceBooking struct {
+	Code    string          `json:"code"`
+	Tickets []ServiceTicket `json:"tickets,omitempty"`
+}
+
+// ServiceTicket is one ticket a service issued for a booking: the file, and which of the request's travellers it is in
+// the name of (their index in ServiceBookingRequest.Travellers). Printed with fmt or logged with slog, it shows nothing
+// of the file.
+type ServiceTicket struct {
+	Traveller   int    `json:"traveller"`
+	FileName    string `json:"file_name"`
+	ContentType string `json:"content_type"`
+	Data        []byte `json:"data"`
+}
+
+// ServiceTicketMax is the largest ticket file Lens keeps, and ServiceTicketsMax the most tickets one booking keeps.
+const (
+	ServiceTicketMax  = 2 << 20
+	ServiceTicketsMax = 20
+)
+
+// ticketMagic is each kind of ticket file Lens keeps, by the bytes it starts with: a PDF, a picture of a code, or an
+// Apple Wallet pass (a zip).
+var ticketMagic = map[string]string{"application/pdf": "%PDF-", "image/png": "\x89PNG\r\n\x1a\n", "application/vnd.apple.pkpass": "PK\x03\x04"}
+
+// Format prints the ticket's name and type, never its file.
+func (t ServiceTicket) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(f, "[ticket %s %s, %d bytes]", t.FileName, t.ContentType, len(t.Data))
+}
+
+// LogValue logs the ticket's type and size, never its file.
+func (t ServiceTicket) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("content_type", t.ContentType), slog.Int("bytes", len(t.Data)))
+}
+
+// cleanTickets keeps of ts the tickets in the name of one of the request's travellers (n of them) whose file is what
+// its type says, under ServiceTicketMax, at most ServiceTicketsMax; the rest are dropped, since the booking stands.
+func cleanTickets(ts []ServiceTicket, n int) []ServiceTicket {
+	var out []ServiceTicket
+	for _, t := range ts {
+		magic, ok := ticketMagic[t.ContentType]
+		if !ok || t.Traveller < 0 || t.Traveller >= n || len(t.Data) == 0 || len(t.Data) > ServiceTicketMax ||
+			!strings.HasPrefix(string(t.Data[:min(len(t.Data), len(magic))]), magic) || len(out) == ServiceTicketsMax {
+			continue
+		}
+		t.FileName = CleanOutsideText(ticketNameBad.ReplaceAllString(t.FileName, ""), 80)
+		if t.FileName == "" {
+			t.FileName = "ticket"
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+var ticketNameBad = regexp.MustCompile(`[^A-Za-z0-9 _.\-]`)
 
 // ServiceBooker books one item at a service.
 type ServiceBooker interface {
@@ -66,6 +160,7 @@ func (d *ServiceDoors) Book(ctx context.Context, serviceID string, r ServiceBook
 	if out.Code == "" {
 		return ServiceBooking{}, fmt.Errorf("%w: it confirmed no booking code", ErrServiceUnavailable)
 	}
+	out.Tickets = cleanTickets(out.Tickets, len(r.Travellers))
 	return out, nil
 }
 
@@ -79,11 +174,19 @@ func (d *ServiceDoors) Protected(serviceID string) bool {
 }
 
 // Book books one of the Sandbox test service's samples, with no network: any reference it answers, at any price, and
-// the same key is the same booking code. It carries no package protection.
+// the same key is the same booking code. An event issues one ticket, a PDF, in each traveller's name (B69.8). It
+// carries no package protection.
 func (p *TestServiceProvider) Book(_ context.Context, r ServiceBookingRequest) (ServiceBooking, error) {
 	if !strings.HasPrefix(r.Ref, "test_") {
 		return ServiceBooking{}, fmt.Errorf("%w: the Sandbox test service has no %q", ErrServiceBookingRefused, r.Ref)
 	}
 	sum := sha256.Sum256([]byte(r.Key))
-	return ServiceBooking{Code: "SBX-" + strings.ToUpper(hex.EncodeToString(sum[:5]))}, nil
+	out := ServiceBooking{Code: "SBX-" + strings.ToUpper(hex.EncodeToString(sum[:5]))}
+	if strings.HasPrefix(r.Ref, "test_event-") {
+		for i, t := range r.Travellers {
+			out.Tickets = append(out.Tickets, ServiceTicket{Traveller: i, FileName: fmt.Sprintf("ticket-%d.pdf", i+1), ContentType: "application/pdf",
+				Data: []byte(fmt.Sprintf("%%PDF-1.4\n%% Sandbox test ticket %s, seat %d, admits %s %s\n%%%%EOF\n", out.Code, i+1, t.GivenNames, t.Surname))})
+		}
+	}
+	return out, nil
 }

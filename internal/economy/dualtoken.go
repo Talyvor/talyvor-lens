@@ -353,6 +353,7 @@ type DualTokenStore struct {
 	deviceVerifier devicekey.Verifier
 	// B40.15: the native push sent to each phone with a push token for each approval filed or request prepared.
 	nativePusher NativePusher
+	callRinger   ChatCallRinger // B68.49: rings a call's callee devices
 	// B45.28: the key the owner's AP2 mandates and agents' approval evidence are signed with.
 	mandateSigner *ap2.Signer
 	// B19.11: what the verified-agent badge follows.
@@ -426,6 +427,10 @@ type DualTokenStore struct {
 	// B28.472: the keyring wallet webhooks' signing secrets are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be
 	// added or rotated.
 	webhookRing *envelope.Keyring
+	// B68.39: the keyring agents' chat keys are sealed under (LENS_PROVIDER_SECRET_KEK); nil, no agent joins a chat.
+	chatAgentRing *envelope.Keyring
+	// B69.7: the keyring travellers' details are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be kept.
+	travellerRing *envelope.Keyring
 }
 
 // NewDualTokenStore wraps a real pool.

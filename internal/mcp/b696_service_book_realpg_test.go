@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/envelope"
 	"github.com/talyvor/lens/internal/partners"
 )
 
@@ -21,6 +23,13 @@ func TestB696_ServiceBookFromAnAgentsOwnKey(t *testing.T) {
 	const ws = "ws-b696-mcp"
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	store.SetServiceDoors(partners.NewServiceDoors("", ""))
+	kek := make([]byte, envelope.KEKLen) // B69.8: a booking's code is kept sealed
+	_, _ = rand.Read(kek)
+	ring, err := envelope.NewKeyring(kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetTravellerKeyring(ring)
 	srv := newServer(pool, nil, nil, nil, nil, "test")
 	srv.SetAgentBank(store)
 	srv.SetThreads(store)

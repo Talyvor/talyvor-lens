@@ -38,6 +38,9 @@ type ThreadBank interface {
 	GetPlan(ctx context.Context, workspaceID, planID string) (economy.Plan, error)
 	// B69.6: service_book books one chosen item of the agent's own plan, through its rules and today's signed approval.
 	BookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string) (economy.ServiceBooking, error)
+	// B69.7: travellers_list names the travellers the owner keeps (first name, "on file"); service_book books for them.
+	AgentTravellers(ctx context.Context, workspaceID, agentID string) ([]economy.AgentTraveller, error)
+	BookPlanItemFor(ctx context.Context, workspaceID, agentID, planID, itemID string, travellerIDs []string) (economy.ServiceBooking, error)
 	// B69.5: get_message_attachment reads a photo, PDF or link the owner sent in the agent's own thread.
 	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
 }
@@ -47,7 +50,7 @@ func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
 func isThreadTool(name string) bool {
 	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
-		name == "get_message_attachment" || name == "service_book" || isPlanTool(name)
+		name == "get_message_attachment" || name == "service_book" || name == "travellers_list" || isPlanTool(name)
 }
 
 func isPlanTool(name string) bool {
@@ -144,11 +147,21 @@ func threadToolDefinitions() []map[string]any {
 				"Inside your rules and the service's limit it books and answers \"booked\". Above them it asks your owner first and books " +
 				"nothing: it answers \"awaiting_approval\"; call it again with the same plan and item once your owner approved. Asking " +
 				"again is safe: an item at the same price is booked and paid once. A trip that mixes travel or a stay with anything else is " +
-				"not booked until a service carries package protection.",
+				"not booked until a service carries package protection. Name the travellers it is for by id, from travellers_list: " +
+				"Talyvor sends their details to the service itself, and you never see them. Tickets (an event) are bought only in the " +
+				"names of the travellers you name, one each, and never more than the ticket_limit its search showed.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 				"plan": map[string]any{"type": "string", "description": "the plan's id, from plan_create or plan_get"},
 				"item": map[string]any{"type": "string", "description": "the chosen item's id, as plan_get shows it"},
+				"travellers": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+					"description": "the ids of the travellers it is for, as travellers_list shows them"},
 			}, "required": []string{"plan", "item"}},
+		},
+		{
+			"name": "travellers_list",
+			"description": "The travellers your owner keeps on file, to book for: each one's id and first name. Their details are " +
+				"kept locked by Talyvor and sent only to the service when you book with service_book; you never see them.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 	}
 }
@@ -168,6 +181,8 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		State   string `json:"state"`
 		Attach  string `json:"attachment"`
 		Item    string `json:"item"`
+		// B69.7: the travellers a booking is for, by id.
+		Travellers []string `json:"travellers"`
 		partners.ServiceQuery
 	}
 	if len(raw) > 0 {
@@ -221,7 +236,14 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		return s.messageAttachment(ctx, workspaceID, agentID, args.Attach)
 	}
 	if name == "service_book" {
-		return s.bookPlanItem(ctx, workspaceID, agentID, args.Plan, args.Item)
+		return s.bookPlanItem(ctx, workspaceID, agentID, args.Plan, args.Item, args.Travellers)
+	}
+	if name == "travellers_list" {
+		out, err := s.threads.AgentTravellers(ctx, workspaceID, agentID)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return map[string]any{"travellers": out}, nil
 	}
 	if name == "read_owner_messages" {
 		page, err := s.threads.ThreadSince(ctx, workspaceID, agentID, args.Cursor, args.Limit)
@@ -243,8 +265,8 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 
 // bookPlanItem books item itemID of agentID's own plan planID (B69.6). Waiting for the owner is an answer, not a
 // refusal: the agent reads the approval it waits for, and asks again once it is approved.
-func (s *Server) bookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string) (any, error) {
-	b, err := s.threads.BookPlanItem(ctx, workspaceID, agentID, planID, itemID)
+func (s *Server) bookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string, travellers []string) (any, error) {
+	b, err := s.threads.BookPlanItemFor(ctx, workspaceID, agentID, planID, itemID, travellers)
 	var need *economy.ApprovalNeededError
 	if errors.As(err, &need) && need.ApprovalID != "" {
 		b.Status, b.ApprovalID = economy.BookingAwaitingApproval, need.ApprovalID
@@ -253,7 +275,8 @@ func (s *Server) bookPlanItem(ctx context.Context, workspaceID, agentID, planID,
 	}
 	for _, e := range []error{economy.ErrPlan, economy.ErrPlanNotFound, economy.ErrPlanNotYours, economy.ErrAgentNotFound, economy.ErrServiceNotFound,
 		economy.ErrServiceNotYet, economy.ErrServiceNotGranted, economy.ErrServicePackage, economy.ErrServiceBooking, economy.ErrAgentRule,
-		economy.ErrAgentFunds, economy.ErrMoneyAccountNotFound, economy.ErrMoneyAccountNotOpen} {
+		economy.ErrAgentFunds, economy.ErrMoneyAccountNotFound, economy.ErrMoneyAccountNotOpen, economy.ErrTravellerNotFound,
+		economy.ErrTravellerNoCustody, economy.ErrBookingNoCustody} {
 		if errors.Is(err, e) {
 			return nil, &toolRefusal{err.Error()}
 		}

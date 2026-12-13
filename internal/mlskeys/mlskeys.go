@@ -1,6 +1,6 @@
 // Package mlskeys reads the public parts of MLS (RFC 9420) objects a chat device uploads to Lens's key directory
 // (B68.21), so Lens keeps only key packages a device really signed. It reads; it never decrypts, and Lens holds no
-// private key.
+// person's private key (an AI agent's own keys, which Lens makes and keeps sealed, are agentkeys.go's: B68.39).
 //
 // A KeyPackage (RFC 9420 section 10) is read as far as its signature: its version, cipher suite, the leaf node's
 // signature key, credential and lifetime, and whether it carries the last_resort extension (section 16.8). Its

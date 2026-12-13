@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -25,6 +26,9 @@ import (
 //	                                             people an admin or a member; the last admin is never made a member (409)
 //	PUT  /v1/chat/groups/{groupID}/profile       {"device_id", "name", "picture"}: an admin keeps the chat's name and
 //	                                             picture, sealed by the members' app, base64url; empty clears
+//	POST /v1/chat/groups/{groupID}/agents        {"device_id", "agent_id"}: B68.39, an agent's owner, a member, makes
+//	                                             it ready to add: its device, its "AI agent" credential and a key package
+//	                                             their device adds with a Commit (201); someone else's agent is 403
 //
 // A device that is not a live member gets 403, and so does a member's device doing what only an admin's may. Logs count
 // only: never a group, its people or who did what.
@@ -34,6 +38,7 @@ type chatGroupBank interface {
 	FetchChatGroupEvents(ctx context.Context, userID, deviceID string, groupID []byte, after int64) ([]economy.ChatGroupEvent, error)
 	SetChatGroupRole(ctx context.Context, userID, deviceID string, groupID []byte, person, role string) error
 	SetChatGroupProfile(ctx context.Context, userID, deviceID string, groupID, name, picture []byte) error
+	AddChatAgent(ctx context.Context, workspaceID, userID, deviceID string, groupID []byte, agentID string) (economy.ChatAgentAdd, error)
 }
 
 func mountChatGroupRoutes(r chi.Router, bank chatGroupBank) {
@@ -110,5 +115,34 @@ func mountChatGroupRoutes(r chi.Router, bank chatGroupBank) {
 		}
 		slog.Info("chat groups: name and picture kept", "bytes", len(name)+len(picture))
 		writeJSONOK(w, http.StatusOK, map[string]any{"kept": true})
+	}))
+	r.Post("/v1/chat/groups/{groupID}/agents", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
+		var in struct {
+			DeviceID string `json:"device_id"`
+			AgentID  string `json:"agent_id"`
+		}
+		err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<10)).Decode(&in)
+		group, err1 := passkey.Decode64(chi.URLParam(req, "groupID"))
+		if err != nil || err1 != nil || in.DeviceID == "" || in.AgentID == "" {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"device_id", "agent_id"}; the group id base64url`)
+			return
+		}
+		out, err := bank.AddChatAgent(req.Context(), ws, user, in.DeviceID, group, in.AgentID)
+		switch {
+		case errors.Is(err, economy.ErrAgentNotFound):
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+			return
+		case errors.Is(err, economy.ErrChatAgentInChat):
+			writeJSONErr(w, http.StatusConflict, err.Error())
+			return
+		case errors.Is(err, economy.ErrChatAgentNoCustody):
+			writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
+			return
+		case err != nil:
+			writeChatDeliveryErr(w, err)
+			return
+		}
+		slog.Info("chat groups: an agent made ready to add")
+		writeJSONOK(w, http.StatusCreated, out)
 	}))
 }
