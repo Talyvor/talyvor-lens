@@ -49,9 +49,11 @@ var (
 
 // ChatGroupPerson is one of a chat's people as a member device reads them.
 type ChatGroupPerson struct {
-	Person *string         `json:"person"`          // their chat profile's id; null for someone who has none, and for an agent
-	Agent  *ChatGroupAgent `json:"agent,omitempty"` // B68.39: an AI agent, with its owner
-	Role   string          `json:"role"`            // admin or member
+	Person *string         `json:"person"`           // their chat profile's id; null for someone who has none, and for an agent
+	Name   *string         `json:"name,omitempty"`   // B68.85: the name they show in chat, for a member not your contact
+	Handle *string         `json:"handle,omitempty"` // B68.85: their chat handle
+	Agent  *ChatGroupAgent `json:"agent,omitempty"`  // B68.39: an AI agent, with its owner
+	Role   string          `json:"role"`             // admin or member
 	You    bool            `json:"you,omitempty"`
 	Since  time.Time       `json:"since"`
 }
@@ -314,7 +316,7 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 		p := b64url.EncodeToString(picture)
 		g.Picture = &p
 	}
-	rows, err := tx.Query(ctx, `SELECT p.id, r.role, r.user_id = $2, r.joined_at, `+chatGroupAgentColumns+` FROM chat_group_roles r
+	rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.handle, r.role, r.user_id = $2, r.joined_at, `+chatGroupAgentColumns+` FROM chat_group_roles r
 		LEFT JOIN chat_profiles p ON p.user_id = r.user_id
 		`+chatGroupAgentJoinRoles+`
 		WHERE r.group_id = $1 ORDER BY r.joined_at, r.user_id`, groupID, userID)
@@ -325,13 +327,59 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 	for rows.Next() {
 		var p ChatGroupPerson
 		var a chatGroupAgentRow
-		if err := rows.Scan(&p.Person, &p.Role, &p.You, &p.Since, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
+		if err := rows.Scan(&p.Person, &p.Name, &p.Handle, &p.Role, &p.You, &p.Since, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
 			return ChatGroup{}, err
 		}
 		p.Agent = a.agent()
 		g.People = append(g.People, p)
 	}
 	return g, rows.Err()
+}
+
+// ChatGroupDevice is one of a chat's live member devices, for a member's app to trust before it joins by a Welcome or
+// merges a Commit (B68.85): whose it is, and the credential and signature key it was registered with, base64url.
+type ChatGroupDevice struct {
+	DeviceID     string          `json:"device_id"`
+	Person       *string         `json:"person"` // their chat profile's id; null for an agent's device
+	Agent        *ChatGroupAgent `json:"agent"`  // the AI agent whose device it is, with its owner
+	Credential   string          `json:"credential"`
+	SignatureKey string          `json:"signature_key"`
+}
+
+// ReadChatGroupDevices hands userID's device deviceID, a live member of groupID, the chat's live member devices: those
+// not gone from it and not revoked. Public keys only; counted against userID's directory reads (ErrChatDirectoryBusy).
+func (s *DualTokenStore) ReadChatGroupDevices(ctx context.Context, workspaceID, userID, deviceID string, groupID []byte) ([]ChatGroupDevice, error) {
+	if err := s.countDirectoryRead(ctx, workspaceID, userID); err != nil {
+		return nil, err
+	}
+	tx, _, _, _, err := s.liveChatGroupMember(ctx, userID, deviceID, groupID, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `SELECT d.id, p.id, d.credential, d.signature_key, `+chatGroupAgentColumns+` FROM chat_group_members m
+		JOIN chat_devices d ON d.id = m.device_id
+		LEFT JOIN chat_profiles p ON p.user_id = d.user_id
+		LEFT JOIN agent_accounts ag ON d.user_id LIKE 'agent:%' AND ag.id = substr(d.user_id, 7)
+		LEFT JOIN chat_profiles agp ON agp.user_id = ag.owner_user_id
+		WHERE m.group_id = $1 AND m.left_epoch IS NULL AND d.revoked_at IS NULL ORDER BY m.leaf_index`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("economy: chat groups: %w", err)
+	}
+	defer rows.Close()
+	out := []ChatGroupDevice{}
+	for rows.Next() {
+		var d ChatGroupDevice
+		var a chatGroupAgentRow
+		var credential, key []byte
+		if err := rows.Scan(&d.DeviceID, &d.Person, &credential, &key, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
+			return nil, err
+		}
+		d.Agent = a.agent()
+		d.Credential, d.SignatureKey = b64url.EncodeToString(credential), b64url.EncodeToString(key)
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // FetchChatGroupEvents hands userID's device deviceID, a live member of groupID, the chat's membership events after
