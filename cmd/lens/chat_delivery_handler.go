@@ -47,7 +47,8 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, economy.ErrChatDeliveryInvalid):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, economy.ErrChatNotMember), errors.Is(err, economy.ErrChatAddRefused), errors.Is(err, economy.ErrChatNotAdmin):
+	case errors.Is(err, economy.ErrChatNotMember), errors.Is(err, economy.ErrChatAddRefused), errors.Is(err, economy.ErrChatNotAdmin),
+		errors.Is(err, economy.ErrChatAgentNotOwner), errors.Is(err, economy.ErrChatAgentKey):
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatDeviceNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
