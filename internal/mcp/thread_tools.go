@@ -51,8 +51,8 @@ type ThreadBank interface {
 func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 
 func isThreadTool(name string) bool {
-	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
-		name == "get_message_attachment" || name == "service_book" || name == "travellers_list" || name == "ask_owner" || isPlanTool(name)
+	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" || name == "ask_owner" ||
+		name == "get_message_attachment" || name == "service_book" || name == "travellers_list" || isPlanTool(name)
 }
 
 func isPlanTool(name string) bool {
