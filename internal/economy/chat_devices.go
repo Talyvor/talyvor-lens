@@ -499,7 +499,11 @@ func (s *DualTokenStore) ChatDirectory(ctx context.Context, workspaceID, caller,
 	if err != nil {
 		return ChatDirectoryEntry{}, err
 	}
-	if ok, err := mayChat(ctx, s.pool, caller, target); err != nil || !ok {
+	ok, err := mayChat(ctx, s.pool, caller, target)
+	if err == nil && !ok {
+		ok, err = chatJoinAsked(ctx, s.pool, caller, target, nil) // B68.38: they asked to join caller's chat by a link
+	}
+	if err != nil || !ok {
 		return ChatDirectoryEntry{}, errors.Join(err, ErrChatPersonNotFound)
 	}
 	out := ChatDirectoryEntry{UserID: ref, Devices: []ChatPeerDevice{}}
