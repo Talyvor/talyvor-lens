@@ -88,6 +88,17 @@ func b6839Unb64(t *testing.T, s string) []byte {
 	return b
 }
 
+// b6839KeyPackage is the KeyPackage an agent's key_package frames (B68.80): it must be the MLSMessage a device's
+// add_members reads, and a Commit's Add carries the KeyPackage inside.
+func b6839KeyPackage(t *testing.T, s string) []byte {
+	t.Helper()
+	b := b6839Unb64(t, s)
+	if _, err := mlskeys.ReadKeyPackageMessage(b); err != nil {
+		t.Fatalf("the agent's key package is not framed as a device reads one: %v", err)
+	}
+	return b[4:]
+}
+
 // B68.39 — only Ada adds Scout, her agent: Bob asking for it and Ada asking for Bob's Rook are 403, and Bob committing
 // Scout's key package is 403 too. Scout's credential says "AI agent" and names Ada; every member reads it among the
 // chat's people, a member, with its owner, and its add as an event. Scout's key adds and removes no one. Dan, a
@@ -105,7 +116,7 @@ func TestB6839_OnlyTheOwnerAddsTheirAgentItsKeyAddsNoOneItsOwnerOrAnAdminRemoves
 	if code != http.StatusCreated || scout.KeyPackage == "" || scout.Agent.Label != "AI agent" || scout.Agent.Owner == nil || *scout.Agent.Owner != c.adaID {
 		t.Fatalf("Ada makes Scout ready to add = %d %+v; want 201, an AI agent of Ada's", code, scout)
 	}
-	kp := b6839Unb64(t, scout.KeyPackage)
+	kp := b6839KeyPackage(t, scout.KeyPackage)
 	read, err := mlskeys.ReadKeyPackage(kp)
 	if err != nil {
 		t.Fatalf("Scout's key package doesn't read: %v", err)
@@ -170,7 +181,7 @@ func TestB6839_OnlyTheOwnerAddsTheirAgentItsKeyAddsNoOneItsOwnerOrAnAdminRemoves
 	if code != http.StatusCreated || again.DeviceID != scout.DeviceID {
 		t.Fatalf("Ada, a member, makes Scout ready again = %d %+v; want 201, the same device", code, again)
 	}
-	if code, out := c.commit(c.ada, c.adaDev, 4, 0, [][]byte{b6839Unb64(t, again.KeyPackage)}, nil); code != http.StatusCreated {
+	if code, out := c.commit(c.ada, c.adaDev, 4, 0, [][]byte{b6839KeyPackage(t, again.KeyPackage)}, nil); code != http.StatusCreated {
 		t.Fatalf("Ada, a member, adds Scout again = %d %v; want 201", code, out)
 	}
 	if code, out := c.commit(c.bob, c.bobDev, 5, 1, nil, []uint32{3}); code != http.StatusCreated {
@@ -204,7 +215,7 @@ func TestB6839_TheAgentReadsOnlyItsChatsItsKeysAreNowhereANonOwnersMoneyInstruct
 	if code != http.StatusCreated {
 		t.Fatalf("Ada makes Scout ready = %d %+v", code, scout)
 	}
-	if code, out := c.commit(c.ada, c.adaDev, 2, 0, [][]byte{b6839Unb64(t, scout.KeyPackage)}, nil); code != http.StatusCreated {
+	if code, out := c.commit(c.ada, c.adaDev, 2, 0, [][]byte{b6839KeyPackage(t, scout.KeyPackage)}, nil); code != http.StatusCreated {
 		t.Fatalf("Ada adds Scout = %d %v", code, out)
 	}
 	other := []byte("talyvor-chat-ws-b6839-other")
@@ -221,7 +232,7 @@ func TestB6839_TheAgentReadsOnlyItsChatsItsKeysAreNowhereANonOwnersMoneyInstruct
 
 	var secrets [][]byte
 	err := c.store.OpenChatAgentKeys(ctx, c.ws, b6839Scout, c.group, func(k economy.ChatAgentKeys) error {
-		read, err := mlskeys.ReadKeyPackage(b6839Unb64(t, scout.KeyPackage))
+		read, err := mlskeys.ReadKeyPackage(b6839KeyPackage(t, scout.KeyPackage))
 		if err != nil || !bytes.Equal(k.SignatureKey.Public().(ed25519.PublicKey), read.SignatureKey) || len(k.KeyPackages) != 1 {
 			t.Errorf("Scout's opened keys don't match its device: %v", err)
 		}
@@ -339,7 +350,7 @@ func TestB6839_TheAgentsDeviceProvesItselfWithItsOwnKeyAndNoPersonCanBeIt(t *tes
 	if code != http.StatusCreated {
 		t.Fatalf("Ada makes Scout ready to add = %d %+v; want 201", code, scout)
 	}
-	if code, out := c.commit(c.ada, c.adaDev, 2, 0, [][]byte{b6839Unb64(t, scout.KeyPackage)}, nil); code != http.StatusCreated {
+	if code, out := c.commit(c.ada, c.adaDev, 2, 0, [][]byte{b6839KeyPackage(t, scout.KeyPackage)}, nil); code != http.StatusCreated {
 		t.Fatalf("Ada commits adding Scout = %d %v; want 201", code, out)
 	}
 	ctx := context.Background()

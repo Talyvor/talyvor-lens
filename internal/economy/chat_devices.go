@@ -391,8 +391,8 @@ func (s *DualTokenStore) RevokeChatDevice(ctx context.Context, userID, deviceID 
 	return s.ListChatDevices(ctx, userID)
 }
 
-// UploadChatKeyPackages keeps packages for userID's live device deviceID. Each must be an MLS key package signed by
-// that device's own key, with its credential and cipher suite, still within its lifetime; a last-resort one replaces
+// UploadChatKeyPackages keeps packages for userID's live device deviceID, byte for byte as sent. Each must be an MLS
+// key package framed as an MLSMessage, as the phone's native/mls sends it (B68.80), signed by that device's own key, with its credential and cipher suite, still within its lifetime; a last-resort one replaces
 // the device's last. Refused whole when any one is not, or when the device would then hold more than
 // ChatKeyPackagesMax unclaimed. held is how many unclaimed packages it holds after.
 func (s *DualTokenStore) UploadChatKeyPackages(ctx context.Context, userID, deviceID string, packages [][]byte) (held int, err error) {
@@ -421,7 +421,7 @@ func (s *DualTokenStore) UploadChatKeyPackages(ctx context.Context, userID, devi
 		if len(b) > chatKeyPackageMaxBytes {
 			return 0, fmt.Errorf("%w: key package %d is longer than %d bytes", ErrChatDeviceInvalid, i, chatKeyPackageMaxBytes)
 		}
-		kp, err := mlskeys.ReadKeyPackage(b)
+		kp, err := mlskeys.ReadKeyPackageMessage(b)
 		switch {
 		case err != nil:
 			return 0, fmt.Errorf("%w: key package %d: %v", ErrChatDeviceInvalid, i, err)

@@ -77,6 +77,12 @@ func KeyPackage(priv ed25519.PrivateKey, credential []byte, lastResort bool, not
 	return out.Bytes()
 }
 
+// KeyPackageMessage is KeyPackage framed as an MLSMessage of wire format mls_key_package, as the phone's native/mls
+// sends one (B68.80).
+func KeyPackageMessage(priv ed25519.PrivateKey, credential []byte, lastResort bool, notAfter time.Time) []byte {
+	return append([]byte{0, 1, 0, 5}, KeyPackage(priv, credential, lastResort, notAfter)...)
+}
+
 func random(n int) []byte { k := make([]byte, n); _, _ = rand.Read(k); return k }
 
 // publicMessage frames content (a proposal or a commit) from the member at leaf, shaped as OpenMLS sends it. Lens does
