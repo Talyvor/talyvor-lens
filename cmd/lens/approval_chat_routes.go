@@ -14,7 +14,8 @@ import (
 )
 
 // B56.16 — Slack and Teams approvals (internal/approvalchat). The owner or an admin saves the workspace's incoming
-// webhook; it goes in and never comes back out, every answer naming its kind and host only. Registered only while
+// webhook; it goes in and never comes back out, every answer naming its kind and host only. B68.65: Discord's too,
+// and whether it is sent approvals, receipts or both. Registered only while
 // custody is armed (LENS_PROVIDER_SECRET_KEK); {wsID} is bound to the caller's credential like its siblings. None of
 // these decides an approval: that is done in Talyvor, with the passkey.
 func mountApprovalChatRoutes(r chi.Router, s *approvalchat.Store) {
@@ -41,24 +42,27 @@ func newApprovalChatGetHandler(s *approvalchat.Store) http.HandlerFunc {
 	}
 }
 
-// PUT /v1/workspaces/{wsID}/approval-chat {"kind": "slack" or "teams", "url": "..."} → {"kind", "host", "updated_at"}
+// PUT /v1/workspaces/{wsID}/approval-chat {"kind": "slack", "teams" or "discord", "url": "...", "approvals": true,
+// "receipts": false} → {"kind", "host", "approvals", "receipts", "updated_at"}
 func newApprovalChatPutHandler(s *approvalchat.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if _, ok := storedanswers.OwnerOrAdmin(req.Context()); !ok {
-			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin connects Slack or Teams")
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin connects Slack, Teams or Discord")
 			return
 		}
 		var body struct {
 			Kind string `json:"kind"`
 			URL  string `json:"url"`
+			approvalchat.Sends
 		}
 		if err := json.NewDecoder(io.LimitReader(req.Body, 4<<10)).Decode(&body); err != nil {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"kind": "slack" or "teams", "url": "<the incoming webhook>"}`)
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"kind": "slack", "teams" or "discord", "url": "<the incoming webhook>", `+
+				`"approvals": true or false, "receipts": true or false}`)
 			return
 		}
-		h, err := s.Put(req.Context(), chi.URLParam(req, "wsID"), body.Kind, body.URL)
+		h, err := s.Put(req.Context(), chi.URLParam(req, "wsID"), body.Kind, body.URL, body.Sends)
 		switch {
-		case errors.Is(err, approvalchat.ErrInvalidHook):
+		case errors.Is(err, approvalchat.ErrInvalidHook), errors.Is(err, approvalchat.ErrNothingSent):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, plans.ErrRefused):
 			writeJSONErr(w, http.StatusPaymentRequired, err.Error())
@@ -74,7 +78,7 @@ func newApprovalChatPutHandler(s *approvalchat.Store) http.HandlerFunc {
 func newApprovalChatDeleteHandler(s *approvalchat.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if _, ok := storedanswers.OwnerOrAdmin(req.Context()); !ok {
-			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin disconnects Slack or Teams")
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner or an admin disconnects Slack, Teams or Discord")
 			return
 		}
 		gone, err := s.Delete(req.Context(), chi.URLParam(req, "wsID"))
@@ -83,7 +87,7 @@ func newApprovalChatDeleteHandler(s *approvalchat.Store) http.HandlerFunc {
 			return
 		}
 		if !gone {
-			writeJSONErr(w, http.StatusNotFound, "no Slack or Teams webhook is saved")
+			writeJSONErr(w, http.StatusNotFound, "no Slack, Teams or Discord webhook is saved")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

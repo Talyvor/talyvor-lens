@@ -221,6 +221,13 @@ var credentialExemptions = map[string]string{
 	"LENS_FCM_CREDENTIALS": "B40.15's FCM service-account key reaches the process through env_file: lens.env, " +
 		"with LENS_APNS_KEY and for the same reason.",
 
+	"LENS_LIVEKIT_API_KEY": "B68.48's LiveKit API key reaches the process through env_file: lens.env, where the " +
+		"livekit container reads the same value: an environment: entry would arrive as \"\" and override it, leaving " +
+		"calls off.",
+
+	"LENS_LIVEKIT_API_SECRET": "B68.48's LiveKit API secret reaches the process through env_file: lens.env, with " +
+		"LENS_LIVEKIT_API_KEY and for the same reason.",
+
 	"LENS_CONNECT_MINT_KEY": "B52.4's credential for minting Connect tokens reaches the process through env_file: " +
 		"lens.env, like LENS_SYNTHETIC_KEY and for the same reason: an environment: entry would arrive as \"\" and " +
 		"override the lens.env value, leaving only the global key able to mint.",

@@ -65,6 +65,7 @@ var (
 type ChatDevice struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
+	Kind             string     `json:"kind"` // app (a phone), or web (a computer linked by scanning, B68.55)
 	CipherSuite      uint16     `json:"ciphersuite"`
 	SignatureKey     string     `json:"signature_key"` // base64url
 	Credential       string     `json:"credential"`    // base64url, as serialised
@@ -241,17 +242,18 @@ func (s *DualTokenStore) RegisterChatDevice(ctx context.Context, workspaceID, us
 		return ChatDevice{}, 0, fmt.Errorf("economy: chat devices: %w", err)
 	}
 	purpose := chatDevicePurpose(userID, in.SignatureKey)
-	d := ChatDevice{Name: cleanDeviceName(in.Name), CipherSuite: in.CipherSuite,
+	d := ChatDevice{Name: cleanDeviceName(in.Name), Kind: "app", CipherSuite: in.CipherSuite,
 		SignatureKey: b64url.EncodeToString(in.SignatureKey), Credential: b64url.EncodeToString(in.Credential)}
 	if live > 0 {
 		if in.Approval == nil || in.Approval.DeviceID == "" {
 			return ChatDevice{}, 0, ErrChatDeviceApproval
 		}
 		var key []byte
-		err := tx.QueryRow(ctx, `SELECT signature_key FROM chat_devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+		// B68.55: only a phone's device approves; a linked computer never adds a device.
+		err := tx.QueryRow(ctx, `SELECT signature_key FROM chat_devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND kind = 'app'`,
 			in.Approval.DeviceID, userID).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ChatDevice{}, 0, fmt.Errorf("%w: not one of your live devices", passkey.ErrInvalid)
+			return ChatDevice{}, 0, fmt.Errorf("%w: not one of your live devices on a phone", passkey.ErrInvalid)
 		}
 		if err != nil {
 			return ChatDevice{}, 0, fmt.Errorf("economy: chat devices: %w", err)
@@ -320,7 +322,7 @@ func (s *DualTokenStore) ListChatDevices(ctx context.Context, userID string) (Ch
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT version FROM chat_device_lists WHERE user_id = $1), 0)`, userID).Scan(&out.Version); err != nil {
 		return out, fmt.Errorf("economy: chat devices: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT d.id, d.name, d.ciphersuite, d.signature_key, d.credential, d.added_at, d.approved_with,
+	rows, err := s.pool.Query(ctx, `SELECT d.id, d.name, d.kind, d.ciphersuite, d.signature_key, d.credential, d.added_at, d.approved_with,
 			d.approved_by_device, d.revoked_at,
 			(SELECT count(*) FROM chat_key_packages p WHERE p.device_id = d.id AND p.claimed_at IS NULL AND NOT p.last_resort AND p.not_after > now()),
 			EXISTS (SELECT 1 FROM chat_key_packages p WHERE p.device_id = d.id AND p.last_resort AND p.not_after > now())
@@ -333,7 +335,7 @@ func (s *DualTokenStore) ListChatDevices(ctx context.Context, userID string) (Ch
 		var d ChatDevice
 		var suite uint16
 		var key, cred []byte
-		if err := rows.Scan(&d.ID, &d.Name, &suite, &key, &cred, &d.AddedAt, &d.ApprovedWith, &d.ApprovedByDevice, &d.RevokedAt,
+		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &suite, &key, &cred, &d.AddedAt, &d.ApprovedWith, &d.ApprovedByDevice, &d.RevokedAt,
 			&d.KeyPackagesHeld, &d.LastResort); err != nil {
 			return out, err
 		}
@@ -344,7 +346,8 @@ func (s *DualTokenStore) ListChatDevices(ctx context.Context, userID string) (Ch
 }
 
 // RevokeChatDevice revokes userID's device deviceID at once, with no signature: it approves nothing more, its
-// unclaimed key packages are dropped and the device list version moves on. Revoking it again changes nothing.
+// unclaimed key packages are dropped and the device list version moves on. Revoking it again changes nothing. Revoking
+// the person's last phone device revokes their linked computers with it (B68.55).
 func (s *DualTokenStore) RevokeChatDevice(ctx context.Context, userID, deviceID string) (ChatDeviceList, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -376,6 +379,10 @@ func (s *DualTokenStore) RevokeChatDevice(ctx context.Context, userID, deviceID 
 		}
 		if err := appendAudit(ctx, tx, workspaceID, deviceID, "chat_device_revoked", map[string]any{}); err != nil {
 			return ChatDeviceList{}, err
+		}
+		// B68.55: with the person's last phone go their linked computers, in the same move of the list version.
+		if _, err := revokeWebDevicesWithoutPhone(ctx, tx, workspaceID, userID); err != nil {
+			return ChatDeviceList{}, fmt.Errorf("economy: chat devices: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -492,7 +499,11 @@ func (s *DualTokenStore) ChatDirectory(ctx context.Context, workspaceID, caller,
 	if err != nil {
 		return ChatDirectoryEntry{}, err
 	}
-	if ok, err := mayChat(ctx, s.pool, caller, target); err != nil || !ok {
+	ok, err := mayChat(ctx, s.pool, caller, target)
+	if err == nil && !ok {
+		ok, err = chatJoinAsked(ctx, s.pool, caller, target, nil) // B68.38: they asked to join caller's chat by a link
+	}
+	if err != nil || !ok {
 		return ChatDirectoryEntry{}, errors.Join(err, ErrChatPersonNotFound)
 	}
 	out := ChatDirectoryEntry{UserID: ref, Devices: []ChatPeerDevice{}}
