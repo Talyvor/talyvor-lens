@@ -193,6 +193,10 @@ func TestB698_TicketsAndBookingCodesKeptInThePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// B69.47: once every chosen item is booked, the public read says the plan is booked.
+	if raw, _ := json.Marshal(public); !strings.Contains(string(raw), `"status":"booked"`) {
+		t.Fatalf("a booked plan's public read = %s, want status booked", raw)
+	}
 	page, err := store.ThreadTimeline(ctx, ws, juno, "owner", "", 100)
 	if err != nil {
 		t.Fatal(err)

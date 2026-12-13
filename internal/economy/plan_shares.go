@@ -23,7 +23,7 @@ import (
 // read. Changing what it shows keeps the token; switching the link off deletes it, so the token answers
 // ErrPlanShareNotFound from then on and sharing again makes a new one.
 //
-// THE PUBLIC READ answers only PublicPlan's fields: the plan's title, its days, and each item's day, kind, title,
+// THE PUBLIC READ answers only PublicPlan's fields: whether the plan is booked (B69.47), the plan's title, its days, and each item's day, kind, title,
 // picture and whether it is chosen; each item's price and the totals only when the owner chose Prices; the name of the
 // person who shared it only when they chose Who is going, and only the name their chat profile shows. Never a
 // service's reference or booking code, a payment, the workspace, the agent or its balance, or any id.
@@ -64,8 +64,16 @@ type PublicPlanTotal struct {
 	EachPersonMinor int64  `json:"each_person_minor"`
 }
 
+// The public read's status: a draft or shared plan reads as not booked, so the page never tells them apart.
+const (
+	PublicPlanNotBooked = "not_booked"
+	PublicPlanBooked    = "booked"
+	PublicPlanCancelled = "cancelled"
+)
+
 // PublicPlan is everything GET /v1/public/plan-shares/{token} answers.
 type PublicPlan struct {
+	Status    string            `json:"status"` // not_booked | booked | cancelled
 	Title     string            `json:"title"`
 	Days      []string          `json:"days"`
 	Items     []PublicPlanItem  `json:"items"`
@@ -182,6 +190,14 @@ func (s *DualTokenStore) PublicPlanShare(ctx context.Context, token string) (Pub
 	}
 	if err != nil {
 		return out, err
+	}
+	switch p.Status {
+	case "booked":
+		out.Status = PublicPlanBooked
+	case "cancelled":
+		out.Status = PublicPlanCancelled
+	default:
+		out.Status = PublicPlanNotBooked
 	}
 	out.Title, out.Days, out.UpdatedAt, out.Items = p.Title, p.Days, p.UpdatedAt, make([]PublicPlanItem, 0, len(p.Items))
 	for _, it := range p.Items {

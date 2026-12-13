@@ -109,6 +109,10 @@ func TestB694_ShareAPlanByLink(t *testing.T) {
 		}
 	}
 	onlyPlanPageFields(t, got)
+	// B69.47: a shared plan that is not booked yet says so, and nothing more about where it stands.
+	if got["status"] != "not_booked" {
+		t.Fatalf("a shared, unbooked plan's page status = %v, want not_booked: %s", got["status"], raw)
+	}
 
 	// Prices and Who is going switched on: the same link, now with each price, the total, each person's share and the
 	// sharer's own chosen name; still no reference, workspace, agent, payment or id.
@@ -127,6 +131,16 @@ func TestB694_ShareAPlanByLink(t *testing.T) {
 		}
 	}
 	onlyPlanPageFields(t, got)
+	// B69.47: a cancelled plan's page says it is cancelled.
+	if _, err := pool.Exec(ctx, `UPDATE plans SET status = 'cancelled' WHERE id = $1`, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw, got := call(nil, http.MethodGet, page, ""); code != http.StatusOK || got["status"] != "cancelled" {
+		t.Fatalf("a cancelled plan's page = %d %s, want status cancelled", code, raw)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE plans SET status = 'shared' WHERE id = $1`, plan.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	// The owner reads the link; switched off, the page answers 404 with nothing else, and so does any other token.
 	if code, _, out := call(owner, http.MethodGet, shares, ""); code != http.StatusOK || out["share"].(map[string]any)["token"] != token {
@@ -162,7 +176,7 @@ func neverOnAPlanPage(ws, agentID, planID string, refs []string) []string {
 // onlyPlanPageFields fails unless every key of the page is one PublicPlan allows.
 func onlyPlanPageFields(t *testing.T, page map[string]any) {
 	t.Helper()
-	allowed := map[string]bool{"title": true, "days": true, "items": true, "totals": true, "shared_by": true, "shared_at": true, "updated_at": true}
+	allowed := map[string]bool{"status": true, "title": true, "days": true, "items": true, "totals": true, "shared_by": true, "shared_at": true, "updated_at": true}
 	item := map[string]bool{"day": true, "kind": true, "title": true, "picture_url": true, "chosen": true, "price": true}
 	for k := range page {
 		if !allowed[k] {
