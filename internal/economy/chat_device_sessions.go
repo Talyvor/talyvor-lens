@@ -29,7 +29,7 @@ import (
 const ChatDeviceSessionTTL = 15 * time.Minute
 
 // ChatDeviceTokenHeader carries a device's session token on every call naming the device.
-const ChatDeviceTokenHeader = "Chat-Device-Token"
+const ChatDeviceTokenHeader = "Chat-Device-Token" //nolint:gosec // G101: a header's name, not a credential
 
 // ErrChatDeviceUnproven is a call naming a live device of the person's without that device's session token.
 var ErrChatDeviceUnproven = errors.New("economy: this device's session is missing or has ended: open one with the device's key (POST /v1/chat/devices/{id}/session) and send its token in " + ChatDeviceTokenHeader)
