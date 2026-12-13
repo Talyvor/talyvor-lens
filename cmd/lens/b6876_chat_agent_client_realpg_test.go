@@ -186,8 +186,8 @@ func TestB6876_TheAgentServiceJoinsReadsAndAnswersOnceBilledToTheAgent(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !run.Joined || run.Read != 2 || run.Skipped != 0 || len(run.Posted) != 2 || run.Turn == nil || run.Turn.Outcome != economy.TurnAnswered {
-		t.Fatalf("Scout's pass = %+v; want it to join, read both, and post its first line and one answer", run)
+	if !run.Joined || run.Read != 2 || run.Skipped != 0 || len(run.Posted) != 3 || run.Turn == nil || run.Turn.Outcome != economy.TurnAnswered {
+		t.Fatalf("Scout's pass = %+v; want it to join, read both, and post its first two lines and one answer", run)
 	}
 	if strings.Count(asker.prompts[0], `"from_owner":true`) != 1 {
 		t.Fatalf("the model read %q; want only Ada's line marked as its owner's, Bob's posing one escaped inside his text", asker.prompts[0])
@@ -220,12 +220,12 @@ func TestB6876_TheAgentServiceJoinsReadsAndAnswersOnceBilledToTheAgent(t *testin
 	}
 
 	// Ada's and Bob's phones open what Scout sent.
-	want := []string{fmt.Sprintf(economy.ChatAgentFirstLine, "Scout"), b6876Answer}
+	want := []string{fmt.Sprintf(economy.ChatAgentFirstLine, "Scout"), fmt.Sprintf(economy.ChatAgentNameLine, "Scout"), b6876Answer}
 	for user, p := range map[string]*b6876Phone{c.ada: ada, c.bob: bob} {
 		code, page := c.call(user, http.MethodGet, "/v1/chat/groups/"+b6821b64(c.group)+"/messages?device_id="+p.d.id+"&after="+fmt.Sprint(bobSeq-1), "")
 		msgs, _ := page["messages"].([]any)
-		if code != http.StatusOK || len(msgs) != 3 {
-			t.Fatalf("a phone fetches = %d %v; want Bob's message and Scout's two", code, page)
+		if code != http.StatusOK || len(msgs) != 4 {
+			t.Fatalf("a phone fetches = %d %v; want Bob's message and Scout's three", code, page)
 		}
 		var got []string
 		for _, m := range msgs {
