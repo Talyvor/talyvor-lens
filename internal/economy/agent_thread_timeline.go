@@ -53,7 +53,8 @@ const (
 	timelinePlans              // B69.3
 	timelinePlanItems          // B69.3
 	timelineBookings           // B69.8
-	timelineLast               = timelineBookings
+	timelineQuestions          // B69.44
+	timelineLast               = timelineQuestions
 )
 
 // ThreadMoney is an amount in its currency's minor units ("LXC" for credits, in µLXC).
@@ -138,6 +139,9 @@ type ThreadItem struct {
 	source   int
 	sourceID string
 	sortID   int64 // a message's id, ordered as a number
+
+	// Questions are the questions the agent asked its owner at once, with the answers chosen so far (B69.44).
+	Questions *ThreadQuestions `json:"questions,omitempty"`
 }
 
 // ThreadTimelinePage is one page of a thread's timeline, oldest first.
@@ -183,7 +187,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 		return timelineKey{}, ErrThreadCursor
 	}
 	k := timelineKey{at: time.UnixMicro(us), source: src, id: parts[2]}
-	if src == timelineMessages || src == timelineServiceSuggestions || src == timelinePlanItems {
+	if src == timelineMessages || src == timelineServiceSuggestions || src == timelinePlanItems || src == timelineQuestions {
 		if k.num, err = strconv.ParseInt(k.id, 10, 64); err != nil {
 			return timelineKey{}, ErrThreadCursor
 		}
@@ -196,7 +200,7 @@ func parseTimelineCursor(c string) (timelineKey, error) {
 // it is 0 when its id is below $6, k's id as this source orders its ids.
 func (k timelineKey) args(source int, workspaceID, agentID string, n int) []any {
 	var id any = k.id
-	if source == timelineMessages || source == timelineServiceSuggestions || source == timelinePlanItems {
+	if source == timelineMessages || source == timelineServiceSuggestions || source == timelinePlanItems || source == timelineQuestions {
 		id = k.num
 	}
 	return []any{workspaceID, agentID, k.at, n, k.source - source, id}
@@ -225,6 +229,7 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	for _, read := range []func(context.Context, string, string, timelineKey, int) ([]ThreadItem, error){
 		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges, s.timelineServiceSuggestions,
 		s.timelinePlans, s.timelinePlanItems, s.timelineBookings,
+		s.timelineQuestions, // B69.44
 	} {
 		got, err := read(ctx, workspaceID, agentID, k, limit+1)
 		if err != nil {
