@@ -25,7 +25,7 @@ import (
 // row names the router's pick and charges that model's price at the pool discount.
 func TestB17214_APooledAnswerServedToAutoIsPricedAsTheModelLensWouldHaveChosen(t *testing.T) {
 	p, pool, calls := chatCacheProxy(t, chatSSE("The capital of the UK is London.", true))
-	p.router = router.New() // Auto resolves through the router: a capital question is its cheap pick, claude-haiku-4-5
+	p.router = router.New() // Auto resolves through the router: a capital question is its cheap pick, claude-haiku-5-5
 	b17214Ask(t, p, "wsPoolA")
 	b17214Ask(t, p, "wsPoolB")
 	if got := atomic.LoadInt64(calls); got != 1 {
@@ -51,10 +51,10 @@ func TestB17214_APooledAnswerServedToAutoIsPricedAsTheModelLensWouldHaveChosen(t
 	if err != nil || stored == nil {
 		t.Fatalf("wsPoolA's answer is not in the pool under \"auto\": %v", err)
 	}
-	usd, _ := alerts.CostUSDResolved("claude-haiku-4-5", catalog.PurposeCharge, len(prompt)/4, 0, 0, len(stored)/4)
+	usd, _ := alerts.CostUSDResolved("claude-haiku-5-5", catalog.PurposeCharge, len(prompt)/4, 0, 0, len(stored)/4)
 	want := pricePooledHit(usd, 0.3, "")
-	if meta.ServedModel != "claude-haiku-4-5" || meta.List != want.ListULXC || charged != want.ChargedULXC {
-		t.Errorf("wsPoolB's pooled serve: served_model %q, list %d, charged %d µLXC — want claude-haiku-4-5, list %d, charged %d (its price for %d in / %d out, 30%% off)",
+	if meta.ServedModel != "claude-haiku-5-5" || meta.List != want.ListULXC || charged != want.ChargedULXC {
+		t.Errorf("wsPoolB's pooled serve: served_model %q, list %d, charged %d µLXC — want claude-haiku-5-5, list %d, charged %d (its price for %d in / %d out, 30%% off)",
 			meta.ServedModel, meta.List, charged, want.ListULXC, want.ChargedULXC, len(prompt)/4, len(stored)/4)
 	}
 }
