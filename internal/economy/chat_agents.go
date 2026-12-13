@@ -489,6 +489,8 @@ func (s *DualTokenStore) asChatAgentDevice(ctx context.Context, workspaceID, age
 
 // ChatAgentKeyPackage is one key package's private halves.
 type ChatAgentKeyPackage struct {
+	ID            int64  // its chat_key_packages row (B68.76)
+	KeyPackage    []byte // the key package, as serialised (B68.76: the agent service joins with it)
 	Ref           []byte // its KeyPackageRef, as a Welcome names it
 	InitKey       []byte
 	EncryptionKey []byte
@@ -562,7 +564,8 @@ func (s *DualTokenStore) OpenChatAgentKeys(ctx context.Context, workspaceID, age
 			wipeBytes(private)
 			return fmt.Errorf("economy: chat agents: key package %d's private keys are not two X25519 keys", k.id)
 		}
-		keys.KeyPackages = append(keys.KeyPackages, ChatAgentKeyPackage{Ref: mlskeys.KeyPackageRef(k.kp), InitKey: private[:32], EncryptionKey: private[32:]})
+		keys.KeyPackages = append(keys.KeyPackages, ChatAgentKeyPackage{ID: k.id, KeyPackage: k.kp, Ref: mlskeys.KeyPackageRef(k.kp),
+			InitKey: private[:32], EncryptionKey: private[32:]})
 	}
 	slog.Info("chat agents: keys opened for the agent service", "key_packages", len(keys.KeyPackages))
 	return fn(keys)
