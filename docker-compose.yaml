@@ -520,6 +520,48 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # ── Calls (B68.48) ─────────────────────────────────────────────────────────
+  # The LiveKit media server for calls in Talyvor Chat (deploy/livekit/livekit.yaml). Profile `calls`: a plain
+  # `docker compose up -d` does not start it, and lens answers "Calls aren't on yet." until LENS_CALLS_ENABLED is
+  # true and this server answers. To turn calls on: open the firewall for the three ports below, set the
+  # LENS_LIVEKIT_* names and LENS_CALLS_ENABLED=true in lens.env, then `docker compose --profile calls up -d`.
+  #
+  # Signalling (7880) is never published: Caddy proxies calls.talyvor.com to it over the compose network. Only
+  # media is published. Nothing here can store a call: no egress (recording), no ingress, no webhook, and no
+  # volume (cmd/lens/compose_livekit_test.go).
+  livekit:
+    logging: *default-logging
+    image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+    profiles: ["calls"]
+    # The API key and secret lens signs call tokens with. deploy/livekit/start.sh hands the server those two and
+    # nothing else from lens.env.
+    env_file:
+      - path: lens.env
+        required: false
+    entrypoint: ["/bin/sh", "/etc/livekit/start.sh"]
+    volumes:
+      - ./deploy/livekit/livekit.yaml:/etc/livekit.yaml:ro
+      - ./deploy/livekit/start.sh:/etc/livekit/start.sh:ro
+    ports:
+      - "7881:7881/tcp" # ICE over TCP, for networks that block UDP
+      - "7882:7882/udp" # media, every call on one UDP port
+      - "3478:3478/udp" # the built-in TURN relay
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7880/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    labels:
+      - autoheal=true
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
   # ── Track ──────────────────────────────────────────────────────────────────
   # Schema first. restart:"no" + service_completed_successfully is the same
   # gate the lens stack uses for its own `migrate` service, so `up -d` cannot

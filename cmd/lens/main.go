@@ -58,6 +58,7 @@ import (
 	"github.com/talyvor/lens/internal/byok"
 	"github.com/talyvor/lens/internal/cache"
 	"github.com/talyvor/lens/internal/cache_pooling"
+	"github.com/talyvor/lens/internal/calls"
 	"github.com/talyvor/lens/internal/catalog"
 	"github.com/talyvor/lens/internal/coderun"
 	"github.com/talyvor/lens/internal/cohort"
@@ -5240,6 +5241,8 @@ func run() error {
 
 		// B19.1 — agent accounts, each with its own balance and keys, on a double-entry ledger.
 		mountAgentAccountRoutes(authed, dualToken, tenantStore)
+		// B68.48: calls in Talyvor Chat, on the LiveKit media server beside lens; off until LENS_CALLS_ENABLED.
+		callServer := calls.Server{Enabled: cfg.CallsEnabled, URL: cfg.LiveKitURL, InternalURL: cfg.LiveKitInternalURL, APIKey: cfg.LiveKitAPIKey, APISecret: cfg.LiveKitAPISecret}
 		// B68.3: each message the owner writes to an agent starts one reply turn, asked as the agent and billed to it.
 		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
@@ -5251,6 +5254,7 @@ func run() error {
 		mountChatMediaRoutes(authed, dualToken)                                         // B68.24: the encrypted media store for encrypted chats
 		mountChatBackupRoutes(authed, dualToken)                                        // B68.25: the encrypted key backup store for encrypted chats
 		mountChatPushRoutes(authed, dualToken)                                          // B68.26: a push for a new chat message, with no content
+		mountChatCallRoutes(authed, callServer)                                         // B68.48: whether calls are on
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
