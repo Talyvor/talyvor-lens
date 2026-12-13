@@ -157,6 +157,9 @@ func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agent
 	if s.serviceDoors == nil {
 		return ServiceBooking{}, fmt.Errorf("%w: no service books yet", ErrServiceNotYet)
 	}
+	if s.travellerRing == nil {
+		return ServiceBooking{}, ErrBookingNoCustody // B69.8: a booking's code could not be kept
+	}
 	if err := threadAgent(ctx, s.pool, workspaceID, agentID); err != nil {
 		return ServiceBooking{}, err
 	}
@@ -176,7 +179,7 @@ func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agent
 	if it == nil {
 		return ServiceBooking{}, ErrPlanNotFound
 	}
-	if it.State != PlanItemChosen {
+	if it.State != PlanItemChosen && it.State != PlanItemBooked {
 		return ServiceBooking{}, fmt.Errorf("%w: only a chosen item is booked; this one is %s", ErrPlan, it.State)
 	}
 	conn, err := s.AuthorizeServiceCall(ctx, workspaceID, agentID, it.Service, ServiceBook)
@@ -234,6 +237,9 @@ func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agent
 		}
 		return b, nil
 	case BookingAsked, BookingAwaitingApproval, BookingFailed:
+		if err := s.checkTickets(ctx, b); err != nil { // B69.8: before any money is held
+			return b, err
+		}
 		over := minor > 0 && (currency != conn.Currency || minor > conn.LimitMinor)
 		if err := s.holdServiceBooking(ctx, b, over); err != nil {
 			if got, rerr := s.serviceBooking(ctx, s.pool, workspaceID, key, false); rerr == nil {
@@ -381,19 +387,20 @@ func (s *DualTokenStore) bookHeld(ctx context.Context, workspaceID, key string) 
 	if b.Price != nil {
 		req.Price = &partners.Money{Minor: b.Price.Minor, Currency: b.Price.Currency}
 	}
+	var names []string // B69.8: the travellers' first names, for whose name each ticket is in
 	if len(b.travellerIDs) > 0 {
 		// B69.7: the only place travellers' details are opened, for this call to the service and nothing else.
-		details, names, err := s.openTravellers(ctx, workspaceID, b.travellerIDs)
+		details, first, err := s.openTravellers(ctx, workspaceID, b.travellerIDs)
 		switch {
 		case errors.Is(err, ErrTravellerNotFound):
 			return s.releaseServiceBooking(ctx, b, fmt.Errorf("%w: a traveller it was for is no longer kept", partners.ErrServiceBookingRefused))
 		case err != nil:
 			return b, err
 		}
-		if err := s.recordTravellerSends(ctx, b, names); err != nil {
+		if err := s.recordTravellerSends(ctx, b, first); err != nil {
 			return b, err // nothing is sent that is not recorded; the money stays held, and asking again sends it
 		}
-		req.Travellers = details
+		req.Travellers, names = details, first
 	}
 	got, err := s.serviceDoors.Book(ctx, b.Service, req)
 	switch {
@@ -405,11 +412,12 @@ func (s *DualTokenStore) bookHeld(ctx context.Context, workspaceID, key string) 
 	case err != nil:
 		return s.releaseServiceBooking(ctx, b, err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE service_bookings SET status = $2, booking_code = $3, updated_at = now() WHERE id = $1 AND status = $4`,
-		b.ID, BookingBooked, got.Code, BookingBooking); err != nil {
-		return b, fmt.Errorf("economy: service booking: %w", err)
+	// B69.8: the code and tickets kept sealed, the item booked, and the plan booked once every chosen item is. Not kept,
+	// the money stays held, and asking again asks the service again under the same key, which answers the same booking.
+	if err := s.keepBooked(ctx, b, got, names); err != nil {
+		return b, err
 	}
-	b.Status, b.code = BookingBooked, got.Code
+	b.Status = BookingBooked
 	return s.postServiceBooking(ctx, b)
 }
 

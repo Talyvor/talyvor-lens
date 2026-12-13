@@ -36,6 +36,8 @@ const (
 	PlanItemOption      = "option"
 	PlanItemShortlisted = "shortlisted"
 	PlanItemChosen      = "chosen"
+	// PlanItemBooked is a chosen item its service booked (B69.8): it counts in the total, and no longer changes.
+	PlanItemBooked = "booked"
 )
 
 // The most items one plan holds, the most plans one agent keeps, and the most people one plan is for.
@@ -74,7 +76,7 @@ type PlanItem struct {
 	PictureURL       string          `json:"picture_url,omitempty"`
 	Source           string          `json:"source"`
 	Test             bool            `json:"test"`
-	State            string          `json:"state"` // option | shortlisted | chosen
+	State            string          `json:"state"` // option | shortlisted | chosen | booked
 	AddedAt          time.Time       `json:"added_at"`
 }
 
@@ -142,7 +144,7 @@ func (p *Plan) finish() {
 		if it.Day != "" && (len(p.Days) == 0 || p.Days[len(p.Days)-1] != it.Day) {
 			p.Days = append(p.Days, it.Day)
 		}
-		if it.State != PlanItemChosen || it.Price == nil {
+		if (it.State != PlanItemChosen && it.State != PlanItemBooked) || it.Price == nil {
 			continue
 		}
 		i, ok := at[it.Price.Currency]
@@ -457,6 +459,11 @@ func (s *DualTokenStore) changePlanItem(ctx context.Context, workspaceID, planID
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := openPlan(ctx, tx, workspaceID, "", planID); err != nil {
 		return Plan{}, err
+	}
+	var state string
+	if err := tx.QueryRow(ctx, `SELECT state FROM plan_items WHERE id = $1 AND plan_id = $2 AND workspace_id = $3`, id, planID, workspaceID).
+		Scan(&state); err == nil && state == PlanItemBooked {
+		return Plan{}, fmt.Errorf("%w: a booked item no longer changes", ErrPlan)
 	}
 	tag, err := change(tx, id)
 	if err != nil {
