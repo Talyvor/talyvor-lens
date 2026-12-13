@@ -154,6 +154,14 @@ func (s *DualTokenStore) CreateChatGroup(ctx context.Context, userID, deviceID s
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := createChatGroup(ctx, tx, userID, deviceID, groupID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// createChatGroup records groupID inside tx, made by userID's device deviceID at epoch 0 with itself at leaf 0.
+func createChatGroup(ctx context.Context, tx pgx.Tx, userID, deviceID string, groupID []byte) error {
 	tag, err := tx.Exec(ctx, `INSERT INTO chat_groups (group_id, created_by) VALUES ($1, $2) ON CONFLICT (group_id) DO NOTHING`, groupID, deviceID)
 	if err != nil {
 		return fmt.Errorf("economy: chat delivery: %w", err)
@@ -170,7 +178,32 @@ func (s *DualTokenStore) CreateChatGroup(ctx context.Context, userID, deviceID s
 		groupID, userID); err != nil {
 		return fmt.Errorf("economy: chat delivery: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
+}
+
+// mayAddToChat is nil when userID may add owner's device to groupID: in a room's group (B68.40) when owner is one of
+// the room's people, and in any other when the two may chat or owner asked to join by a link (B68.38).
+func mayAddToChat(ctx context.Context, tx pgx.Tx, userID, owner string, groupID []byte, roomGroup bool) error {
+	if roomGroup {
+		them, err := roomChatStanding(ctx, tx, groupID, owner)
+		if err != nil {
+			return err
+		}
+		if !them.reads() {
+			return ErrChatRoomAddRefused
+		}
+		return nil
+	}
+	ok, err := mayChat(ctx, tx, userID, owner)
+	if err == nil && !ok {
+		ok, err = chatJoinAsked(ctx, tx, userID, owner, groupID) // B68.38: they asked to join by a link
+	}
+	if err != nil {
+		return err
+	} else if !ok {
+		return ErrChatAddRefused
+	}
+	return nil
 }
 
 // chatMembership reads deviceID's latest membership of groupID inside tx; ErrChatNotMember when it has none.
@@ -241,6 +274,18 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 	}
 	if me.leftSeq != nil {
 		return ChatPosted{}, ErrChatNotMember
+	}
+	// B68.40: a room's group follows the room: someone who left it sends nothing, and a viewer, a muted member or a
+	// locked or closed room sends no message.
+	room, err := roomChatStanding(ctx, tx, groupID, userID)
+	if err != nil {
+		return ChatPosted{}, err
+	}
+	if room.linked && !room.reads() {
+		return ChatPosted{}, ErrChatNotMember
+	}
+	if room.linked && kind == "application" && !room.posts() {
+		return ChatPosted{}, ErrChatRoomReadOnly
 	}
 	if m.Epoch > math.MaxInt64 {
 		return ChatPosted{}, ErrChatEpoch
@@ -349,6 +394,14 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		return 0, 0, err
 	}
 	admin := role == chatRoleAdmin
+	// B68.40: in a room's group the admins are the room's owner and editors, and only the room's people are added.
+	room, err := roomChatStanding(ctx, tx, groupID, userID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if room.linked {
+		admin = room.admin()
+	}
 	// B68.39: an agent's key adds and removes no one.
 	if isChatAgent(userID) {
 		for _, p := range proposals {
@@ -419,14 +472,8 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 			if !admin && owner != userID {
 				return 0, 0, ErrChatNotAdmin
 			}
-			ok, err := mayChat(ctx, tx, userID, owner)
-			if err == nil && !ok {
-				ok, err = chatJoinAsked(ctx, tx, userID, owner, groupID) // B68.38: they asked to join by a link
-			}
-			if err != nil {
+			if err := mayAddToChat(ctx, tx, userID, owner, groupID, room.linked); err != nil {
 				return 0, 0, err
-			} else if !ok {
-				return 0, 0, ErrChatAddRefused
 			}
 		}
 		for _, d := range leaves {
@@ -534,6 +581,12 @@ func (s *DualTokenStore) FetchChatMessages(ctx context.Context, userID, deviceID
 	me, err := chatMembership(ctx, tx, groupID, deviceID)
 	if err != nil {
 		return ChatMessagePage{}, err
+	}
+	// B68.40: someone who left a room reads nothing more from its group.
+	if room, err := roomChatStanding(ctx, tx, groupID, userID); err != nil {
+		return ChatMessagePage{}, err
+	} else if room.linked && !room.reads() {
+		return ChatMessagePage{}, ErrChatNotMember
 	}
 	upTo := lastSeq
 	if me.leftSeq != nil {

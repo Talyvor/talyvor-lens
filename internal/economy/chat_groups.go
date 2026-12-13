@@ -116,8 +116,15 @@ func moveChatGroupPeople(ctx context.Context, tx pgx.Tx, groupID []byte, seq int
 		if before[p] {
 			continue
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO chat_group_roles (group_id, user_id, role, granted_by) VALUES ($1, $2, 'member', $3)
-			ON CONFLICT (group_id, user_id) DO NOTHING`, groupID, p, userID)
+		// B68.40: in a room's group the room's owner and editors arrive as admins.
+		role := chatRoleMember
+		if room, err := roomChatStanding(ctx, tx, groupID, p); err != nil {
+			return err
+		} else if room.linked && room.admin() && !isChatAgent(p) {
+			role = chatRoleAdmin
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO chat_group_roles (group_id, user_id, role, granted_by) VALUES ($1, $2, $4, $3)
+			ON CONFLICT (group_id, user_id) DO NOTHING`, groupID, p, userID, role)
 		if err != nil {
 			return fmt.Errorf("economy: chat groups: %w", err)
 		}
@@ -207,6 +214,13 @@ func (s *DualTokenStore) liveChatGroupMember(ctx context.Context, userID, device
 	if err == nil && me.leftSeq != nil {
 		err = ErrChatNotMember
 	}
+	if err == nil {
+		// B68.40: someone who left a room reads nothing more from its group.
+		var room roomStanding
+		if room, err = roomChatStanding(ctx, tx, groupID, userID); err == nil && room.linked && !room.reads() {
+			err = ErrChatNotMember
+		}
+	}
 	if err != nil {
 		_ = tx.Rollback(ctx)
 		if !errors.Is(err, ErrChatNotMember) {
@@ -232,6 +246,11 @@ func (s *DualTokenStore) SetChatGroupRole(ctx context.Context, userID, deviceID 
 		return err
 	} else if mine != chatRoleAdmin {
 		return ErrChatNotAdmin
+	}
+	if room, err := roomChatStanding(ctx, tx, groupID, userID); err != nil {
+		return err
+	} else if room.linked {
+		return ErrChatRoomRoles
 	}
 	var target, current string
 	err = tx.QueryRow(ctx, `SELECT r.user_id, r.role FROM chat_group_roles r JOIN chat_profiles p ON p.user_id = r.user_id

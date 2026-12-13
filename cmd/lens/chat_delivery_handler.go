@@ -48,14 +48,17 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, economy.ErrChatDeliveryInvalid):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, economy.ErrChatNotMember), errors.Is(err, economy.ErrChatAddRefused), errors.Is(err, economy.ErrChatNotAdmin),
-		errors.Is(err, economy.ErrChatAgentNotOwner), errors.Is(err, economy.ErrChatAgentKey):
+		errors.Is(err, economy.ErrChatAgentNotOwner), errors.Is(err, economy.ErrChatAgentKey),
+		errors.Is(err, economy.ErrChatRoomAddRefused), errors.Is(err, economy.ErrChatRoomReadOnly), errors.Is(err, economy.ErrChatRoomNotOwner):
 		writeJSONErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, economy.ErrChatRoomNotFound): // B68.40
+		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrChatDeviceNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrChatDeviceUnproven): // B50.73
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatEpoch), errors.Is(err, economy.ErrChatGroupTaken), errors.Is(err, economy.ErrChatGroupFull),
-		errors.Is(err, economy.ErrChatLastAdmin):
+		errors.Is(err, economy.ErrChatLastAdmin), errors.Is(err, economy.ErrChatRoomLinked), errors.Is(err, economy.ErrChatRoomRoles):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrChatDeliveryBusy):
 		w.Header().Set("Retry-After", "60")

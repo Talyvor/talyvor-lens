@@ -65,6 +65,40 @@ var ErrMessagesLater = fmt.Errorf("%w: %s", ErrForbidden, MessagesLater)
 // MessagesLater is what a refused post is told while LENS_ROOM_MESSAGES is off.
 const MessagesLater = "Messages in Rooms come with encrypted groups."
 
+// ErrMessagesEncrypted is every plain-text post, edit or delete in a room with its encrypted group (B68.40): its
+// messages are MLS messages on the delivery service, sent and read by its people's devices. It is ErrForbidden.
+var ErrMessagesEncrypted = fmt.Errorf("%w: %s", ErrForbidden, MessagesEncrypted)
+
+// MessagesEncrypted is what a plain-text post to a room with its encrypted group is told.
+const MessagesEncrypted = "This room's messages are encrypted: send them from the app, in the room's chat."
+
+// chatGroupLinked is whether roomID has its encrypted group (B68.40).
+func chatGroupLinked(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, roomID string) (bool, error) {
+	var linked bool
+	err := q.QueryRow(ctx, `SELECT chat_group_id IS NOT NULL FROM rooms WHERE id = $1`, roomID).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return linked, err
+}
+
+// plainMessages is nil when roomID takes plain-text messages: ErrMessagesEncrypted once it has its encrypted group,
+// and ErrMessagesLater, without one, while LENS_ROOM_MESSAGES is off.
+func (s *Store) plainMessages(ctx context.Context, roomID string) error {
+	linked, err := chatGroupLinked(ctx, s.pool, roomID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("rooms: messages: %w", err)
+	case linked:
+		return ErrMessagesEncrypted
+	case !s.messages:
+		return ErrMessagesLater
+	}
+	return nil
+}
+
 // RateError is a member past LENS_ROOM_MESSAGES_PER_MINUTE in a room.
 type RateError struct {
 	PerMinute  int
@@ -110,6 +144,8 @@ type Page struct {
 	Messages     []Message `json:"messages"`
 	More         bool      `json:"more"`
 	EventsCursor int64     `json:"events_cursor"`
+	// Encrypted: the room has its encrypted group, whose messages its people's devices read (B68.40); this page is empty.
+	Encrypted bool `json:"encrypted,omitempty"`
 }
 
 // Event is one room_events row, with the message it is about as it now stands.
@@ -209,8 +245,8 @@ func messageErr(op string, err error) error {
 // Post writes ws's text message to the room, by user: ws must be a live member that is neither a viewer nor muted, the
 // room open (a locked room is read-only), the message within LENS_ROOM_MESSAGES_PER_MINUTE and, in a public room, passed by the scan.
 func (s *Store) Post(ctx context.Context, ws, user, roomID, body string) (Message, error) {
-	if !s.messages {
-		return Message{}, ErrMessagesLater
+	if err := s.plainMessages(ctx, roomID); err != nil {
+		return Message{}, err
 	}
 	if err := checkBody(body); err != nil {
 		return Message{}, err
@@ -293,8 +329,8 @@ func lockMessage(ctx context.Context, tx pgx.Tx, ws, roomID, msgID string) (Room
 // Edit replaces the body of ws's own text message, which in a public room is scanned again. A deleted message, or one
 // in a closed room, is not edited.
 func (s *Store) Edit(ctx context.Context, ws, roomID, msgID, body string) (Message, error) {
-	if !s.messages {
-		return Message{}, ErrMessagesLater
+	if err := s.plainMessages(ctx, roomID); err != nil {
+		return Message{}, err
 	}
 	if err := checkBody(body); err != nil {
 		return Message{}, err
@@ -349,8 +385,8 @@ func (s *Store) Edit(ctx context.Context, ws, roomID, msgID, body string) (Messa
 // Delete empties a message and stamps it deleted, leaving its tombstone: its author deletes its own, and the room's
 // owner or an editor removes any. Deleting a deleted message changes nothing.
 func (s *Store) Delete(ctx context.Context, ws, roomID, msgID string) (Message, error) {
-	if !s.messages {
-		return Message{}, ErrMessagesLater
+	if err := s.plainMessages(ctx, roomID); err != nil {
+		return Message{}, err
 	}
 	var out Message
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -416,7 +452,11 @@ func (s *Store) Messages(ctx context.Context, viewer, roomID string, before, aft
 	limit = min(limit, pageMax)
 	p := Page{Messages: []Message{}}
 	err := readTx(ctx, s, func(tx pgx.Tx) error {
-		if err := readable(ctx, tx, viewer, roomID); err != nil || !s.messages {
+		if err := readable(ctx, tx, viewer, roomID); err != nil {
+			return err
+		}
+		var err error
+		if p.Encrypted, err = chatGroupLinked(ctx, tx, roomID); err != nil || p.Encrypted || !s.messages {
 			return err
 		}
 		q := `SELECT ` + messageCols + ` FROM room_messages m WHERE m.room_id = $1 AND ($2 = 0 OR m.seq < $2)
@@ -472,6 +512,9 @@ func (s *Store) Events(ctx context.Context, viewer, roomID string, after int64) 
 	out := []Event{}
 	err := readTx(ctx, s, func(tx pgx.Tx) error {
 		if err := readable(ctx, tx, viewer, roomID); err != nil || !s.messages {
+			return err
+		}
+		if linked, err := chatGroupLinked(ctx, tx, roomID); err != nil || linked {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT e.cursor, e.kind, e.ref, e.at, `+messageCols+` FROM room_events e

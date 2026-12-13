@@ -20,6 +20,7 @@ package rooms
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -144,6 +145,9 @@ type Detail struct {
 	UnderReview bool `json:"under_review,omitempty"`
 	// ForkedFromRoomID is the room this one was forked from while its owner was away (B41.148); nil, none.
 	ForkedFromRoomID *string `json:"forked_from_room_id,omitempty"`
+	// ChatGroupID is the room's encrypted group, base64url, shown to its members (B68.40); nil while it has none, when
+	// a post answers ROOM_MESSAGES_LATER.
+	ChatGroupID *string `json:"chat_group_id,omitempty"`
 }
 
 // Draft is POST /v1/workspaces/{ws}/rooms.
@@ -464,6 +468,14 @@ func (s *Store) get(ctx context.Context, viewer string, admin bool, roomID strin
 		d.UnderReview = r.Visibility == Public && r.Status == Open && reporters >= s.reportsHide()
 		if isMember {
 			d.Me = &me
+			var group []byte
+			if err := tx.QueryRow(ctx, `SELECT chat_group_id FROM rooms WHERE id = $1`, roomID).Scan(&group); err != nil {
+				return err
+			}
+			if group != nil {
+				g := base64.RawURLEncoding.EncodeToString(group)
+				d.ChatGroupID = &g
+			}
 		}
 		if err := tx.QueryRow(ctx, `SELECT version, split_rule, remix_share_bps, default_price_usd_micros, spend_policy, created_at
 			FROM room_terms WHERE room_id = $1 AND version = $2`, roomID, r.TermsVersion).Scan(&d.Terms.Version, &d.Terms.SplitRule,
@@ -742,6 +754,9 @@ func (s *Store) ChangeMember(ctx context.Context, actor, roomID, target string, 
 			roomID, target, role, maySpend); err != nil {
 			return err
 		}
+		if err := syncChatRoles(ctx, tx, roomID); err != nil {
+			return err
+		}
 		if err := touch(ctx, tx, roomID); err != nil {
 			return err
 		}
@@ -819,6 +834,19 @@ func (s *Store) moderateMember(ctx context.Context, actor, roomID, target string
 		err = fmt.Errorf("rooms: member: %w", err)
 	}
 	return out, err
+}
+
+// syncChatRoles makes the roles in roomID's encrypted group follow the room's (B68.40): its owner's and editors' people
+// are admins, everyone else a member.
+func syncChatRoles(ctx context.Context, tx pgx.Tx, roomID string) error {
+	_, err := tx.Exec(ctx, `UPDATE chat_group_roles g SET role = CASE WHEN EXISTS (SELECT 1 FROM room_members m
+			WHERE m.room_id = r.id AND m.user_id = g.user_id AND m.removed_at IS NULL AND m.role IN ('owner', 'editor'))
+			THEN 'admin' ELSE 'member' END, granted_by = NULL, granted_at = now()
+		FROM rooms r WHERE r.id = $1 AND g.group_id = r.chat_group_id AND g.user_id NOT LIKE 'agent:%'
+		  AND g.role <> CASE WHEN EXISTS (SELECT 1 FROM room_members m
+			WHERE m.room_id = r.id AND m.user_id = g.user_id AND m.removed_at IS NULL AND m.role IN ('owner', 'editor'))
+			THEN 'admin' ELSE 'member' END`, roomID)
+	return err
 }
 
 // AddAgent brings one of ws's agents into the room, as ws's: ws must be a member that is not a viewer, and the agent
