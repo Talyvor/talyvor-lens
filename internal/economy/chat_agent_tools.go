@@ -17,11 +17,13 @@ import (
 // its own thread (B68.3), each call made as that key, so its rules, limits, balance and pace judge it exactly as they
 // judge a call the agent makes itself. Which tools a turn is offered is decided here, from who asked, never by the model:
 //
-//   - Asked by its owner (a line Lens marks from_owner): every tool of its key that reads or changes only its own
-//     things, and the tools that move money only by asking its owner to sign (chatAgentAskTools). A step that moves
-//     money is checked by ChatAgentMoneyInstruction on its owner's message first, and then waits for its owner's
-//     signed approval, unchanged: the agent says in the chat what it asked its owner to approve, and nothing moves
-//     until its owner signs. A tool that pays at once is never offered in a chat.
+//   - Asked by its owner (a line Lens marks from_owner): the member tools, and the tools that move money only by
+//     asking its owner to sign a fresh approval that shows the payee and the amount (chatAgentAskTools). A step that
+//     moves money is checked by ChatAgentMoneyInstruction on its owner's message first, and then waits for its
+//     owner's signed approval, unchanged: the agent says in the chat what it asked its owner to approve, and nothing
+//     moves until its owner signs. A tool that pays at once, or that a permission signed earlier pays (prepare_*), is
+//     never offered in a chat, nor one that reads its owner's own things: the reply goes to everyone in the chat, and
+//     the chat's other lines are in the turn too, so a member's line can never steer a payment or a private read.
 //   - Asked by anyone else: only the tools that read or answer and show nothing of its owner's (chatAgentMemberTools).
 //     When such a turn asks to pay, spend, change its rules or act for its owner, the agent posts one plain line
 //     (ChatAgentOwnerOnlyLine) written here, and does nothing else.
@@ -82,32 +84,21 @@ var chatAgentMemberTools = map[string]bool{
 	"service_search":    true,
 }
 
-// chatAgentAskTools are the tools that move money only by asking the agent's owner to sign, offered to a turn its
-// owner asked: each files a request its owner approves with a passkey, or pays at once only what a permission its
-// owner signed covers. Every other tool that moves money or sends something to someone is never offered in a chat.
+// chatAgentAskTools are the tools offered to a turn its owner asked, beside the member tools, that move money only by
+// asking its owner: agent_request_approval files the exact payment for its owner to approve with a passkey (and
+// refuses one its rules would not ask about), agent_request_limit asks its owner for a higher daily limit. Each pays
+// or changes nothing until its owner signs. Every other tool that moves money, changes something or sends something to
+// someone is never offered in a chat.
 var chatAgentAskTools = map[string]bool{
-	"agent_request_approval":      true,
-	"agent_request_limit":         true,
-	"prepare_payment":             true,
-	"prepare_batch":               true,
-	"prepare_transfer_to_contact": true,
-	"prepare_bills_payment":       true,
-	"prepare_recurring_payments":  true,
-	"instant_transfer_send":       true,
-	"plan_request_approval":       true,
-	"cancel_request":              true,
+	"agent_request_approval": true,
+	"agent_request_limit":    true,
 }
 
-// chatAgentOffered is what of tools a turn is offered: by its owner, everything that reads or writes and the asking
-// tools; by anyone else, the member tools.
+// chatAgentOffered is what of tools a turn is offered: the member tools that read, and by its owner the asking tools.
 func chatAgentOffered(tools []ChatAgentTool, byOwner bool) []ChatAgentTool {
 	var out []ChatAgentTool
 	for _, t := range tools {
-		ok := chatAgentMemberTools[t.Name] && t.Kind == ToolReads
-		if byOwner {
-			ok = t.Kind == ToolReads || t.Kind == ToolWrites || chatAgentAskTools[t.Name]
-		}
-		if ok {
+		if (chatAgentMemberTools[t.Name] && t.Kind == ToolReads) || (byOwner && chatAgentAskTools[t.Name]) {
 			out = append(out, t)
 		}
 	}
@@ -242,13 +233,13 @@ func (s *DualTokenStore) chatAgentToolTurn(ctx context.Context, ask PromptAsker,
 					return turn, line, err
 				}
 				step.Result, step.Error = "This tool is not yours to use in this chat.", true
-				if byOwner && kinds[a.Tool] == ToolMoves {
+				if byOwner && kinds[a.Tool] != "" && kinds[a.Tool] != ToolReads {
 					step.Result = "In a chat, money moves only by asking your owner to approve it: use a tool that asks them."
 				}
 				steps = append(steps, step)
 				continue
 			}
-			if kinds[a.Tool] == ToolMoves {
+			if kinds[a.Tool] != ToolReads {
 				if err := s.ChatAgentMoneyInstruction(ctx, workspaceID, agentID, groupID, ownerSeq); err != nil {
 					if !errors.Is(err, ErrChatAgentNotOwner) && !errors.Is(err, ErrChatNotMember) && !errors.Is(err, ErrChatDeliveryInvalid) {
 						return turn, "", err

@@ -254,8 +254,15 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 	if reply != "I asked Ada to approve paying Ana 20. Nothing is paid until she signs." {
 		t.Fatalf("Nova said %q; want what it asked Ada to approve", reply)
 	}
-	if strings.Contains(prompts[0], `"name":"agent_pay"`) || !strings.Contains(prompts[0], `"name":"agent_request_approval"`) {
-		t.Fatalf("Ada's turn = %q; want agent_request_approval offered and agent_pay not", prompts[0])
+	if !strings.Contains(prompts[0], `"name":"agent_request_approval"`) || !strings.Contains(prompts[0], `"name":"agent_balance"`) {
+		t.Fatalf("Ada's turn = %q; want agent_request_approval and agent_balance offered", prompts[0])
+	}
+	// Bob's line is in Ada's turn too, so nothing that pays at once, that a signed permission pays, or that reads Ada's own
+	// things is there for it to steer.
+	for _, never := range []string{`"name":"agent_pay"`, `"name":"wallet_send"`, `"name":"prepare_payment"`, `"name":"read_owner_messages"`, `"name":"travellers_list"`, `"name":"cancel_request"`} {
+		if strings.Contains(prompts[0], never) {
+			t.Fatalf("Ada's turn was offered %s: %q", never, prompts[0])
+		}
 	}
 	if !strings.Contains(prompts[1], `{"tool":"agent_pay"`) || !strings.Contains(prompts[1], "money moves only by asking your owner") {
 		t.Fatalf("Ada's turn after agent_pay read %q; want it refused in the chat", prompts[1])
