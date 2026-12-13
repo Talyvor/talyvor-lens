@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -368,7 +369,11 @@ func (s *DualTokenStore) FetchChatAgentMessages(ctx context.Context, workspaceID
 	if err != nil {
 		return ChatAgentPage{}, err
 	}
-	page, err := s.FetchChatMessages(ctx, chatAgentPerson+agentID, device, groupID, after, limit)
+	var page ChatMessagePage
+	err = s.asChatAgentDevice(ctx, workspaceID, agentID, device, func(ctx context.Context) error {
+		page, err = s.FetchChatMessages(ctx, chatAgentPerson+agentID, device, groupID, after, limit)
+		return err
+	})
 	if err != nil {
 		return ChatAgentPage{}, err
 	}
@@ -406,7 +411,12 @@ func (s *DualTokenStore) FetchChatAgentWelcomes(ctx context.Context, workspaceID
 	if err != nil {
 		return nil, err
 	}
-	return s.FetchChatWelcomes(ctx, chatAgentPerson+agentID, device, after)
+	var out []ChatWelcome
+	err = s.asChatAgentDevice(ctx, workspaceID, agentID, device, func(ctx context.Context) error {
+		out, err = s.FetchChatWelcomes(ctx, chatAgentPerson+agentID, device, after)
+		return err
+	})
+	return out, err
 }
 
 // PostChatAgentMessage stores message, an MLSMessage the agent service made for agentID in groupID, a chat it is a live
@@ -416,7 +426,64 @@ func (s *DualTokenStore) PostChatAgentMessage(ctx context.Context, workspaceID, 
 	if err != nil {
 		return ChatPosted{}, err
 	}
-	return s.PostChatMessage(ctx, chatAgentPerson+agentID, device, groupID, message, nil, nil)
+	var out ChatPosted
+	err = s.asChatAgentDevice(ctx, workspaceID, agentID, device, func(ctx context.Context) error {
+		out, err = s.PostChatMessage(ctx, chatAgentPerson+agentID, device, groupID, message, nil, nil)
+		return err
+	})
+	return out, err
+}
+
+// openChatAgentKey opens raw, a key of an agent's sealed under aad, into a copy the caller wipes.
+func (s *DualTokenStore) openChatAgentKey(raw, aad []byte) ([]byte, error) {
+	var sealed envelope.Sealed
+	if err := json.Unmarshal(raw, &sealed); err != nil {
+		return nil, fmt.Errorf("economy: chat agents: %w", err)
+	}
+	var out []byte
+	if err := s.chatAgentRing.Use(sealed, aad, func(pt []byte) error { out = append([]byte(nil), pt...); return nil }); err != nil {
+		return nil, fmt.Errorf("economy: chat agents: an agent's chat key cannot be opened: %w", err)
+	}
+	return out, nil
+}
+
+// asChatAgentDevice runs fn as agentID's device of workspaceID, proven as any device is (B50.73): it takes a challenge,
+// signs it with the agent's own signature key, opened from its seal and wiped straight after, and opens a session whose
+// token only fn's context carries. The session ends when fn returns, so its token answers nothing after the call.
+func (s *DualTokenStore) asChatAgentDevice(ctx context.Context, workspaceID, agentID, device string, fn func(context.Context) error) error {
+	if s.chatAgentRing == nil {
+		return ErrChatAgentNoCustody
+	}
+	var rawSig []byte
+	if err := s.pool.QueryRow(ctx, `SELECT signature_key_sealed FROM chat_agent_devices WHERE device_id = $1`, device).Scan(&rawSig); err != nil {
+		return fmt.Errorf("economy: chat agents: %w", err)
+	}
+	person := chatAgentPerson + agentID
+	challenge, err := s.ChatDeviceSessionChallenge(ctx, workspaceID, person, device)
+	if err != nil {
+		return err
+	}
+	sig, err := s.openChatAgentKey(rawSig, chatAgentSignatureAAD(workspaceID, device))
+	if err != nil {
+		return err
+	}
+	if len(sig) != ed25519.PrivateKeySize {
+		wipeBytes(sig)
+		return errors.New("economy: chat agents: the agent's signature key is not an Ed25519 key")
+	}
+	signature := ed25519.Sign(ed25519.PrivateKey(sig), ChatDeviceSessionMessage(challenge, device))
+	wipeBytes(sig)
+	session, err := s.OpenChatDeviceSession(ctx, workspaceID, person, device, challenge, signature)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sum := sha256.Sum256([]byte(session.Token))
+		if _, err := s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM chat_device_sessions WHERE token_hash = $1`, sum[:]); err != nil {
+			slog.Warn("chat agents: an agent device's session could not be ended; it lapses on its own", "err", err)
+		}
+	}()
+	return fn(WithChatDeviceToken(ctx, session.Token))
 }
 
 // ChatAgentKeyPackage is one key package's private halves.
@@ -463,17 +530,7 @@ func (s *DualTokenStore) OpenChatAgentKeys(ctx context.Context, workspaceID, age
 	if err := s.pool.QueryRow(ctx, `SELECT signature_key_sealed FROM chat_agent_devices WHERE device_id = $1`, device).Scan(&rawSig); err != nil {
 		return fmt.Errorf("economy: chat agents: %w", err)
 	}
-	open := func(raw, aad []byte) ([]byte, error) {
-		var sealed envelope.Sealed
-		if err := json.Unmarshal(raw, &sealed); err != nil {
-			return nil, fmt.Errorf("economy: chat agents: %w", err)
-		}
-		var out []byte
-		if err := s.chatAgentRing.Use(sealed, aad, func(pt []byte) error { out = append([]byte(nil), pt...); return nil }); err != nil {
-			return nil, fmt.Errorf("economy: chat agents: an agent's chat key cannot be opened: %w", err)
-		}
-		return out, nil
-	}
+	open := s.openChatAgentKey
 	sig, err := open(rawSig, chatAgentSignatureAAD(workspaceID, device))
 	if err != nil {
 		return err

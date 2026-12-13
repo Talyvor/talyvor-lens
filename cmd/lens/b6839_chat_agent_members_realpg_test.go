@@ -285,11 +285,11 @@ func TestB6839_TheAgentReadsOnlyItsChatsItsKeysAreNowhereANonOwnersMoneyInstruct
 		t.Errorf("the agent service's log line = %q; want the keys shown as sealed", c.logs.String())
 	}
 
-	bobSays, err := c.store.PostChatMessage(ctx, c.bob, c.bobDev.id, c.group, mlskeystest.Application(c.group, 3), nil, nil)
+	bobSays, err := c.store.PostChatMessage(economy.WithChatDeviceToken(ctx, c.tokens[c.bobDev.id]), c.bob, c.bobDev.id, c.group, mlskeystest.Application(c.group, 3), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	adaSays, err := c.store.PostChatMessage(ctx, c.ada, c.adaDev.id, c.group, mlskeystest.Application(c.group, 3), nil, nil)
+	adaSays, err := c.store.PostChatMessage(economy.WithChatDeviceToken(ctx, c.tokens[c.adaDev.id]), c.ada, c.adaDev.id, c.group, mlskeystest.Application(c.group, 3), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,5 +326,52 @@ func TestB6839_TheAgentReadsOnlyItsChatsItsKeysAreNowhereANonOwnersMoneyInstruct
 	code, bobs := c.ready(c.bob, c.bobDev, b6839Scout)
 	if code != http.StatusCreated || bobs.DeviceID == scout.DeviceID || bobs.Agent.Owner == nil || *bobs.Agent.Owner != c.bobID {
 		t.Fatalf("Bob makes Scout ready = %d %+v; want 201, a new device naming Bob", code, bobs)
+	}
+}
+
+// B68.39 after B50.73 — Scout's device proves itself as any device does, with its own key: the agent service reads its
+// Welcomes and posts for it, and the session it opened for each call has ended once the call returns. No person can
+// act as Scout's device, not even Ada, its owner: the person's routes don't serve it, and she can't open a session for
+// it. And the proof is real: when Scout's sealed key is not the one its device registered, the agent service is refused.
+func TestB6839_TheAgentsDeviceProvesItselfWithItsOwnKeyAndNoPersonCanBeIt(t *testing.T) {
+	c := newB6839Agents(t)
+	code, scout := c.ready(c.ada, c.adaDev, b6839Scout)
+	if code != http.StatusCreated {
+		t.Fatalf("Ada makes Scout ready to add = %d %+v; want 201", code, scout)
+	}
+	if code, out := c.commit(c.ada, c.adaDev, 2, 0, [][]byte{b6839Unb64(t, scout.KeyPackage)}, nil); code != http.StatusCreated {
+		t.Fatalf("Ada commits adding Scout = %d %v; want 201", code, out)
+	}
+	ctx := context.Background()
+	if ws, err := c.store.FetchChatAgentWelcomes(ctx, c.ws, b6839Scout, 0); err != nil || len(ws) != 1 {
+		t.Fatalf("Scout's Welcomes = %d, %v; want the one that adds it", len(ws), err)
+	}
+	if _, err := c.store.PostChatAgentMessage(ctx, c.ws, b6839Scout, c.group, mlskeystest.Application(c.group, 3)); err != nil {
+		t.Fatalf("Scout posts to the chat: %v; want it stored", err)
+	}
+	var live int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM chat_device_sessions WHERE device_id = $1 AND expires_at > now()`, scout.DeviceID).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("Scout's device sessions left open = %d, %v; want none once its calls return", live, err)
+	}
+
+	if code, out := c.call(c.ada, http.MethodGet, "/v1/chat/devices/"+scout.DeviceID+"/welcomes", ""); code == http.StatusOK {
+		t.Fatalf("Ada reads Scout's Welcomes through her own session = %d %v; want refused", code, out)
+	}
+	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/devices/"+scout.DeviceID+"/session/challenge", ""); code == http.StatusOK {
+		t.Fatalf("Ada asks to open a session for Scout's device = %d %v; want refused", code, out)
+	}
+
+	other, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.pool.Exec(ctx, `UPDATE chat_devices SET signature_key = $2 WHERE id = $1`, scout.DeviceID, []byte(other)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.FetchChatAgentWelcomes(ctx, c.ws, b6839Scout, 0); err == nil {
+		t.Fatal("Scout's Welcomes, its sealed key not the one its device registered: served; want refused")
+	}
+	if _, err := c.store.PostChatAgentMessage(ctx, c.ws, b6839Scout, c.group, mlskeystest.Application(c.group, 3)); err == nil {
+		t.Fatal("Scout posts, its sealed key not the one its device registered: stored; want refused")
 	}
 }
