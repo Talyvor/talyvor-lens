@@ -61,3 +61,8 @@ CREATE TABLE IF NOT EXISTS sign_in_access_tokens (
     expires_at     TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sign_in_access_tokens_person ON sign_in_access_tokens (user_id, site_id);
+
+-- A site is told "checked adult" only when the identity check confirmed a date of birth 18 years or more before it:
+-- the check keeps that yes or no, never the date. A check made before this column existed is NULL: not a checked adult
+-- until checked again.
+ALTER TABLE workspace_verifications ADD COLUMN IF NOT EXISTS adult BOOLEAN;

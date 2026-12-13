@@ -112,7 +112,7 @@ type SignInAsk struct {
 	Status    string    `json:"status"` // waiting, approved, refused or expired
 	Gets      struct {
 		Name         string `json:"name"`          // the name the person shows; "" while they have none
-		CheckedAdult bool   `json:"checked_adult"` // whether their identity check stands
+		CheckedAdult bool   `json:"checked_adult"` // whether their identity check confirmed them 18 or over
 	} `json:"gets"`
 }
 
@@ -395,8 +395,9 @@ func (s *DualTokenStore) SignInRequestFor(ctx context.Context, userID, requestID
 	if err != nil && !errors.Is(err, ErrChatProfileNeeded) {
 		return SignInAsk{}, err
 	}
-	a.Gets.Name, a.Gets.CheckedAdult = p.Name, p.IdentityChecked
-	return a, nil
+	a.Gets.Name = p.Name
+	a.Gets.CheckedAdult, err = signInCheckedAdult(ctx, s.pool, userID)
+	return a, err
 }
 
 // ApproveSignIn signs userID, signed in to workspaceID, in to the site of request requestID, approved by approval: a
@@ -455,7 +456,7 @@ func (s *DualTokenStore) ApproveSignIn(ctx context.Context, workspaceID, userID,
 		return fmt.Errorf("economy: sign-in: %w", err)
 	}
 	if err := appendAudit(ctx, tx, workspaceID, requestID, "sign_in_approved", map[string]any{"site": siteID, "approved_by_device": approval.DeviceID,
-		"gave_name": p.Name != "", "checked_adult": p.IdentityChecked}); err != nil {
+		"gave_name": p.Name != ""}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -531,7 +532,25 @@ func (s *DualTokenStore) signInPerson(ctx context.Context, salt []byte, userID s
 	if err != nil {
 		return SignInGrant{}, err
 	}
-	return SignInGrant{Subject: signInSubject(salt, userID), Name: p.Name, CheckedAdult: p.IdentityChecked}, nil
+	adult, err := signInCheckedAdult(ctx, s.pool, userID)
+	return SignInGrant{Subject: signInSubject(salt, userID), Name: p.Name, CheckedAdult: adult}, err
+}
+
+// signInCheckedAdult reports whether userID's identity check stands, as chatIdentityChecked reads it, and confirmed a
+// date of birth 18 years or more before it. A passed check alone says nothing of age.
+func signInCheckedAdult(ctx context.Context, q pgxDB, userID string) (bool, error) {
+	var adult bool
+	err := q.QueryRow(ctx, `SELECT COALESCE(v.adult, false) FROM workspace_verifications v
+		WHERE v.workspace_id = $1 AND v.level = 2 AND v.subject = 'person' AND v.status = 'completed' AND v.verified_name <> ''
+		  AND v.id = (SELECT max(w.id) FROM workspace_verifications w WHERE w.workspace_id = v.workspace_id AND w.evidence_ref = v.evidence_ref)
+		ORDER BY v.id DESC LIMIT 1`, userID).Scan(&adult)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("economy: sign-in: a checked adult: %w", err)
+	}
+	return adult, nil
 }
 
 // RedeemSignInCode swaps code, once, for what clientID learns of the person: only by the site the code was for, sent

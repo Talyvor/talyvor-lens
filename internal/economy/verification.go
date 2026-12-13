@@ -175,6 +175,9 @@ type VerificationCheck struct {
 	// identity check confirms: a lockdown's lift goes only to that session, for a re-check matching the earlier one.
 	RequestedSession  string `json:"-"`
 	DateOfBirthDigest string `json:"-"`
+	// Adult is whether the date of birth an identity check confirms was 18 years or more before the check (B68.58):
+	// a yes or no, never the date. Nil for a check of another level, or one made before it was kept.
+	Adult *bool `json:"-"`
 	// ProviderStatus is the provider's own word for where the check stands (Persona's inquiry status), kept for
 	// support only: Detail says it in plain words (B65.1).
 	ProviderStatus string `json:"-"`
@@ -337,6 +340,9 @@ func (s *DualTokenStore) StartVerification(ctx context.Context, verifiers partne
 	}
 	if in.Level == LevelIdentity {
 		c.DateOfBirthDigest = dateOfBirthDigest(workspaceID, in.DateOfBirth)
+		dob, _ := time.Parse(time.DateOnly, in.DateOfBirth) // checked by the request's own validation
+		adult := !dob.AddDate(18, 0, 0).After(time.Now())
+		c.Adult = &adult
 	}
 	if err := recordVerificationCheck(ctx, s.pool, workspaceID, &c); err != nil {
 		return VerificationCheck{}, err
@@ -372,10 +378,10 @@ func identityNamed(checks []VerificationCheck, names []string) (person string, n
 func recordVerificationCheck(ctx context.Context, q pgxDB, workspaceID string, c *VerificationCheck) error {
 	c.Test = testOnly(c.Method)
 	if err := q.QueryRow(ctx, `INSERT INTO workspace_verifications (workspace_id, level, subject, method, status, evidence_ref,
-		verified_name, country, company_number, detail, requested_by, requested_session, date_of_birth_digest, provider_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		verified_name, country, company_number, detail, requested_by, requested_session, date_of_birth_digest, provider_status, adult)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING created_at`, workspaceID, int(c.Level), c.Subject, c.Method, c.Status, c.EvidenceRef, c.VerifiedName, c.Country,
-		c.CompanyNumber, c.Detail, c.RequestedBy, c.RequestedSession, c.DateOfBirthDigest, c.ProviderStatus).Scan(&c.CheckedAt); err != nil {
+		c.CompanyNumber, c.Detail, c.RequestedBy, c.RequestedSession, c.DateOfBirthDigest, c.ProviderStatus, c.Adult).Scan(&c.CheckedAt); err != nil {
 		return fmt.Errorf("economy: record verification: %w", err)
 	}
 	return nil
@@ -436,7 +442,7 @@ func (s *DualTokenStore) VerificationReturning(ctx context.Context, verifiers pa
 // first.
 func readVerificationChecks(ctx context.Context, q pgxDB, workspaceID string) ([]VerificationCheck, error) {
 	rows, err := q.Query(ctx, `SELECT level, subject, method, status, evidence_ref, verified_name, country, company_number, detail,
-		requested_by, requested_session, date_of_birth_digest, provider_status, started_at, created_at FROM (
+		requested_by, requested_session, date_of_birth_digest, provider_status, adult, started_at, created_at FROM (
 			SELECT DISTINCT ON (evidence_ref) *, min(created_at) OVER (PARTITION BY evidence_ref) AS started_at
 			FROM workspace_verifications WHERE workspace_id = $1 ORDER BY evidence_ref, id DESC) latest
 		ORDER BY started_at DESC, evidence_ref`, workspaceID)
@@ -447,7 +453,7 @@ func readVerificationChecks(ctx context.Context, q pgxDB, workspaceID string) ([
 		var c VerificationCheck
 		var level int16
 		err := row.Scan(&level, &c.Subject, &c.Method, &c.Status, &c.EvidenceRef, &c.VerifiedName, &c.Country, &c.CompanyNumber,
-			&c.Detail, &c.RequestedBy, &c.RequestedSession, &c.DateOfBirthDigest, &c.ProviderStatus, &c.StartedAt, &c.CheckedAt)
+			&c.Detail, &c.RequestedBy, &c.RequestedSession, &c.DateOfBirthDigest, &c.ProviderStatus, &c.Adult, &c.StartedAt, &c.CheckedAt)
 		c.Level, c.Test = VerificationLevel(level), testOnly(c.Method)
 		if words, status := partners.PersonaDetail(c.Detail); status != "" { // recorded in Persona's words before B65.1
 			c.Detail = words

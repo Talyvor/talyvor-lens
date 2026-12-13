@@ -247,8 +247,8 @@ func mountSignInPublicRoutes(r chi.Router, bank signInBank, keys signInKeys, pub
 			return
 		}
 		slog.Info("sign in with talyvor: asked", "site", q.Get("client_id"))
-		// The wait token rides in the fragment: the browser's page reads it, and no server log ever does.
-		http.Redirect(w, req, signInPageBase+"?request="+url.QueryEscape(id)+"#wait="+url.QueryEscape(wait), http.StatusFound)
+		// Both ride in the fragment: the browser's page reads them, and no server log ever does.
+		http.Redirect(w, req, signInPageBase+"#request="+url.QueryEscape(id)+"&wait="+url.QueryEscape(wait), http.StatusFound)
 	})
 
 	r.Post("/signin/requests/{requestID}/wait", func(w http.ResponseWriter, req *http.Request) {

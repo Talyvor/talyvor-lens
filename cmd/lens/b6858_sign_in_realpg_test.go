@@ -43,6 +43,11 @@ func newB6858SignIn(t *testing.T, ws string) *b6858SignIn {
 	if _, err := c.pool.Exec(context.Background(), `INSERT INTO workspaces (id, name, cache_prefix, account_type) VALUES ($1, 'Paperly Ltd', $1, 'business')`, c.biz); err != nil {
 		t.Fatal(err)
 	}
+	// Ada's identity check confirmed a date of birth 18 years or more before it (StartVerification keeps that yes or no).
+	if _, err := c.pool.Exec(context.Background(), `INSERT INTO workspace_verifications (workspace_id, level, subject, method, status,
+		evidence_ref, verified_name, adult) VALUES ($1, 2, 'person', 'test', 'completed', $2, 'Ada Lovelace', true)`, c.ada, "ev-"+c.ada); err != nil {
+		t.Fatal(err)
+	}
 	c.adaPhone = newB6821Device(c.ada)
 	c.firstDevice(c.ada, c.adaPhone)
 	return c
@@ -87,12 +92,12 @@ func (c *b6858SignIn) authorize(site, redirect string) b6858Flow {
 	q := url.Values{"response_type": {"code"}, "client_id": {site}, "redirect_uri": {redirect}, "scope": {"openid profile"},
 		"state": {"st-1"}, "nonce": {"n-1"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
 	code, loc, out := c.public(http.MethodGet, "/signin/authorize?"+q.Encode(), "", "")
-	page, frag, _ := strings.Cut(loc, "#wait=")
-	if code != http.StatusFound || !strings.HasPrefix(page, signInPageBase+"?request=sir_") || frag == "" {
-		c.t.Fatalf("authorize = %d %q %v", code, loc, out)
+	page, frag, _ := strings.Cut(loc, "#")
+	params, _ := url.ParseQuery(frag)
+	f.request, f.wait = params.Get("request"), params.Get("wait")
+	if code != http.StatusFound || page != signInPageBase || !strings.HasPrefix(f.request, "sir_") || f.wait == "" {
+		c.t.Fatalf("authorize = %d %q %v, want the page with the request and the wait token in its fragment", code, loc, out)
 	}
-	f.request, _ = url.QueryUnescape(strings.TrimPrefix(page, signInPageBase+"?request="))
-	f.wait, _ = url.QueryUnescape(frag)
 	return f
 }
 
