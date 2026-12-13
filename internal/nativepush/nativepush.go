@@ -399,3 +399,89 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 	}
 	return nil
 }
+
+// B68.49 — A RING THAT CARRIES NOTHING. A call rings each callee device once: on an iPhone through Apple's VoIP push
+// (PushKit's own token, the app's topic with ".voip"), on an Android phone as a high-priority data message, so the
+// phone wakes and shows the call itself. The push carries "call" and the call's id and nothing else: never who calls,
+// never the chat. It is good for as long as a call rings.
+
+// ringTTL is how long a ring waits to be delivered: as long as a call rings (internal/calls.JoinWindow).
+const ringTTL = 60 * time.Second
+
+// RingPayload is the whole of a ring.
+func RingPayload(callID string) map[string]string {
+	return map[string]string{"type": "call", "call_id": callID}
+}
+
+// Ring rings token on platform's service for callID: "ios" is a PushKit VoIP token, "android" an FCM token.
+func (s Senders) Ring(ctx context.Context, platform, token, callID string) error {
+	switch {
+	case platform == "ios" && s.APNs != nil:
+		return s.APNs.Ring(ctx, token, callID)
+	case platform == "android" && s.FCM != nil:
+		return s.FCM.Ring(ctx, token, callID)
+	}
+	return nil
+}
+
+// Ring sends a VoIP push for callID to a PushKit token. ErrGone means the token should be forgotten.
+func (a *APNs) Ring(ctx context.Context, token, callID string) error {
+	if !ValidToken("ios", token) {
+		return errors.New("nativepush: not an APNs VoIP token")
+	}
+	bearer, err := a.providerToken()
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(RingPayload(callID))
+	h := http.Header{}
+	h.Set("Authorization", "bearer "+bearer)
+	h.Set("apns-topic", a.topic+".voip")
+	h.Set("apns-push-type", "voip")
+	h.Set("apns-priority", "10")
+	h.Set("apns-expiration", fmt.Sprint(time.Now().Add(ringTTL).Unix()))
+	h.Set("Content-Type", "application/json")
+	status, out, err := post(ctx, a.Client, a.Host+"/3/device/"+token, h, body)
+	if err != nil {
+		return fmt.Errorf("nativepush: APNs: %w", err)
+	}
+	var reply struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(out, &reply)
+	switch {
+	case status == http.StatusGone || status == http.StatusBadRequest && (reply.Reason == "BadDeviceToken" || reply.Reason == "DeviceTokenNotForTopic"):
+		return ErrGone
+	case status != http.StatusOK:
+		return fmt.Errorf("nativepush: APNs answered %d %s", status, reply.Reason)
+	}
+	return nil
+}
+
+// Ring sends callID to an FCM token as a high-priority message with data alone, so nothing shows until the app does.
+// ErrGone means the token should be forgotten.
+func (f *FCM) Ring(ctx context.Context, token, callID string) error {
+	if !ValidToken("android", token) {
+		return errors.New("nativepush: not an FCM registration token")
+	}
+	access, err := f.accessToken(ctx)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"message": map[string]any{"token": token, "data": RingPayload(callID),
+		"android": map[string]string{"priority": "HIGH", "ttl": fmt.Sprintf("%ds", int(ringTTL.Seconds()))}}})
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+access)
+	h.Set("Content-Type", "application/json")
+	status, out, err := post(ctx, f.Client, f.Host+"/v1/projects/"+url.PathEscape(f.projectID)+"/messages:send", h, body)
+	if err != nil {
+		return fmt.Errorf("nativepush: FCM: %w", err)
+	}
+	switch {
+	case status == http.StatusNotFound || bytes.Contains(out, []byte(`"UNREGISTERED"`)):
+		return ErrGone
+	case status != http.StatusOK:
+		return fmt.Errorf("nativepush: FCM answered %d", status)
+	}
+	return nil
+}

@@ -3160,6 +3160,7 @@ func run() error {
 	}
 	if native.APNs != nil || native.FCM != nil {
 		dualToken.SetNativePush(native)
+		dualToken.SetCallRinger(native) // B68.49: a call rings through Apple's VoIP push and Android's high-priority push
 	}
 	// B19.11: an agent's verified badge follows its owner's workspace's verification (the U6 predicate).
 	dualToken.SetOwnerVerifier(earnverify.New(cfg.EarnRequireLivePurchase))
@@ -3374,6 +3375,11 @@ func run() error {
 	mountPhoneSignInRoutes(limited, cfg.ProvisionSecret, phoneDoor)
 	// B61.107 — and a forgotten passcode is set again with the number's code and one of the person's keys.
 	mountPasscodeReplaceRoute(limited, cfg.ProvisionSecret, phoneDoor)
+	// B68.77 — a test workspace's Slack, Teams or Discord posts, kept instead of sent: read with the synthetic key, only
+	// while webhooks can be kept.
+	if approvalChat != nil {
+		mountSyntheticApprovalChatRoute(limited, cfg.SyntheticKey, syntheticDeps{audit: pool, chatPosts: approvalChat})
+	}
 	// B61.30 — the number moves whose person's email addresses the BFF is to tell.
 	mountNumberMoveNoticeRoute(limited, cfg.ProvisionSecret, phoneDoor)
 	// B61.104 — and a person with a session changes their own number, with the new number's code and their passcode.
@@ -5256,7 +5262,7 @@ func run() error {
 		mountChatMediaRoutes(authed, dualToken)                                         // B68.24: the encrypted media store for encrypted chats
 		mountChatBackupRoutes(authed, dualToken)                                        // B68.25: the encrypted key backup store for encrypted chats
 		mountChatPushRoutes(authed, dualToken)                                          // B68.26: a push for a new chat message, with no content
-		mountChatCallRoutes(authed, callServer)                                         // B68.48: whether calls are on
+		mountChatCallRoutes(authed, callServer, dualToken)                              // B68.48, B68.49: calls, for a chat's member devices
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
