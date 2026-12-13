@@ -2284,6 +2284,8 @@ func run() error {
 		dualToken.SetApprovalChat(approvalChat)
 		// B28.472 — wallet webhooks' signing secrets are sealed under the same KEK.
 		dualToken.SetWalletWebhookKeyring(cfg.ProviderSecretKeyring)
+		// B68.39 — an agent's own chat keys, for the encrypted chats its owner adds it to, sealed under the same KEK.
+		dualToken.SetChatAgentKeyring(cfg.ProviderSecretKeyring)
 		// B56.18 — a workspace's single sign-on connection, its client secret sealed under the same KEK.
 		ssoStore = sso.New(pool, cfg.ProviderSecretKeyring)
 	}
