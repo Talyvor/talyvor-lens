@@ -81,7 +81,7 @@ func (d *b6821Device) key() []byte { return d.priv.Public().(ed25519.PublicKey) 
 func (d *b6821Device) packages(n int, lastResort bool) string {
 	var ps []string
 	for range n {
-		ps = append(ps, `"`+b6821b64(mlskeystest.KeyPackage(d.priv, d.cred, lastResort, time.Now().Add(90*24*time.Hour)))+`"`)
+		ps = append(ps, `"`+b6821b64(mlskeystest.KeyPackageMessage(d.priv, d.cred, lastResort, time.Now().Add(90*24*time.Hour)))+`"`)
 	}
 	return `{"key_packages":[` + strings.Join(ps, ",") + `]}`
 }
