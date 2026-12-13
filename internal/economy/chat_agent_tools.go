@@ -258,7 +258,7 @@ func (s *DualTokenStore) chatAgentToolTurn(ctx context.Context, ask PromptAsker,
 			}
 			step.Result, step.Error = result, isErr
 			steps = append(steps, step)
-			slog.Info("chat agents: a turn called a tool", "tool", a.Tool, "error", isErr)
+			slog.Info("chat agents: a turn called a tool", "calls", len(steps))
 			continue
 		}
 

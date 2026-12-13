@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
@@ -18,11 +17,11 @@ import (
 // checked, paced, judged by its rules and logged in agent_tool_calls as one it made itself. Which of them a chat turn
 // may use is economy's to decide (chat_agent_tools.go).
 
-// asAgentKey is ctx carrying scopedKeyID of workspaceID's identity, as AuthMiddleware stamps a workspace key's.
+// asAgentKey is ctx carrying scopedKeyID of workspaceID's identity, as AuthMiddleware stamps a workspace key's. The
+// tools read only the AuthContext (auth.WorkspaceIdentity reads it first), so no APIKey rides along.
 func asAgentKey(ctx context.Context, workspaceID, scopedKeyID string) context.Context {
-	actx := &auth.AuthContext{WorkspaceID: workspaceID, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: scopedKeyID, Scopes: []string{auth.ScopeProxy}}
-	return auth.WithAPIKey(auth.WithAuthContext(ctx, actx),
-		&auth.APIKey{ID: "global", WorkspaceID: workspaceID, Name: actx.AuthMethod, Active: true, CreatedAt: time.Now().UTC()})
+	return auth.WithAuthContext(ctx, &auth.AuthContext{WorkspaceID: workspaceID, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: scopedKeyID,
+		Scopes: []string{auth.ScopeProxy}})
 }
 
 // AgentChatTools lists the tools scopedKeyID of workspaceID has, each with its annotation's kind.
