@@ -213,11 +213,19 @@ func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agent
 		return ServiceBooking{}, fmt.Errorf("economy: service booking: %w", err)
 	}
 	if travellers != nil && !slices.Equal(travellers, b.travellerIDs) {
-		// Who it is for changes only while nothing is held for it.
-		if _, err := s.pool.Exec(ctx, `UPDATE service_bookings SET traveller_ids = $2, updated_at = now() WHERE id = $1 AND status IN ($3, $4, $5)`,
-			b.ID, travellers, BookingAsked, BookingAwaitingApproval, BookingFailed); err != nil {
+		// Who it is for changes only before the rules judge it, or after a try that failed (judged again): never while
+		// the owner is asked to approve it, nor once the money is held, so an approval covers the travellers it was
+		// asked for.
+		tag, err := s.pool.Exec(ctx, `UPDATE service_bookings SET traveller_ids = $2, updated_at = now() WHERE id = $1 AND status IN ($3, $4)`,
+			b.ID, travellers, BookingAsked, BookingFailed)
+		if err != nil {
 			return ServiceBooking{}, fmt.Errorf("economy: service booking: %w", err)
 		}
+		if tag.RowsAffected() == 0 {
+			return b, fmt.Errorf("%w: this booking is %s for the travellers it was first asked for; ask again with the same travellers",
+				ErrServiceBooking, b.Status)
+		}
+		b.travellerIDs = travellers
 	}
 	switch b.Status {
 	case BookingBooked:

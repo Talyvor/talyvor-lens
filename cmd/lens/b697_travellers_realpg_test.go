@@ -246,6 +246,18 @@ func TestB697_TravellerDetailsLockedAndSentOnlyAtBooking(t *testing.T) {
 	}
 	holdsNone("the bookings' rows", row)
 
+	// While the owner is asked to approve a booking, who it is for is locked: the approval covers those travellers.
+	if _, err := pool.Exec(ctx, `UPDATE service_bookings SET status = 'awaiting_approval' WHERE id = $1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BookPlanItemFor(ctx, ws, juno.ID, plan2, item2, []string{}); !errors.Is(err, economy.ErrServiceBooking) {
+		t.Fatalf("changing the travellers of a booking awaiting approval = %v, want refused", err)
+	}
+	var still []string
+	if err := pool.QueryRow(ctx, `SELECT traveller_ids FROM service_bookings WHERE id = $1`, b.ID).Scan(&still); err != nil || len(still) != 1 || still[0] != kept.ID {
+		t.Fatalf("the travellers of the booking awaiting approval = %v (%v), want Juno's unchanged", still, err)
+	}
+
 	// Who received them: the service, the plan, the first name, when; only the owner reads it.
 	code, body = call(owner, http.MethodGet, "/v1/workspaces/"+ws+"/traveller-sends", "")
 	var sends struct {
