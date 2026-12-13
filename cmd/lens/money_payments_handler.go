@@ -78,6 +78,17 @@ func moneyCaller(w http.ResponseWriter, req *http.Request, agentOf func(context.
 	return ws, agentID, true
 }
 
+// withChatUser carries to req the person its session names when they are signing in to their own account, as the chat
+// routes name them (chatPerson), so a money call may read their chat contacts (B68.78). A role session, a key and
+// another account's session carry no one.
+func withChatUser(req *http.Request) *http.Request {
+	actx := auth.GetAuthContext(req.Context())
+	if actx == nil || actx.AuthMethod != auth.MethodJWT || actx.Role != "" || actx.UserID == "" || actx.UserID != actx.WorkspaceID {
+		return req
+	}
+	return req.WithContext(economy.WithChatUser(req.Context(), actx.UserID))
+}
+
 func mountMoneyPaymentRoutes(r chi.Router, bank moneyPaymentBank) {
 	r = r.With(moneyBody) // B50.65: a money route's body is small
 	caller := func(w http.ResponseWriter, req *http.Request, roles ...string) (ws, agentID string, ok bool) {

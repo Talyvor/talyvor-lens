@@ -39,6 +39,9 @@ type MoneyStatementLine struct {
 	BalanceAfterMinor int64     `json:"balance_after_minor"`
 	// Task is what the paying agent said the payment is for (B62.2), on money out only; shown after TaskSays.
 	Task string `json:"task,omitempty"`
+	// CounterpartyPerson is, on a payment to or from a person (B61.32), the other person's chat id (cp_…, B68.23) while
+	// they are the account's contact and neither has blocked the other, so the apps tie it to their chat (B68.78).
+	CounterpartyPerson string `json:"counterparty_person,omitempty"`
 }
 
 // MoneyStatement is one currency account over [From, To): Opening + In − Out = Closing, in its currency's minor units.
@@ -112,5 +115,64 @@ func (s *DualTokenStore) AccountStatement(ctx context.Context, workspaceID, agen
 	if err := rows.Err(); err != nil {
 		return MoneyStatement{}, fmt.Errorf("economy: account statement lines: %w", err)
 	}
+	rows.Close()
+	if user := chatUserFrom(ctx); agentID == "" && user != "" {
+		if err := s.statementPeople(ctx, user, accountID, st.Lines); err != nil {
+			return MoneyStatement{}, err
+		}
+	}
 	return st, nil
+}
+
+// statementPeople names, on each payment to or from a person among lines, the other person by the chat id they hold on
+// any of their accounts, when that person is chatUser's contact and neither has blocked the other (B68.78).
+func (s *DualTokenStore) statementPeople(ctx context.Context, chatUser, accountID string, lines []MoneyStatementLine) error {
+	var entries []string
+	for _, l := range lines {
+		if l.Kind == "person_payment" {
+			entries = append(entries, l.EntryID)
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH other AS (
+		  SELECT pp.id, CASE WHEN pp.from_account_id = $2 THEN pp.to_workspace_id ELSE pp.from_workspace_id END AS ws
+		    FROM person_payments pp WHERE pp.id = ANY($3)),
+		keys AS (
+		  SELECT o.id, pa.person_key FROM other o JOIN person_accounts pa ON pa.workspace_id = o.ws
+		  UNION SELECT o.id, f.person_key FROM other o JOIN people_found f ON f.first_workspace_id = o.ws),
+		accounts AS (
+		  SELECT o.id, o.ws FROM other o
+		  UNION SELECT k.id, f.first_workspace_id FROM keys k JOIN people_found f ON f.person_key = k.person_key
+		  UNION SELECT k.id, pa.workspace_id FROM keys k JOIN person_accounts pa ON pa.person_key = k.person_key)
+		SELECT DISTINCT ON (a.id) a.id, c.id
+		  FROM accounts a JOIN other o ON o.id = a.id JOIN chat_profiles c ON c.user_id = a.ws
+		 WHERE EXISTS (SELECT 1 FROM chat_contacts cc WHERE cc.status = 'accepted'
+		         AND ((cc.asker_id = $1 AND cc.asked_id = c.user_id) OR (cc.asker_id = c.user_id AND cc.asked_id = $1)))
+		   AND NOT EXISTS (SELECT 1 FROM chat_blocks b
+		         WHERE (b.blocker_id = $1 AND b.blocked_id = c.user_id) OR (b.blocker_id = c.user_id AND b.blocked_id = $1))
+		 ORDER BY a.id, (c.user_id = o.ws) DESC, c.id`, chatUser, accountID, entries)
+	if err != nil {
+		return fmt.Errorf("economy: account statement people: %w", err)
+	}
+	people, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) ([2]string, error) {
+		var e, cp string
+		err := r.Scan(&e, &cp)
+		return [2]string{e, cp}, err
+	})
+	if err != nil {
+		return fmt.Errorf("economy: account statement people: %w", err)
+	}
+	byEntry := map[string]string{}
+	for _, p := range people {
+		byEntry[p[0]] = p[1]
+	}
+	for i := range lines {
+		if lines[i].Kind == "person_payment" {
+			lines[i].CounterpartyPerson = byEntry[lines[i].EntryID]
+		}
+	}
+	return nil
 }
