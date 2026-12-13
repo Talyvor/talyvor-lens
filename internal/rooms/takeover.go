@@ -337,6 +337,9 @@ func (s *Store) handOver(ctx context.Context, tx pgx.Tx, r Room, to, body string
 	if _, err := tx.Exec(ctx, `UPDATE room_members SET role = 'owner', may_spend = true WHERE room_id = $1 AND workspace_id = $2`, r.ID, to); err != nil {
 		return err
 	}
+	if err := syncChatRoles(ctx, tx, r.ID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE rooms SET owner_workspace_id = $2, owner_since = now(), wallet_agent_id = NULL WHERE id = $1`, r.ID, to); err != nil {
 		return err
 	}
