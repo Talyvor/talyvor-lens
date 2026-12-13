@@ -264,7 +264,7 @@ func mountMoneyAccountRoutes(r chi.Router, bank moneyAccountBank) {
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		st, err := bank.AccountStatement(req.Context(), ws, agentID, chi.URLParam(req, "id"), from, to)
+		st, err := bank.AccountStatement(withChatUser(req).Context(), ws, agentID, chi.URLParam(req, "id"), from, to)
 		switch {
 		case errors.Is(err, economy.ErrMoneyAccountNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())

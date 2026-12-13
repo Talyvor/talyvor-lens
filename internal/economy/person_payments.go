@@ -88,7 +88,7 @@ func (p *PersonPayment) normalise() error {
 	_, known := MoneyCurrencies[p.Currency]
 	switch {
 	case p.To == "":
-		return bad("a payment names the person it pays: their Talyvor name, phone number or email (to)")
+		return bad("a payment names the person it pays: their Talyvor name, phone number, email or chat id (to)")
 	case !known:
 		return bad(fmt.Sprintf("a payment is in GBP, EUR, USD or USDC, not %q", p.Currency))
 	case p.AmountMinor <= 0:
@@ -189,7 +189,12 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 	if p.AgentID == "" && keys > 0 && p.assertion == nil { // B54.33: refused before anything is looked up or screened
 		return PersonPayment{}, ErrPaymentUnsigned
 	}
-	to, err := s.lookUpPerson(ctx, workspaceID, p.To)
+	// B68.78: the owner's payment may name their chat contact by their chat id; an agent's names no contact.
+	chatUser := ""
+	if p.AgentID == "" {
+		chatUser = chatUserFrom(ctx)
+	}
+	to, err := s.lookUpPerson(ctx, workspaceID, chatUser, p.To)
 	if err != nil {
 		return PersonPayment{}, err
 	}
