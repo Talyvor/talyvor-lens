@@ -37,10 +37,9 @@ type b6849Ring struct {
 
 // b6849Rings stands in for APNs and FCM over HTTP, so the push is checked as it leaves Lens.
 type b6849Rings struct {
-	mu         sync.Mutex
-	apns, fcm  []b6849Ring
-	senders    nativepush.Senders
-	apnsServer *httptest.Server
+	mu        sync.Mutex
+	apns, fcm []b6849Ring
+	senders   nativepush.Senders
 }
 
 func newB6849Rings(t *testing.T) *b6849Rings {
