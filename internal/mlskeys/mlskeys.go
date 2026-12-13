@@ -241,3 +241,25 @@ func ReadKeyPackage(b []byte) (KeyPackage, error) {
 	}
 	return kp, nil
 }
+
+// ReadKeyPackageMessage reads b as exactly one MLSMessage of MLS 1.0 carrying a KeyPackage (wire format
+// mls_key_package, RFC 9420 section 6), as a chat device's native/mls sends key packages and reads claimed ones back
+// (B68.80), and reads the KeyPackage with ReadKeyPackage. A bare KeyPackage is refused: no device could add it.
+func ReadKeyPackageMessage(b []byte) (KeyPackage, error) {
+	r := &reader{b: b}
+	if v := r.u16("message version"); r.err == nil && v != versionMLS10 {
+		r.fail("message version is not MLS 1.0")
+	}
+	if w := r.u16("wire format"); r.err == nil && w != WireKeyPackage {
+		r.fail(fmt.Sprintf("wire format %d is not mls_key_package: a key package is sent as an MLSMessage", w))
+	}
+	if r.err != nil {
+		return KeyPackage{}, r.err
+	}
+	return ReadKeyPackage(b[r.off:])
+}
+
+// KeyPackageMessage is the KeyPackage kp framed as the MLSMessage ReadKeyPackageMessage reads.
+func KeyPackageMessage(kp []byte) []byte {
+	return append([]byte{byte(versionMLS10 >> 8), byte(versionMLS10), byte(WireKeyPackage >> 8), byte(WireKeyPackage)}, kp...)
+}

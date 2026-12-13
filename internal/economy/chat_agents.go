@@ -228,7 +228,8 @@ func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, 
 		kpID, out.DeviceID, workspaceID, sealedKP); err != nil {
 		return ChatAgentAdd{}, fmt.Errorf("economy: chat agents: %w", err)
 	}
-	out.Credential, out.KeyPackage = b64url.EncodeToString(credential), b64url.EncodeToString(kp.KeyPackage)
+	// B68.80: framed as an MLSMessage, as a device's add_members reads a key package; kept bare, as its Welcome names it.
+	out.Credential, out.KeyPackage = b64url.EncodeToString(credential), b64url.EncodeToString(mlskeys.KeyPackageMessage(kp.KeyPackage))
 	if err := tx.Commit(ctx); err != nil {
 		return ChatAgentAdd{}, err
 	}

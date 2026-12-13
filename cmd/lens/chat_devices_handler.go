@@ -33,7 +33,8 @@ import (
 //	                                                  every call naming the device sends the token in
 //	                                                  Chat-Device-Token, or is refused 403
 //	POST /v1/chat/devices/{deviceID}/key-packages    {"key_packages": [base64url, …]}: MLS key packages signed by that
-//	                                                  device's key; at most 100 held
+//	                                                  device's key, each framed as an MLSMessage (RFC 9420 section 6)
+//	                                                  and handed out as sent; at most 100 held
 //	GET  /v1/chat/people/{userID}/devices            someone's live devices and their list version
 //	POST /v1/chat/people/{userID}/key-packages/claim the same with one key package per device; a one-time package is
 //	                                                  handed out once. POST, not GET: a claim uses a package up
