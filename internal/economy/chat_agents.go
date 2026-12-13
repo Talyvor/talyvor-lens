@@ -102,10 +102,11 @@ type chatAgentCredentialIdentity struct {
 // ChatAgentAdd is what the owner's device needs to add its agent with a Commit: the agent's device, its credential
 // and a key package claimed for this add, each base64url.
 type ChatAgentAdd struct {
-	DeviceID   string         `json:"device_id"`
-	Credential string         `json:"credential"`
-	KeyPackage string         `json:"key_package"`
-	Agent      ChatGroupAgent `json:"agent"`
+	DeviceID     string         `json:"device_id"`
+	Credential   string         `json:"credential"`
+	SignatureKey string         `json:"signature_key"` // B68.85: the device's public key, for the owner's phone to trust
+	KeyPackage   string         `json:"key_package"`
+	Agent        ChatGroupAgent `json:"agent"`
 }
 
 func chatAgentSignatureAAD(workspaceID, deviceID string) []byte {
@@ -206,6 +207,7 @@ func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, 
 		}
 	}
 	defer wipeBytes(sig)
+	out.SignatureKey = b64url.EncodeToString(sig.Public().(ed25519.PublicKey))
 
 	kp, err := mlskeys.NewAgentKeyPackage(sig, credential, time.Now().Add(chatAgentKeyPackageLife))
 	if err != nil {
