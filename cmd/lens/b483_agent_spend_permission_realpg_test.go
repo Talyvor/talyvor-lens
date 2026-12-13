@@ -258,12 +258,15 @@ func TestB483_TheOwnersSpendPermissionAndAnInstantFreeze(t *testing.T) {
 		t.Fatalf("the gate kept %d payments of %d in all, want 8 of 99999999", n, sum)
 	}
 
-	// Changing it is signing the next one; this one ends in a second.
-	canonical, challenge = prepare(time.Now().Add(time.Second))
+	// Changing it is signing the next one; this one ends in a few seconds. The expiry is
+	// sent as RFC3339, which drops the fraction, so it starts on a whole second: a bare
+	// now+1s could arrive at or before the server's now and be refused at prepare.
+	expires := time.Now().Truncate(time.Second).Add(3 * time.Second)
+	canonical, challenge = prepare(expires)
 	if code := put(canonical, sign(challenge)); code != http.StatusOK {
 		t.Fatalf("PUT the next permission = %d", code)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(time.Until(expires) + 200*time.Millisecond)
 	if err := gate(usdc, payee, 1); !errors.Is(err, smartaccount.ErrPermission) || !strings.Contains(err.Error(), "ended") {
 		t.Fatalf("a payment after expiry: %v, want refused", err)
 	}
