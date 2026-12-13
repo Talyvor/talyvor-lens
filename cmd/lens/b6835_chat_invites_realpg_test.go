@@ -167,6 +167,25 @@ func TestB6835_ALinkJoinsOnceAndExpires(t *testing.T) {
 	}
 }
 
+// B68.35 — invites are not texted until Nick sets LENS_CHAT_INVITE_TEXTS_PER_DAY: a text to someone not on Talyvor
+// needs their consent. Unset, a text is refused, nothing is sent or kept, and a link to share still works.
+func TestB6835_InvitesAreNotTextedUntilNickSetsTheLimit(t *testing.T) {
+	c := newB6835Invites(t, "ws-b6835-off")
+	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/invites", `{"phone":"+447911123456"}`); code != http.StatusForbidden || c.texter.count() != 0 {
+		t.Fatalf("text an invite with no limit set = %d %v; want 403 and nothing sent", code, out)
+	}
+	var kept int
+	if err := c.pool.QueryRow(context.Background(), `SELECT count(*) FROM chat_invites WHERE via = 'text'`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 0 {
+		t.Fatalf("texted invites kept = %d; want 0", kept)
+	}
+	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/invites", ``); code != http.StatusCreated || out["link"] == nil {
+		t.Fatalf("make a link with texting off = %d %v; want 201 and the link", code, out)
+	}
+}
+
 // B68.35 — an invite is texted to one UK number, never shown back to its sender; each person texts at most the day's
 // limit, and another person's limit is their own. A number the sender refuses as having answered STOP is kept by its
 // hash, and nobody texts it again: the sender is not even asked, and nothing is kept of a text that was not sent.

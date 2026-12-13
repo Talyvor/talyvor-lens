@@ -33,10 +33,12 @@ type chatInviteBank interface {
 	UseChatInvite(ctx context.Context, caller, token string) (economy.ChatPerson, error)
 }
 
-func writeChatInviteErr(w http.ResponseWriter, err error) {
+func writePersonInviteErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, economy.ErrChatInviteNumber):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, economy.ErrChatInviteTextsOff):
+		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatInviteGone):
 		writeJSONErr(w, http.StatusGone, err.Error())
 	case errors.Is(err, economy.ErrChatInviteOwn), errors.Is(err, economy.ErrChatInviteNotTexted):
@@ -62,7 +64,7 @@ func mountChatInviteRoutes(r chi.Router, bank chatInviteBank, sender func() part
 		if in.Phone == "" {
 			inv, err := bank.MakeChatInvite(req.Context(), ws, user)
 			if err != nil {
-				writeChatInviteErr(w, err)
+				writePersonInviteErr(w, err)
 				return
 			}
 			slog.Info("chat invites: made", "workspace_id", ws, "via", "link", "count", 1)
@@ -78,7 +80,7 @@ func mountChatInviteRoutes(r chi.Router, bank chatInviteBank, sender func() part
 		inv, err := bank.TextChatInvite(req.Context(), ws, user, in.Phone, invites)
 		if err != nil {
 			slog.Info("chat invites: not texted", "workspace_id", ws, "count", 1)
-			writeChatInviteErr(w, err)
+			writePersonInviteErr(w, err)
 			return
 		}
 		slog.Info("chat invites: made", "workspace_id", ws, "via", "text", "count", 1)
@@ -94,7 +96,7 @@ func mountChatInviteRoutes(r chi.Router, bank chatInviteBank, sender func() part
 	r.Post("/v1/chat/invites/{token}/use", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
 		p, err := bank.UseChatInvite(req.Context(), user, chi.URLParam(req, "token"))
 		if err != nil {
-			writeChatInviteErr(w, err)
+			writePersonInviteErr(w, err)
 			return
 		}
 		slog.Info("chat invites: used", "workspace_id", ws, "count", 1)

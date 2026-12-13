@@ -29,10 +29,6 @@ const ChatInviteDays = 14
 // ChatInviteLinkBase is where a link opens: the token follows it.
 const ChatInviteLinkBase = "https://app.talyvor.com/invite/"
 
-// defaultChatInviteTextsPerDay is how many invites a person may text a day until Nicolai sets another
-// (LENS_CHAT_INVITE_TEXTS_PER_DAY): as many as the door texts one number an hour (phonesignin.TextsPerHour).
-const defaultChatInviteTextsPerDay = 5
-
 var (
 	// ErrChatInviteGone is a link that was used, has expired, or that the one opening it may not use: they are told
 	// the same, so a link says nothing of who blocked whom.
@@ -41,6 +37,8 @@ var (
 	ErrChatInviteOwn = errors.New("economy: this is your own link")
 	// ErrChatInviteNumber is a number an invite can't be texted to: one UK number at a time.
 	ErrChatInviteNumber = errors.New("economy: an invite is texted to one UK number, starting +44")
+	// ErrChatInviteTextsOff is any text while invites are not texted at all: LENS_CHAT_INVITE_TEXTS_PER_DAY unset or 0.
+	ErrChatInviteTextsOff = errors.New("economy: invites are not texted; share the link instead")
 	// ErrChatInviteTexts is a person who texted their invites for the day.
 	ErrChatInviteTexts = errors.New("economy: you have texted all your invites for today; share the link instead")
 	// ErrChatInviteNotTexted is a number the text was not sent to, whether it answered STOP or the sender refused it.
@@ -63,17 +61,11 @@ type ChatInviteView struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// SetChatInviteTextsPerDay sets how many invites a person may text a day; 0 or less keeps the default.
+// SetChatInviteTextsPerDay sets how many invites a person may text a day; 0 or less, the default, texts none: a text
+// to someone not on Talyvor needs their consent first, so Nick switches texting on by setting the number.
 func (s *DualTokenStore) SetChatInviteTextsPerDay(n int) { s.inviteTextsPerDay = n }
 
-func (s *DualTokenStore) chatInviteTextsPerDay() int {
-	if s.inviteTextsPerDay > 0 {
-		return s.inviteTextsPerDay
-	}
-	return defaultChatInviteTextsPerDay
-}
-
-func chatInviteDigest(token string) string {
+func personInviteDigest(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
@@ -104,7 +96,7 @@ func insertChatInvite(ctx context.Context, q pgxDB, workspaceID, caller, via str
 	inv := ChatInvite{ID: id, Link: ChatInviteLinkBase + token}
 	err = q.QueryRow(ctx, `INSERT INTO chat_invites (id, token_sha256, inviter_id, workspace_id, via, expires_at)
 		VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6)) RETURNING expires_at`,
-		id, chatInviteDigest(token), caller, workspaceID, via, ChatInviteDays).Scan(&inv.ExpiresAt)
+		id, personInviteDigest(token), caller, workspaceID, via, ChatInviteDays).Scan(&inv.ExpiresAt)
 	if err != nil {
 		return ChatInvite{}, fmt.Errorf("economy: chat invites: %w", err)
 	}
@@ -119,10 +111,14 @@ func (s *DualTokenStore) MakeChatInvite(ctx context.Context, workspaceID, caller
 	return insertChatInvite(ctx, s.pool, workspaceID, caller, "link")
 }
 
-// TextChatInvite texts a new link of caller's to the UK number phone through texter: never to a number that answered
-// STOP, and no more than the day's limit. A number the sender refuses as unsubscribed is kept, hashed, and never
+// TextChatInvite texts a new link of caller's to the UK number phone through texter: never while texting is off, never
+// to a number that answered STOP, and no more than the day's limit. A number the sender refuses as unsubscribed is kept, hashed, and never
 // texted again. Nothing is kept of a text that was not sent.
 func (s *DualTokenStore) TextChatInvite(ctx context.Context, workspaceID, caller, phone string, texter partners.InviteTexter) (ChatInvite, error) {
+	perDay := s.inviteTextsPerDay
+	if perDay <= 0 {
+		return ChatInvite{}, ErrChatInviteTextsOff
+	}
 	number := personPhone(phone)
 	if !strings.HasPrefix(number, "+44") {
 		return ChatInvite{}, ErrChatInviteNumber
@@ -155,7 +151,7 @@ func (s *DualTokenStore) TextChatInvite(ctx context.Context, workspaceID, caller
 		WHERE inviter_id = $1 AND via = 'text' AND created_at > now() - interval '1 day'`, caller).Scan(&today); err != nil {
 		return ChatInvite{}, fmt.Errorf("economy: chat invites: %w", err)
 	}
-	if today >= s.chatInviteTextsPerDay() {
+	if today >= perDay {
 		return ChatInvite{}, ErrChatInviteTexts
 	}
 	inv, err := insertChatInvite(ctx, tx, workspaceID, caller, "text")
@@ -183,7 +179,7 @@ func chatInviteRow(ctx context.Context, q pgxDB, token string) (id, inviter, wor
 	}
 	err = q.QueryRow(ctx, `SELECT id, inviter_id, workspace_id, expires_at FROM chat_invites
 		WHERE token_sha256 = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE`,
-		chatInviteDigest(token)).Scan(&id, &inviter, &workspaceID, &expires)
+		personInviteDigest(token)).Scan(&id, &inviter, &workspaceID, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", time.Time{}, ErrChatInviteGone
 	}

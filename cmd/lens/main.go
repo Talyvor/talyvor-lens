@@ -1892,7 +1892,7 @@ func run() error {
 	if n, err := strconv.Atoi(os.Getenv("LENS_PERSON_LOOKUPS_PER_HOUR")); err == nil {
 		dualToken.SetPersonLookupsPerHour(n)
 	}
-	// B68.35: how many chat invites a person may text a day, a setting Nicolai fills; unset, the default.
+	// B68.35: how many chat invites a person may text a day, a setting Nick fills; unset or 0, none are texted.
 	if n, err := strconv.Atoi(os.Getenv("LENS_CHAT_INVITE_TEXTS_PER_DAY")); err == nil {
 		dualToken.SetChatInviteTextsPerDay(n)
 	}
