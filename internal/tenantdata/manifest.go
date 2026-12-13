@@ -300,6 +300,7 @@ var Manifest = map[string]Entry{
 	"chat_contacts":                {Delete, "B68.23: who asked whom to be a chat contact, and whether it was accepted or declined; keyed by the asker's workspace"},
 	"chat_blocks":                  {Delete, "B68.23: whom each person blocked in chat; keyed by the blocker's workspace"},
 	"chat_people_finds":            {Delete, "B68.23: when each person looked someone up in chat, for its limit an hour; never what they looked for; kept an hour"},
+	"chat_invites":                 {Delete, "B68.35: the chat invite links each person sent, by link or by text: the token's hash, never the token or a number"},
 	"agent_services":               {Delete, "B69.1: the services the owner connected each agent to, with the abilities and the limit it was given there"},
 	"agent_service_suggestions":    {Delete, "B69.1: the services an agent showed its owner to connect, as cards in its thread"},
 	"service_tell_me_when":         {Delete, "B69.1: the services with no door yet the workspace asked to be told about"},
