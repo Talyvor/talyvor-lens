@@ -11,6 +11,7 @@ import (
 
 	"github.com/talyvor/lens/internal/devicekey"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/envelope"
 	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/passkey"
 )
@@ -42,6 +43,18 @@ func TestB696_BookOneItemInSandbox(t *testing.T) {
 	w := newB621World(t, "ws-b696")
 	store, ws, juno := w.b.store, w.ws, w.payer
 	store.SetServiceDoors(partners.NewServiceDoors("", ""))
+	// B69.8: a booking's code is kept sealed, and a ticket is bought only in a named person's name.
+	kek := make([]byte, envelope.KEKLen)
+	_, _ = rand.Read(kek)
+	ring, err := envelope.NewKeyring(kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetTravellerKeyring(ring)
+	goer, err := store.AddTraveller(ctx, ws, economy.TravellerInput{GivenNames: "Juno", Surname: "Marchetti"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	door := func(d b696Door) {
 		doors := partners.NewServiceDoors("", "")
 		d.TestServiceProvider = &partners.TestServiceProvider{}
@@ -126,7 +139,7 @@ func TestB696_BookOneItemInSandbox(t *testing.T) {
 		return p.ID, items
 	}
 	book := func(planID, itemID string) (economy.ServiceBooking, error) {
-		return store.BookPlanItem(ctx, ws, juno, planID, itemID)
+		return store.BookPlanItemFor(ctx, ws, juno, planID, itemID, []string{goer.ID})
 	}
 
 	// Inside the rules: one hold, one payment naming the service, one receipt; asked again, nothing more.

@@ -2286,6 +2286,10 @@ func run() error {
 		dualToken.SetWalletWebhookKeyring(cfg.ProviderSecretKeyring)
 		// B69.7 — travellers' details, sealed under the same KEK and opened only for the call that books.
 		dualToken.SetTravellerKeyring(cfg.ProviderSecretKeyring)
+		// B69.8 — booking codes and tickets, sealed under the same KEK; a code kept in the clear before is sealed now.
+		if _, err := dualToken.SealBookingCodes(ctx); err != nil {
+			slog.Error("economy: booking codes not sealed at start", slog.String("error", err.Error()))
+		}
 		// B56.18 — a workspace's single sign-on connection, its client secret sealed under the same KEK.
 		ssoStore = sso.New(pool, cfg.ProviderSecretKeyring)
 	}
@@ -5261,6 +5265,7 @@ func run() error {
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
 		mountPlanShareRoutes(authed, dualToken)                                         // B69.4: share a plan by link
+		mountPlanBookingRoutes(authed, dualToken)                                       // B69.8: booking codes and tickets, owner only
 		mountTravellerRoutes(authed, dualToken)                                         // B69.7: traveller details, locked
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
 		mountWorkspaceRoleRoutes(authed, wsManager)                                     // B28.342: the owner gives people a role in the workspace
