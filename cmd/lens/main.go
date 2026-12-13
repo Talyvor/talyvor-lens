@@ -2892,6 +2892,8 @@ func run() error {
 		mountKYATAPPublicRoutes(pub, kyaTAP) // B62.6
 		// B41.178: the Talyvor connector — discovery, registration, authorize and token for Claude, ChatGPT and Cursor.
 		mountConnectorPublicRoutes(pub, connectorGrantStore, dualToken, tenantStore, cfg.PublicURL)
+		// B68.58: Sign in with Talyvor — an OpenID Connect provider for other sites; real sites off until the privacy text covers it.
+		mountSignInPublicRoutes(pub, dualToken, signInKeys{derive: kyaKey.Derive, now: time.Now}, cfg.PublicURL, cfg.SignInRealSites)
 		// B45.23: Agent Cards — Talyvor's own, each agent's, their keys, and verify.
 		// B45.24: every A2A request is checked against Web Bot Auth; a bad signature is 401.
 		pub.Group(func(a2a chi.Router) {
@@ -5270,6 +5272,8 @@ func run() error {
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatWebPairingRoutes(authed, dualToken)                                    // B68.55: the web as a linked device, added by scanning with the phone
+		mountSignInPersonRoutes(authed, dualToken, cfg.SignInRealSites)                 // B68.58: Sign in with Talyvor, approved on the phone
+		mountSignInOwnerRoutes(authed, dualToken, cfg.SignInRealSites)                  // B68.58: a business account registers its sites
 		mountChatDeliveryRoutes(authed, dualToken, chatAgentPass)                       // B68.22: the delivery service for encrypted chats
 		mountChatGroupRoutes(authed, dualToken)                                         // B68.37: encrypted groups' admins, name and membership events
 		mountChatGroupInviteRoutes(authed, dualToken)                                   // B68.38: invite links for encrypted groups
