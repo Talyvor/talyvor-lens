@@ -236,6 +236,10 @@ func (s *Store) Ask(ctx context.Context, deps DepsFor, ws, user, roomID string, 
 		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT name FROM workspaces WHERE id = $1), $1)`, ws).Scan(&asker); err != nil || !s.messages {
 			return err
 		}
+		// B68.40: a room with its encrypted group has no transcript Lens reads.
+		if linked, err := chatGroupLinked(ctx, tx, roomID); err != nil || linked {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT COALESCE(w.name, m.author_workspace_id), m.body FROM room_messages m
 			LEFT JOIN workspaces w ON w.id = m.author_workspace_id
 			WHERE m.room_id = $1 AND m.deleted_at IS NULL ORDER BY m.seq DESC LIMIT $2`, roomID, s.contextMessageCount())
