@@ -35,8 +35,8 @@ import (
 // MEASURED THROUGH THE WIRE, NOT READ. Same caller, same bytes, same requested
 // model, one workspace with the 0117 gate closed and one with it open:
 //
-//	closed → the provider was asked for claude-sonnet-4-6
-//	open   → the provider was asked for claude-haiku-4-5
+//	closed → the provider was asked for claude-sonnet-5-5
+//	open   → the provider was asked for claude-haiku-5-5
 //
 // RED FIRST AND OBSERVED RED: the assertion below was first written as the
 // sentence those two files ship — that the gate does not move the model — and it
@@ -164,8 +164,8 @@ func TestCompressionRouting_TheGateSelectsADifferentModelAndThereforeADifferentR
 	if modelOff == modelOn {
 		t.Errorf("the gate did NOT move the model (both %q) — if the router has stopped reading the rewriter's output, this whole file is stale and the two prose corrections it carries need re-measuring, not deleting", modelOff)
 	}
-	if modelOff != "claude-sonnet-4-6" || modelOn != "claude-haiku-4-5" {
-		t.Errorf("upstream model: closed=%q open=%q, pinned at sonnet-4-6 / haiku-4-5", modelOff, modelOn)
+	if modelOff != "claude-sonnet-5-5" || modelOn != "claude-haiku-5-5" {
+		t.Errorf("upstream model: closed=%q open=%q, pinned at sonnet-5-5 / haiku-5-5", modelOff, modelOn)
 	}
 
 	// AND THE SAME PAIR ON THE SPEND ROW, which is where the model becomes a rate.
