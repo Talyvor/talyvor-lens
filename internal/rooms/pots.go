@@ -130,7 +130,7 @@ func insertPot(ctx context.Context, tx pgx.Tx, roomID, user string, d PotDraft) 
 		shares = []byte("{}")
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO room_pots (room_id, currency, goal_minor, split, shares, opened_by) VALUES ($1, $2, $3, $4, $5, $6)`,
-		roomID, d.Currency, d.GoalMinor, d.Split, shares, user)
+		roomID, d.Currency, d.GoalMinor, d.Split, string(shares), user)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return fmt.Errorf("%w: this room has its pot", ErrConflict)
