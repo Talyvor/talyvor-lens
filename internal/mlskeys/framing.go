@@ -16,6 +16,7 @@ const (
 	WirePublicMessage  uint16 = 1
 	WirePrivateMessage uint16 = 2
 	WireWelcome        uint16 = 3
+	WireKeyPackage     uint16 = 5 // mls_key_package: how a chat device sends and reads key packages (B68.80)
 
 	ContentApplication uint8 = 1
 	ContentProposal    uint8 = 2
