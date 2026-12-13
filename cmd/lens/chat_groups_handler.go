@@ -19,6 +19,10 @@ import (
 // is the MLS group id, base64url, and a person is their chat profile's id (cp_…).
 //
 //	GET  /v1/chat/groups/{groupID}?device_id=    the chat: its sealed name and picture, and its people with their roles
+//	GET  /v1/chat/groups/{groupID}/devices?device_id=
+//	                                             B68.85: its live member devices, each with its person (or its agent and
+//	                                             owner), credential and signature key, base64url, for the phone to trust
+//	                                             before it joins or merges; limited as the key directory is (429)
 //	GET  /v1/chat/groups/{groupID}/events?device_id=&after=
 //	                                             its membership events (added, removed, left, made_admin, made_member)
 //	                                             after the id after, from the one that added the device on
@@ -35,6 +39,7 @@ import (
 
 type chatGroupBank interface {
 	ReadChatGroup(ctx context.Context, userID, deviceID string, groupID []byte) (economy.ChatGroup, error)
+	ReadChatGroupDevices(ctx context.Context, workspaceID, userID, deviceID string, groupID []byte) ([]economy.ChatGroupDevice, error)
 	FetchChatGroupEvents(ctx context.Context, userID, deviceID string, groupID []byte, after int64) ([]economy.ChatGroupEvent, error)
 	SetChatGroupRole(ctx context.Context, userID, deviceID string, groupID []byte, person, role string) error
 	SetChatGroupProfile(ctx context.Context, userID, deviceID string, groupID, name, picture []byte) error
@@ -56,6 +61,25 @@ func mountChatGroupRoutes(r chi.Router, bank chatGroupBank) {
 		}
 		slog.Info("chat groups: chat read", "people", len(g.People))
 		writeJSONOK(w, http.StatusOK, g)
+	}))
+	r.Get("/v1/chat/groups/{groupID}/devices", chatPerson(func(w http.ResponseWriter, req *http.Request, ws, user string) {
+		group, err := passkey.Decode64(chi.URLParam(req, "groupID"))
+		device := req.URL.Query().Get("device_id")
+		if err != nil || device == "" {
+			writeJSONErr(w, http.StatusBadRequest, "ask with ?device_id=; the group id base64url")
+			return
+		}
+		devices, err := bank.ReadChatGroupDevices(req.Context(), ws, user, device, group)
+		if errors.Is(err, economy.ErrChatDirectoryBusy) {
+			writeChatDeviceErr(w, err)
+			return
+		}
+		if err != nil {
+			writeChatDeliveryErr(w, err)
+			return
+		}
+		slog.Info("chat groups: member devices read", "devices", len(devices))
+		writeJSONOK(w, http.StatusOK, map[string]any{"devices": devices})
 	}))
 	r.Get("/v1/chat/groups/{groupID}/events", chatPerson(func(w http.ResponseWriter, req *http.Request, _, user string) {
 		q := req.URL.Query()
