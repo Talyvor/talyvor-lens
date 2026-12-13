@@ -31,10 +31,11 @@ import (
 //	PUT  /v1/chat/devices/{deviceID}/voip       {"token"}: an iPhone's PushKit VoIP token, which its calls ring on;
 //	                                            "" removes it — 200 {"has_token"}
 //
-// A call's token lets one device join the call's one room within 60 seconds, publishing and subscribing audio, video
-// and data and nothing else. A device that is not a member of the chat gets 403, and so does a call no one in the chat
-// can take (everyone else blocked the caller); a device that is not the person's own, live, 404; with calls off 503
-// "Calls aren't on yet." Logs count only: never a chat, a device or who called whom.
+// Every route naming a device needs that device's session token (B50.73). A call's token lets one device join the
+// call's one room within 60 seconds, publishing and subscribing audio, video and data and nothing else. A device that
+// is not a member of the chat gets 403, and so does a call no one in the chat can take (everyone else blocked the
+// caller); a device that is not the person's own, live, 404; with calls off 503 "Calls aren't on yet." Logs count only:
+// never a chat, a device or who called whom.
 
 type chatCallBank interface {
 	StartChatCall(ctx context.Context, userID, deviceID string, groupID []byte) (economy.ChatCall, error)

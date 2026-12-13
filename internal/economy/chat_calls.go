@@ -52,6 +52,9 @@ func (s *DualTokenStore) SetChatDeviceVoIP(ctx context.Context, userID, deviceID
 	if token != "" && !nativepush.ValidToken("ios", token) {
 		return fmt.Errorf("%w: a VoIP token is an iPhone's PushKit token, hex", ErrChatDeliveryInvalid)
 	}
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil { // B50.73: only the device itself
+		return err
+	}
 	tag, err := s.pool.Exec(ctx, `UPDATE chat_devices SET voip_token = $3 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
 		deviceID, userID, token)
 	if err != nil {
