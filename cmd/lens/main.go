@@ -3379,6 +3379,11 @@ func run() error {
 	mountPhoneSignInRoutes(limited, cfg.ProvisionSecret, phoneDoor)
 	// B61.107 — and a forgotten passcode is set again with the number's code and one of the person's keys.
 	mountPasscodeReplaceRoute(limited, cfg.ProvisionSecret, phoneDoor)
+	// B68.77 — a test workspace's Slack, Teams or Discord posts, kept instead of sent: read with the synthetic key, only
+	// while webhooks can be kept.
+	if approvalChat != nil {
+		mountSyntheticApprovalChatRoute(limited, cfg.SyntheticKey, syntheticDeps{audit: pool, chatPosts: approvalChat})
+	}
 	// B61.30 — the number moves whose person's email addresses the BFF is to tell.
 	mountNumberMoveNoticeRoute(limited, cfg.ProvisionSecret, phoneDoor)
 	// B61.104 — and a person with a session changes their own number, with the new number's code and their passcode.
