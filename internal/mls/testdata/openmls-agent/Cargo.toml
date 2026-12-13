@@ -1,0 +1,15 @@
+# B68.76 — makes testdata/openmls-agent.json: the phone's own MLS crate (talyvor-mobile native/mls, OpenMLS 0.9.2,
+# cipher suite 1) adds Lens's agent to a group, and opens what the agent sends. Run by TestB6876 with
+# B6876_RECORD=1; never in CI (Lens's CI has no Rust), whose test checks the agent's messages are byte for byte the
+# ones this opened.
+[package]
+name = "openmls-agent-vectors"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+talyvor-mls = { git = "https://github.com/talyvor/talyvor-mobile", rev = "8b2a96ee35ba1b02d85719d5315eb4b3bde9701b" }
+hex = "0.4"
+
+[workspace]

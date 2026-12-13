@@ -54,6 +54,12 @@ linters:
       - path: ^internal/(ab/engine|coderun/memlimit_linux|economy/spend_plan|localrouter/multi|mlskeys/(mlskeys|mlskeystest/mlskeystest)|market/(receipt_render|similarity|statement_pdf)|money/smartaccount/spendpermission|outputverify/identity|povi/(challenge|nodeauth|receipt)|scan/grib|stepup/stepup|webpush/webpush)\.go$
         linters: [gosec]
         text: G115
+      # G115, the agent service's MLS client (internal/mls, B68.76, forked from emersion/go-mls): hash, key and nonce
+      # sizes (at most 64 bytes) as RFC 9420's uint16 lengths, tree widths and vector lengths (writeVarint refuses
+      # 2^30 and more, and the delivery service takes at most 64 KB a message), and lifetimes' Unix seconds.
+      - path: ^internal/mls/(ciphersuite|framing|group|key_schedule|mls|secret_tree|tree)\.go$
+        linters: [gosec]
+        text: G115
       # G118: deliberately detached background work (health checks, key enrolment,
       # indexers, last-used stamps) that must outlive the request that started it.
       - path: ^(cmd/node/server|internal/(auth/apikeys|controlplane/syncer|economy/(chain_indexer|crypto_travel_rule|key_enrolments)|mining/(compute_mining|embedding_mining)))\.go$
