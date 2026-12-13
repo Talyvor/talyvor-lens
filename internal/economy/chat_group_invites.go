@@ -103,6 +103,11 @@ func (s *DualTokenStore) CreateChatGroupInvite(ctx context.Context, userID, devi
 		return ChatGroupInvite{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if room, err := roomChatStanding(ctx, tx, groupID, userID); err != nil {
+		return ChatGroupInvite{}, err
+	} else if room.linked {
+		return ChatGroupInvite{}, ErrChatRoomLinks // B68.40
+	}
 	var people int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM chat_group_roles WHERE group_id = $1`, groupID).Scan(&people); err != nil {
 		return ChatGroupInvite{}, fmt.Errorf("economy: chat invites: %w", err)
