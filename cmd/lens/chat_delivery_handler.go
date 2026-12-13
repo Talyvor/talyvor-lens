@@ -65,7 +65,9 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 	}
 }
 
-func mountChatDeliveryRoutes(r chi.Router, bank chatDeliveryBank) {
+// mountChatDeliveryRoutes mounts the delivery service; after, when given, runs after each message a person's device
+// posts, with its group (B68.76: the agent service's pass over it).
+func mountChatDeliveryRoutes(r chi.Router, bank chatDeliveryBank, after ...func(groupID []byte)) {
 	r.Post("/v1/chat/groups", chatPerson(func(w http.ResponseWriter, req *http.Request, _, user string) {
 		var in struct {
 			DeviceID string `json:"device_id"`
@@ -111,6 +113,9 @@ func mountChatDeliveryRoutes(r chi.Router, bank chatDeliveryBank) {
 		}
 		slog.Info("chat delivery: message stored", "bytes", len(message), "added", posted.Added, "removed", posted.Removed)
 		writeJSONOK(w, http.StatusCreated, posted)
+		for _, fn := range after {
+			fn(group)
+		}
 	}))
 	r.Get("/v1/chat/groups/{groupID}/messages", chatPerson(func(w http.ResponseWriter, req *http.Request, _, user string) {
 		q := req.URL.Query()
