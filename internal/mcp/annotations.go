@@ -58,6 +58,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"plan_add_option":         {"Add an option to a plan", moves},
 	"plan_get":                {"Your plans", reads},
 	"service_book":            {"Book a plan's item", moves}, // B69.6
+	"travellers_list":         {"Travellers on file", reads}, // B69.7
 
 	"wallet_send":            {"Send credits or USDC", moves},
 	"wallet_request":         {"Request credits or USDC", moves},
