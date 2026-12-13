@@ -66,6 +66,9 @@ func (s *DualTokenStore) PutChatBackup(ctx context.Context, workspaceID, userID,
 	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
 		return 0, err
 	}
+	if err := s.refuseWebChatDevice(ctx, deviceID); err != nil { // B68.55: only a phone restores the backup
+		return 0, err
+	}
 	var v int64
 	err := s.pool.QueryRow(ctx, `UPDATE chat_key_backups SET version = version + 1, sealed = $3, device_id = $4, workspace_id = $5, updated_at = now()
 		WHERE user_id = $1 AND version = $2 RETURNING version`, userID, base, sealed, deviceID, workspaceID).Scan(&v)
@@ -92,6 +95,9 @@ func (s *DualTokenStore) GetChatBackup(ctx context.Context, userID, deviceID str
 	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
 		return ChatBackup{}, err
 	}
+	if err := s.refuseWebChatDevice(ctx, deviceID); err != nil { // B68.55: only a phone restores the backup
+		return ChatBackup{}, err
+	}
 	var b ChatBackup
 	err := s.pool.QueryRow(ctx, `SELECT version, sealed FROM chat_key_backups WHERE user_id = $1`, userID).Scan(&b.Version, &b.Sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -109,6 +115,9 @@ func (s *DualTokenStore) GetChatBackup(ctx context.Context, userID, deviceID str
 // DeleteChatBackup removes userID's backup, from their device deviceID, and answers the new version.
 func (s *DualTokenStore) DeleteChatBackup(ctx context.Context, userID, deviceID string) (int64, error) {
 	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil {
+		return 0, err
+	}
+	if err := s.refuseWebChatDevice(ctx, deviceID); err != nil { // B68.55: only a phone restores the backup
 		return 0, err
 	}
 	var v int64
