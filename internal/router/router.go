@@ -44,12 +44,15 @@ var modelRanks = map[string]modelInfo{
 	"gpt-4o":       {"openai", 4},
 	"gpt-5.4-mini": {"openai", 5},
 	"gpt-5.4":      {"openai", 6},
-	// Anthropic, cheapest first.
-	"claude-haiku-4-5":  {"anthropic", 0},
-	"claude-sonnet-4-5": {"anthropic", 2},
-	"claude-sonnet-4-6": {"anthropic", 3},
-	"claude-opus-4-5":   {"anthropic", 4},
-	"claude-opus-4-6":   {"anthropic", 5},
+	// Anthropic, cheapest first (B68.90: each 5.5 model costs less than the 4.x model of its tier).
+	"claude-haiku-5-5":  {"anthropic", 0},
+	"claude-haiku-4-5":  {"anthropic", 1},
+	"claude-sonnet-5-5": {"anthropic", 2},
+	"claude-sonnet-4-5": {"anthropic", 3},
+	"claude-sonnet-4-6": {"anthropic", 4},
+	"claude-opus-5-5":   {"anthropic", 5},
+	"claude-opus-4-5":   {"anthropic", 6},
+	"claude-opus-4-6":   {"anthropic", 7},
 	// Google, cheapest first.
 	"gemini-1.5-flash": {"google", 0},
 	"gemini-2.0-flash": {"google", 1},
@@ -77,6 +80,7 @@ var explicitCheapModels = map[string]struct{}{
 	"gpt-4.1-mini":     {},
 	"gpt-5.4-mini":     {},
 	"claude-haiku-4-5": {},
+	"claude-haiku-5-5": {},
 	"gemini-2.5-flash": {},
 	"gemini-2.0-flash": {},
 	"gemini-1.5-flash": {},
@@ -138,8 +142,10 @@ func cheap(provider string) RoutingDecision {
 	switch provider {
 	case "anthropic":
 		// The real cheapest Anthropic model. Was "claude-haiku-4-6" — a phantom that
-		// 404'd on the first live cost-routed request (no Haiku 4.6 exists).
-		d.Model = "claude-haiku-4-5"
+		// 404'd on the first live cost-routed request (no Haiku 4.6 exists). B68.90: Haiku 5.5,
+		// $0.10 / $0.50 per million tokens against Haiku 4.5's $1 / $5; its ID is in the
+		// pinned /v1/models capture (internal/catalog/verified_models_test.go).
+		d.Model = "claude-haiku-5-5"
 	case "google":
 		d.Model = "gemini-2.5-flash"
 	case "mistral":
@@ -164,7 +170,8 @@ func mid(provider string) RoutingDecision {
 	}
 	switch provider {
 	case "anthropic":
-		d.Model = "claude-sonnet-4-6"
+		// B68.90: Sonnet 5.5, $2 / $10 against Sonnet 4.6's $3 / $15.
+		d.Model = "claude-sonnet-5-5"
 	case "google":
 		// No distinct mid tier on Gemini yet — flash handles it.
 		d.Model = "gemini-2.5-flash"
@@ -190,7 +197,8 @@ func premium(provider string) RoutingDecision {
 	}
 	switch provider {
 	case "anthropic":
-		d.Model = "claude-opus-4-6"
+		// B68.90: Opus 5.5, $4 / $20 against Opus 4.6's $5 / $25.
+		d.Model = "claude-opus-5-5"
 	case "google":
 		d.Model = "gemini-2.5-pro"
 	case "mistral":

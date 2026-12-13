@@ -31,8 +31,8 @@ func TestRoute_SimplePromptCheapAnthropic(t *testing.T) {
 	if got.Provider != "anthropic" {
 		t.Errorf("Provider = %q, want %q", got.Provider, "anthropic")
 	}
-	if got.Model != "claude-haiku-4-5" {
-		t.Errorf("Model = %q, want %q", got.Model, "claude-haiku-4-5")
+	if got.Model != "claude-haiku-5-5" {
+		t.Errorf("Model = %q, want %q", got.Model, "claude-haiku-5-5")
 	}
 	if got.CostTier != "cheap" {
 		t.Errorf("CostTier = %q, want %q", got.CostTier, "cheap")
@@ -69,8 +69,8 @@ func TestRoute_ComplexPromptPremiumTier(t *testing.T) {
 	if got.Provider != "anthropic" {
 		t.Errorf("Provider = %q, want %q", got.Provider, "anthropic")
 	}
-	if got.Model != "claude-opus-4-6" {
-		t.Errorf("Model = %q, want %q", got.Model, "claude-opus-4-6")
+	if got.Model != "claude-opus-5-5" {
+		t.Errorf("Model = %q, want %q", got.Model, "claude-opus-5-5")
 	}
 }
 
@@ -165,7 +165,7 @@ func TestRoute_PremiumTierOpenAIReturnsGPT54(t *testing.T) {
 	}
 }
 
-func TestRoute_PremiumTierAnthropicReturnsClaudeOpus46(t *testing.T) {
+func TestRoute_PremiumTierAnthropicReturnsClaudeOpus55(t *testing.T) {
 	r := New()
 	prompt := "Calculate step by step and explain why this works in detail. " +
 		"Provide a thorough proof:\n```python\n" +
@@ -176,8 +176,8 @@ func TestRoute_PremiumTierAnthropicReturnsClaudeOpus46(t *testing.T) {
 	if got.CostTier != "premium" {
 		t.Fatalf("CostTier = %q, want premium (decision: %+v)", got.CostTier, got)
 	}
-	if got.Model != "claude-opus-4-6" {
-		t.Errorf("Model = %q, want claude-opus-4-6", got.Model)
+	if got.Model != "claude-opus-5-5" {
+		t.Errorf("Model = %q, want claude-opus-5-5", got.Model)
 	}
 }
 
@@ -258,5 +258,35 @@ func TestRoute_VLLMPreservesRequestedModel(t *testing.T) {
 	}
 	if got.CostTier != "passthrough" {
 		t.Errorf("CostTier = %q, want passthrough", got.CostTier)
+	}
+}
+
+// B68.90 — Anthropic's three tiers are Haiku 5.5, Sonnet 5.5 and Opus 5.5 (a tenth, two thirds and four fifths of
+// what Haiku 4.5, Sonnet 4.6 and Opus 4.6 cost), and each is a cheaper pick than the 4.x model it replaces, so a
+// workspace that delegated routing on a named 4.x model is moved to it.
+func TestB6890_AnthropicTiersAreTheNewerCheaperModels(t *testing.T) {
+	r := New()
+	ctx := context.Background()
+	for _, c := range []struct{ prompt, tier, want, was string }{
+		{"hi there", "cheap", "claude-haiku-5-5", "claude-haiku-4-5"},
+		{"```python\n" + strings.Repeat("def f(): pass\n", 200) + "\n```", "mid", "claude-sonnet-5-5", "claude-sonnet-4-6"},
+		{"Calculate step by step and explain why. ```python\n" + strings.Repeat("def proof(): return True\n", 100) + "\n```",
+			"premium", "claude-opus-5-5", "claude-opus-4-6"},
+	} {
+		got := r.Route(ctx, "anthropic", "auto", c.prompt)
+		if got.CostTier != c.tier || got.Model != c.want || got.Provider != "anthropic" {
+			t.Errorf("the %s tier routed to %+v, want anthropic %s", c.tier, got, c.want)
+		}
+		if !r.ShouldOverride(c.was, got) {
+			t.Errorf("a named %s is not moved to %s: the newer model must rank cheaper", c.was, c.want)
+		}
+	}
+	// A caller who names the new Haiku keeps it whatever the prompt.
+	if got := r.Route(ctx, "anthropic", "claude-haiku-5-5", "Calculate step by step and explain why with ```code``` proof"); got.Model != "claude-haiku-5-5" {
+		t.Errorf("a named claude-haiku-5-5 routed to %q", got.Model)
+	}
+	// Bedrock is not moved.
+	if got := r.Route(ctx, "bedrock", "anthropic.claude-sonnet-5-5", "hi there"); got.Model == "claude-haiku-5-5" {
+		t.Errorf("bedrock routed to the anthropic tier: %+v", got)
 	}
 }
