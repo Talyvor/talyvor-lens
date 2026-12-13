@@ -134,8 +134,9 @@ func TestB6876_TheAgentServiceJoinsReadsAndAnswersOnceBilledToTheAgent(t *testin
 		t.Fatal(err)
 	}
 	var kps []mls.KeyPackage
-	for _, raw := range [][]byte{bob.kp, b6839Unb64(t, ready.KeyPackage)} {
-		kp, err := mls.UnmarshalKeyPackage(append([]byte{0, 1, 0, 5}, raw...))
+	// Since B68.80 Lens answers the agent's key package framed as an MLSMessage, as a phone's own upload is.
+	for _, framed := range [][]byte{mlskeys.KeyPackageMessage(bob.kp), b6839Unb64(t, ready.KeyPackage)} {
+		kp, err := mls.UnmarshalKeyPackage(framed)
 		if err != nil {
 			t.Fatal(err)
 		}
