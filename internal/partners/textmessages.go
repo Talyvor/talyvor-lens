@@ -3,6 +3,8 @@ package partners
 import (
 	"context"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ServiceTextMessages sends the texted code a person joins and signs in with (B61.22). Not in Services: it moves
@@ -19,6 +21,38 @@ type TextSender interface {
 	SendCode(ctx context.Context, phone, code string) error
 }
 
+// InviteTexter texts a phone number the link a person on Talyvor sent them to join (B68.35).
+type InviteTexter interface {
+	// SendInvite texts phone (E.164) that name asked them to join, with link.
+	SendInvite(ctx context.Context, phone, name, link string) error
+}
+
+// InviteText is the invite's words: who asked, and the link. Talyvor's name comes first, and the sender's chosen name
+// goes in only when it is at most three words of plain letters, apostrophes and hyphens, at most 30 characters: a name
+// that could read as a link, a number or an instruction is sent as "Someone", so nobody can make Talyvor's sender text
+// their own words.
+func InviteText(name, link string) string {
+	if !plainName(name) {
+		name = "Someone"
+	}
+	return "Talyvor: " + name + " invited you to chat. Join here: " + link
+}
+
+func plainName(name string) bool {
+	if name == "" || utf8.RuneCountInString(name) > 30 || len(strings.Fields(name)) > 3 || strings.Join(strings.Fields(name), " ") != name {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.Is(unicode.Mn, r) && r != ' ' && r != '\'' && r != '’' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// TwilioUnsubscribed is Twilio's code for a number that answered STOP: it is never texted again.
+const TwilioUnsubscribed = 21610
+
 // SandboxTextSender sends nothing: the caller hands the code back for the screen to show under the Sandbox label.
 type SandboxTextSender struct{}
 
@@ -30,6 +64,9 @@ func (SandboxTextSender) Sandbox() bool { return true }
 
 // SendCode sends nothing.
 func (SandboxTextSender) SendCode(context.Context, string, string) error { return nil }
+
+// SendInvite sends nothing.
+func (SandboxTextSender) SendInvite(context.Context, string, string, string) error { return nil }
 
 // TextMessages is the text sender: the configured one, else the Sandbox sender. A code moves no money, so no
 // clearance is asked.

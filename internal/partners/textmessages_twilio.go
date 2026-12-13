@@ -60,6 +60,16 @@ var twilioHTTP = &http.Client{Timeout: 15 * time.Second}
 
 // SendCode texts code to phone. The second line lets a phone offer to fill the code in.
 func (s *TwilioTextSender) SendCode(ctx context.Context, phone, code string) error {
+	return s.send(ctx, phone, "Your Talyvor code is "+code+". Never share it.\n@app.talyvor.com #"+code)
+}
+
+// SendInvite texts phone the link a person sent to join them on Talyvor (B68.35).
+func (s *TwilioTextSender) SendInvite(ctx context.Context, phone, name, link string) error {
+	return s.send(ctx, phone, InviteText(name, link))
+}
+
+// send texts body to phone.
+func (s *TwilioTextSender) send(ctx context.Context, phone, body string) error {
 	base := s.Base
 	if base == "" {
 		base = "https://api.twilio.com"
@@ -67,7 +77,7 @@ func (s *TwilioTextSender) SendCode(ctx context.Context, phone, code string) err
 	form := url.Values{
 		"To":                  {phone},
 		"MessagingServiceSid": {s.MessagingServiceSID},
-		"Body":                {"Your Talyvor code is " + code + ". Never share it.\n@app.talyvor.com #" + code},
+		"Body":                {body},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/2010-04-01/Accounts/"+url.PathEscape(s.AccountSID)+"/Messages.json",
 		strings.NewReader(form.Encode()))
