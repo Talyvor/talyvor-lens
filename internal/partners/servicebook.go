@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 )
 
@@ -21,11 +23,50 @@ import (
 var ErrServiceBookingRefused = errors.New("partners: the service did not book it")
 
 // ServiceBookingRequest is one item to book: its reference at the service, the full price Lens holds for it (nil: the
-// service gave no full price, "Pay there"), and Lens's key for this booking.
+// service gave no full price, "Pay there"), Lens's key for this booking, and the travellers it is for (B69.7), opened
+// from Lens's locked store for this call only.
 type ServiceBookingRequest struct {
-	Key   string `json:"key"`
-	Ref   string `json:"ref"`
-	Price *Money `json:"price"`
+	Key        string             `json:"key"`
+	Ref        string             `json:"ref"`
+	Price      *Money             `json:"price"`
+	Travellers []TravellerDetails `json:"travellers,omitempty"`
+}
+
+// TravellerDetails is one traveller as a service needs them to book (B69.7): the name as on the passport, the date of
+// birth, the nationality, the passport and the loyalty numbers. They travel only from Lens's locked store to the
+// service. Printed with fmt or logged with slog, a TravellerDetails shows nothing of itself.
+type TravellerDetails struct {
+	GivenNames     string          `json:"given_names"`
+	Surname        string          `json:"surname"`
+	DateOfBirth    string          `json:"date_of_birth,omitempty"`
+	Nationality    string          `json:"nationality,omitempty"`
+	PassportNumber string          `json:"passport_number,omitempty"`
+	PassportExpiry string          `json:"passport_expiry,omitempty"`
+	Loyalty        []LoyaltyNumber `json:"loyalty,omitempty"`
+}
+
+// LoyaltyNumber is a traveller's number in one programme.
+type LoyaltyNumber struct {
+	Programme string `json:"programme"`
+	Number    string `json:"number"`
+}
+
+// travellerRedacted is all a traveller's details print as.
+const travellerRedacted = "[traveller details]"
+
+// Format prints travellerRedacted for every verb, so no fmt call, %v, %+v or %#v, prints a detail.
+func (TravellerDetails) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, travellerRedacted) }
+
+// LogValue logs travellerRedacted.
+func (TravellerDetails) LogValue() slog.Value { return slog.StringValue(travellerRedacted) }
+
+// Values is every detail as text, so that an answer from a service can be cleaned of any of them.
+func (t TravellerDetails) Values() []string {
+	out := []string{t.GivenNames, t.Surname, t.DateOfBirth, t.PassportNumber, t.PassportExpiry}
+	for _, l := range t.Loyalty {
+		out = append(out, l.Number)
+	}
+	return out
 }
 
 // ServiceBooking is a booking the service confirmed: its own reference for it.

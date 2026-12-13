@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,17 +93,20 @@ type ServiceBooking struct {
 	workspaceID, agentID, ref, key, funding, holdAccountID, paidFrom, code string
 	attempt                                                                int
 	paid                                                                   bool
+	travellerIDs                                                           []string // B69.7: who it is for; opened only in bookHeld
 }
 
 const serviceBookingCols = `id, workspace_id, agent_id, plan_id, plan_item_id, provider_id, service_name, ref, kind, title, amount_minor, currency,
-	funding, idempotency_key, status, attempt, approval_id, hold_account_id, paid_from, booking_code, paid, detail, created_at, updated_at`
+	funding, idempotency_key, status, attempt, approval_id, hold_account_id, paid_from, booking_code, paid, detail, created_at, updated_at,
+	traveller_ids`
 
 func scanServiceBooking(row pgx.Row) (ServiceBooking, error) {
 	var b ServiceBooking
 	var item, minor int64
 	var currency string
 	err := row.Scan(&b.ID, &b.workspaceID, &b.agentID, &b.PlanID, &item, &b.Service, &b.ServiceName, &b.ref, &b.Kind, &b.Title, &minor, &currency,
-		&b.funding, &b.key, &b.Status, &b.attempt, &b.ApprovalID, &b.holdAccountID, &b.paidFrom, &b.code, &b.paid, &b.Detail, &b.CreatedAt, &b.UpdatedAt)
+		&b.funding, &b.key, &b.Status, &b.attempt, &b.ApprovalID, &b.holdAccountID, &b.paidFrom, &b.code, &b.paid, &b.Detail, &b.CreatedAt, &b.UpdatedAt,
+		&b.travellerIDs)
 	b.ItemID, b.Test = strconv.FormatInt(item, 10), b.funding == FundingTest
 	if minor > 0 {
 		b.Price = &partners.Money{Minor: minor, Currency: currency}
@@ -143,6 +147,13 @@ func (s *DualTokenStore) serviceBooking(ctx context.Context, q pgxDB, workspaceI
 // it, as this file says. It answers the booking as it stands: booked, or waiting for the owner's approval (with the
 // *ApprovalNeededError naming it); asked again once the owner approved, it books.
 func (s *DualTokenStore) BookPlanItem(ctx context.Context, workspaceID, agentID, planID, itemID string) (ServiceBooking, error) {
+	return s.BookPlanItemFor(ctx, workspaceID, agentID, planID, itemID, nil)
+}
+
+// BookPlanItemFor is BookPlanItem for the workspace's travellers travellerIDs (B69.7): their details go, from Lens's
+// locked store, to the service in the call that books it, and nowhere else. Until the money is held, asking again with
+// other travellers changes who it is for; nil keeps who it was for.
+func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agentID, planID, itemID string, travellerIDs []string) (ServiceBooking, error) {
 	if s.serviceDoors == nil {
 		return ServiceBooking{}, fmt.Errorf("%w: no service books yet", ErrServiceNotYet)
 	}
@@ -180,20 +191,33 @@ func (s *DualTokenStore) BookPlanItem(ctx context.Context, workspaceID, agentID,
 	if it.Price != nil && it.Price.Minor > 0 {
 		minor, currency = it.Price.Minor, it.Price.Currency
 	}
+	var travellers []string
+	if travellerIDs != nil {
+		if travellers, err = s.travellersOf(ctx, workspaceID, travellerIDs); err != nil {
+			return ServiceBooking{}, err
+		}
+	}
 	key := serviceBookingKey(workspaceID, agentID, planID, itemID, minor, currency)
 	b, err := s.serviceBooking(ctx, s.pool, workspaceID, key, false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.pool.Exec(ctx, `INSERT INTO service_bookings (id, workspace_id, agent_id, plan_id, plan_item_id, provider_id, service_name, ref,
-				kind, title, amount_minor, currency, funding, idempotency_key, status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (workspace_id, idempotency_key) DO NOTHING`,
+				kind, title, amount_minor, currency, funding, idempotency_key, status, traveller_ids)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (workspace_id, idempotency_key) DO NOTHING`,
 			"sbk_"+strings.ReplaceAll(uuid.NewString(), "-", ""), workspaceID, agentID, planID, itemID, it.Service, conn.Service.Name, it.Ref,
-			it.Kind, it.Title, minor, currency, FundingTest, key, BookingAsked); err != nil {
+			it.Kind, it.Title, minor, currency, FundingTest, key, BookingAsked, append([]string{}, travellers...)); err != nil {
 			return ServiceBooking{}, fmt.Errorf("economy: service booking: %w", err)
 		}
 		b, err = s.serviceBooking(ctx, s.pool, workspaceID, key, false)
 	}
 	if err != nil {
 		return ServiceBooking{}, fmt.Errorf("economy: service booking: %w", err)
+	}
+	if travellers != nil && !slices.Equal(travellers, b.travellerIDs) {
+		// Who it is for changes only while nothing is held for it.
+		if _, err := s.pool.Exec(ctx, `UPDATE service_bookings SET traveller_ids = $2, updated_at = now() WHERE id = $1 AND status IN ($3, $4, $5)`,
+			b.ID, travellers, BookingAsked, BookingAwaitingApproval, BookingFailed); err != nil {
+			return ServiceBooking{}, fmt.Errorf("economy: service booking: %w", err)
+		}
 	}
 	switch b.Status {
 	case BookingBooked:
@@ -349,10 +373,27 @@ func (s *DualTokenStore) bookHeld(ctx context.Context, workspaceID, key string) 
 	if b.Price != nil {
 		req.Price = &partners.Money{Minor: b.Price.Minor, Currency: b.Price.Currency}
 	}
+	if len(b.travellerIDs) > 0 {
+		// B69.7: the only place travellers' details are opened, for this call to the service and nothing else.
+		details, names, err := s.openTravellers(ctx, workspaceID, b.travellerIDs)
+		switch {
+		case errors.Is(err, ErrTravellerNotFound):
+			return s.releaseServiceBooking(ctx, b, fmt.Errorf("%w: a traveller it was for is no longer kept", partners.ErrServiceBookingRefused))
+		case err != nil:
+			return b, err
+		}
+		if err := s.recordTravellerSends(ctx, b, names); err != nil {
+			return b, err // nothing is sent that is not recorded; the money stays held, and asking again sends it
+		}
+		req.Travellers = details
+	}
 	got, err := s.serviceDoors.Book(ctx, b.Service, req)
 	switch {
 	case errors.Is(err, partners.ErrServiceUnavailable):
 		return b, fmt.Errorf("%w: %s did not answer; the money stays held, and asking again books it once", ErrServiceBooking, b.ServiceName)
+	case err != nil && len(req.Travellers) > 0:
+		// What a service answers may carry back what it was sent: none of it is kept or shown.
+		return s.releaseServiceBooking(ctx, b, errors.New(scrubTravellers(err.Error(), req.Travellers)))
 	case err != nil:
 		return s.releaseServiceBooking(ctx, b, err)
 	}
@@ -362,6 +403,29 @@ func (s *DualTokenStore) bookHeld(ctx context.Context, workspaceID, key string) 
 	}
 	b.Status, b.code = BookingBooked, got.Code
 	return s.postServiceBooking(ctx, b)
+}
+
+// recordTravellerSends records, before the service is sent them, that b's travellers' details (names: their first
+// names, in b.travellerIDs' order) go to b's service for b's plan.
+func (s *DualTokenStore) recordTravellerSends(ctx context.Context, b ServiceBooking, names []string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("economy: travellers: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for i, id := range b.travellerIDs {
+		if _, err := tx.Exec(ctx, `INSERT INTO traveller_sends (workspace_id, traveller_id, traveller_name, provider_id, service_name, plan_id,
+				plan_title, booking_id)
+			VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT title FROM plans WHERE id = $6 AND workspace_id = $1), ''), $7)
+			ON CONFLICT (booking_id, traveller_id) DO UPDATE SET sent_at = now()`,
+			b.workspaceID, id, names[i], b.Service, b.ServiceName, b.PlanID, b.ID); err != nil {
+			return fmt.Errorf("economy: travellers: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("economy: travellers: %w", err)
+	}
+	return nil
 }
 
 // releaseServiceBooking gives back what b holds, because the service did not book it (why), and marks it failed.
