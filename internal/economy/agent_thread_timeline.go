@@ -125,22 +125,23 @@ type ThreadReceipt struct {
 // ThreadItem is one item of a thread's timeline: one of Message, Request (on a request or a decision) or Receipt.
 // An agent's task is a Message by the agent with About naming the card it comes before.
 type ThreadItem struct {
-	Kind    string             `json:"kind"`
-	At      time.Time          `json:"at"`
-	About   string             `json:"about,omitempty"`
-	Message *ThreadMessage     `json:"message,omitempty"`
-	Request *ThreadRequest     `json:"request,omitempty"`
-	Receipt *ThreadReceipt     `json:"receipt,omitempty"`
-	Service *ServiceSuggestion `json:"service,omitempty"` // B69.1
-	Plan    *Plan              `json:"plan,omitempty"`    // B69.3: the plan as it is now
-	Option  *ThreadPlanOption  `json:"option,omitempty"`  // B69.3
-	Booking *ThreadBooking     `json:"booking,omitempty"` // B69.8
+	Kind     string             `json:"kind"`
+	At       time.Time          `json:"at"`
+	About    string             `json:"about,omitempty"`
+	Message  *ThreadMessage     `json:"message,omitempty"`
+	Request  *ThreadRequest     `json:"request,omitempty"`
+	Receipt  *ThreadReceipt     `json:"receipt,omitempty"`
+	Service  *ServiceSuggestion `json:"service,omitempty"` // B69.1
+	Plan     *Plan              `json:"plan,omitempty"`    // B69.3: the plan as it is now
+	Option   *ThreadPlanOption  `json:"option,omitempty"`  // B69.3
+	Booking  *ThreadBooking     `json:"booking,omitempty"` // B69.8
+	words    *ThreadMessage     // the agent's task on a card
+	source   int
+	sourceID string
+	sortID   int64 // a message's id, ordered as a number
+
 	// Questions are the questions the agent asked its owner at once, with the answers chosen so far (B69.44).
 	Questions *ThreadQuestions `json:"questions,omitempty"`
-	words     *ThreadMessage   // the agent's task on a card
-	source    int
-	sourceID  string
-	sortID    int64 // a message's id, ordered as a number
 }
 
 // ThreadTimelinePage is one page of a thread's timeline, oldest first.
@@ -227,7 +228,8 @@ func (s *DualTokenStore) ThreadTimeline(ctx context.Context, workspaceID, agentI
 	var items []ThreadItem
 	for _, read := range []func(context.Context, string, string, timelineKey, int) ([]ThreadItem, error){
 		s.timelineMessages, s.timelineApprovals, s.timelineProofs, s.timelineCardCharges, s.timelineServiceSuggestions,
-		s.timelinePlans, s.timelinePlanItems, s.timelineBookings, s.timelineQuestions,
+		s.timelinePlans, s.timelinePlanItems, s.timelineBookings,
+		s.timelineQuestions, // B69.44
 	} {
 		got, err := read(ctx, workspaceID, agentID, k, limit+1)
 		if err != nil {
