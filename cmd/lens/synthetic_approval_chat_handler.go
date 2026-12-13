@@ -25,7 +25,7 @@ type syntheticChatPosts interface {
 }
 
 func mountSyntheticApprovalChatRoute(r chi.Router, key string, d syntheticDeps) {
-	if d.chatPosts == nil {
+	if key == "" || d.chatPosts == nil {
 		return
 	}
 	r.Get("/v1/synthetic/workspaces/{wsID}/approval-chat/posts", syntheticGuard(key, "approval-chat-posts",

@@ -112,7 +112,7 @@ type syntheticDeps struct {
 	dkim       *syntheticDKIMKeys // B54.45; unset, its route is not registered
 	roles      roleSessions       // B17.584: a test role person's session; unset, its route is not registered
 	roleMint   roleTokenMinter
-	chatPosts  syntheticChatPosts // B68.77: a test workspace's Slack, Teams or Discord posts; unset, its route is not registered
+	chatPosts  syntheticChatPosts // B68.77: mounted by mountSyntheticApprovalChatRoute
 }
 
 // callLimiter admits at most max calls in any window of per.
@@ -153,7 +153,6 @@ func mountSyntheticRoutes(r chi.Router, key string, d syntheticDeps) {
 			&callLimiter{max: syntheticMaxDueCalls, per: syntheticCallsPer}, d, d.roleSession))
 	}
 	mountSyntheticDueRoutes(r, key, d)
-	mountSyntheticApprovalChatRoute(r, key, d)
 	if d.dkim != nil {
 		r.Post("/v1/synthetic/dkim-keys", syntheticGuard(key, "dkim-key", &callLimiter{max: syntheticMaxCalls, per: syntheticCallsPer}, d, d.dkim.publish))
 	}

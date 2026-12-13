@@ -83,7 +83,7 @@ func TestB6877_SyntheticWorkspaceChatPostsAreKeptNotSent(t *testing.T) {
 	}
 
 	r := chi.NewRouter()
-	mountSyntheticRoutes(r, "b6877-key", syntheticDeps{chatPosts: chat})
+	mountSyntheticApprovalChatRoute(r, "b6877-key", syntheticDeps{chatPosts: chat})
 	get := func(r http.Handler, ws, key string) (int, string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/v1/synthetic/workspaces/"+ws+"/approval-chat/posts", nil)
@@ -137,7 +137,7 @@ func TestB6877_SyntheticWorkspaceChatPostsAreKeptNotSent(t *testing.T) {
 		t.Errorf("GET with a wrong key = %d, want 401", code)
 	}
 	unkeyed := chi.NewRouter()
-	mountSyntheticRoutes(unkeyed, "", syntheticDeps{chatPosts: chat})
+	mountSyntheticApprovalChatRoute(unkeyed, "", syntheticDeps{chatPosts: chat})
 	if code, _ := get(unkeyed, testWS, ""); code != http.StatusNotFound {
 		t.Errorf("GET without LENS_SYNTHETIC_KEY = %d, want 404", code)
 	}
