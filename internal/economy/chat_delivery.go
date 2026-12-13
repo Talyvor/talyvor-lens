@@ -94,7 +94,8 @@ type ChatMessagePage struct {
 // ChatWelcome is a Welcome waiting in a device's mailbox.
 type ChatWelcome struct {
 	ID      int64     `json:"id"`
-	Welcome string    `json:"welcome"` // the MLSMessage, base64url
+	GroupID string    `json:"group_id"` // B68.85: the chat it adds the device to, base64url
+	Welcome string    `json:"welcome"`  // the MLSMessage, base64url
 	SentAt  time.Time `json:"sent_at"`
 }
 
@@ -643,7 +644,7 @@ func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID
 	if _, err := s.pool.Exec(ctx, `DELETE FROM chat_welcomes WHERE device_id = $1 AND id <= $2`, deviceID, after); err != nil {
 		return nil, fmt.Errorf("economy: chat delivery: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, welcome, created_at FROM chat_welcomes WHERE device_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
+	rows, err := s.pool.Query(ctx, `SELECT id, group_id, welcome, created_at FROM chat_welcomes WHERE device_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
 		deviceID, after, ChatFetchPageMax)
 	if err != nil {
 		return nil, fmt.Errorf("economy: chat delivery: %w", err)
@@ -652,11 +653,11 @@ func (s *DualTokenStore) FetchChatWelcomes(ctx context.Context, userID, deviceID
 	out := []ChatWelcome{}
 	for rows.Next() {
 		var w ChatWelcome
-		var body []byte
-		if err := rows.Scan(&w.ID, &body, &w.SentAt); err != nil {
+		var group, body []byte
+		if err := rows.Scan(&w.ID, &group, &body, &w.SentAt); err != nil {
 			return nil, err
 		}
-		w.Welcome = b64url.EncodeToString(body)
+		w.GroupID, w.Welcome = b64url.EncodeToString(group), b64url.EncodeToString(body)
 		out = append(out, w)
 	}
 	return out, rows.Err()
