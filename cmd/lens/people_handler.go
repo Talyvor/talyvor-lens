@@ -31,7 +31,8 @@ import (
 //	POST /v1/money/people/pay/challenge {the payment, as it will be sent} — the challenge an owner signs it over
 //	POST /v1/money/people/pay           {to, amount_minor, currency, account_id, note, funding, idempotency_key,
 //	                                    assertion} — pays the person once under the key, the owner's signed and from
-//	                                    the company's account, an agent's from its own and judged by its rules
+//	                                    the company's account, an agent's from its own and judged by its rules; the
+//	                                    owner's to may be a chat contact's id (cp_…, B68.78)
 
 type peopleFinding interface {
 	PersonFinding(ctx context.Context, personID string) (economy.PersonFinding, error)
@@ -172,7 +173,7 @@ func mountPersonPaymentRoutes(r chi.Router, bank personPayer) {
 		var p economy.PersonPayment
 		var err error
 		if agentID == "" { // a person paying signs it (B54.33); an agent's own key is judged by its rules
-			p, err = bank.PayPersonSigned(req.Context(), ws, in.payment(req, ""), in.Assertion)
+			p, err = bank.PayPersonSigned(withChatUser(req).Context(), ws, in.payment(req, ""), in.Assertion)
 		} else {
 			p, err = bank.PayPerson(req.Context(), ws, in.payment(req, agentID))
 		}

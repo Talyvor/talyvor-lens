@@ -185,7 +185,7 @@ func (s *DualTokenStore) PublicPlanShare(ctx context.Context, token string) (Pub
 	}
 	out.Title, out.Days, out.UpdatedAt, out.Items = p.Title, p.Days, p.UpdatedAt, make([]PublicPlanItem, 0, len(p.Items))
 	for _, it := range p.Items {
-		pi := PublicPlanItem{Day: it.Day, Kind: it.Kind, Title: it.Title, PictureURL: it.PictureURL, Chosen: it.State == PlanItemChosen}
+		pi := PublicPlanItem{Day: it.Day, Kind: it.Kind, Title: it.Title, PictureURL: it.PictureURL, Chosen: it.State == PlanItemChosen || it.State == PlanItemBooked}
 		if shows.Prices {
 			pi.Price = it.Price
 		}

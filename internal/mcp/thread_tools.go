@@ -148,7 +148,8 @@ func threadToolDefinitions() []map[string]any {
 				"nothing: it answers \"awaiting_approval\"; call it again with the same plan and item once your owner approved. Asking " +
 				"again is safe: an item at the same price is booked and paid once. A trip that mixes travel or a stay with anything else is " +
 				"not booked until a service carries package protection. Name the travellers it is for by id, from travellers_list: " +
-				"Talyvor sends their details to the service itself, and you never see them.",
+				"Talyvor sends their details to the service itself, and you never see them. Tickets (an event) are bought only in the " +
+				"names of the travellers you name, one each, and never more than the ticket_limit its search showed.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 				"plan": map[string]any{"type": "string", "description": "the plan's id, from plan_create or plan_get"},
 				"item": map[string]any{"type": "string", "description": "the chosen item's id, as plan_get shows it"},
@@ -275,7 +276,7 @@ func (s *Server) bookPlanItem(ctx context.Context, workspaceID, agentID, planID,
 	for _, e := range []error{economy.ErrPlan, economy.ErrPlanNotFound, economy.ErrPlanNotYours, economy.ErrAgentNotFound, economy.ErrServiceNotFound,
 		economy.ErrServiceNotYet, economy.ErrServiceNotGranted, economy.ErrServicePackage, economy.ErrServiceBooking, economy.ErrAgentRule,
 		economy.ErrAgentFunds, economy.ErrMoneyAccountNotFound, economy.ErrMoneyAccountNotOpen, economy.ErrTravellerNotFound,
-		economy.ErrTravellerNoCustody} {
+		economy.ErrTravellerNoCustody, economy.ErrBookingNoCustody} {
 		if errors.Is(err, e) {
 			return nil, &toolRefusal{err.Error()}
 		}
