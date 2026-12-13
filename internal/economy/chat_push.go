@@ -40,6 +40,9 @@ func (s *DualTokenStore) SetChatDevicePush(ctx context.Context, userID, deviceID
 	} else if !nativepush.ValidToken(platform, token) {
 		return ChatPushSettings{}, fmt.Errorf("%w: a push token is an iPhone's (\"ios\") or an Android phone's (\"android\")", ErrChatDeliveryInvalid)
 	}
+	if err := s.liveChatDevice(ctx, userID, deviceID); err != nil { // B50.73: only the device itself
+		return ChatPushSettings{}, err
+	}
 	tag, err := s.pool.Exec(ctx, `UPDATE chat_devices SET push_platform = $3, push_token = $4, push_off = $5,
 		push_pending_at = CASE WHEN push_token = $4 THEN push_pending_at END
 		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, deviceID, userID, platform, token, off)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/talyvor/lens/internal/economy"
@@ -165,12 +166,13 @@ func TestB6855_RemovingTheWebOnThePhoneTakesItOutAndItNeverRestoresTheBackup(t *
 	c.firstDevice(b6822Ada, phone)
 	_, out := c.approve(b6822Ada, phone, c.pair(b6822Ada, web), web.key())
 	web.id = out["device"].(map[string]any)["id"].(string)
+	c.own(b6822Ada, web) // B50.73: the computer with its own session, so the 403 below is the backup's refusal
 	before := out["version"].(float64)
 
 	if code, _, _ := c.backup(b6822Ada, http.MethodPut, phone.id, "0", []byte("sealed")); code != http.StatusOK {
 		t.Fatalf("the phone writes the backup = %d", code)
 	}
-	if code, _, body := c.backup(b6822Ada, http.MethodGet, web.id, "", nil); code != http.StatusForbidden {
+	if code, _, body := c.backup(b6822Ada, http.MethodGet, web.id, "", nil); code != http.StatusForbidden || !strings.Contains(string(body), "linked computer") {
 		t.Fatalf("the linked computer restores the backup = %d %s, want 403", code, body)
 	}
 

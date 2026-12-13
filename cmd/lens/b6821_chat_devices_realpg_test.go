@@ -30,6 +30,7 @@ type b6821Chat struct {
 	ws          string
 	r           chi.Router
 	signPasskey func(challenge string) *passkey.Assertion
+	tokens      map[string]string // B50.73: each device's session, by its id, opened with its own key
 }
 
 func newB6821Chat(t *testing.T, ws string) *b6821Chat {
@@ -40,12 +41,13 @@ func newB6821Chat(t *testing.T, ws string) *b6821Chat {
 	store.SetApprovalAuth(passkey.RelyingParty{ID: rpID, Origins: []string{origin}}, nil)
 	r := chi.NewRouter()
 	mountChatDeviceRoutes(r, store)
-	return &b6821Chat{t: t, pool: pool, ws: ws, r: r, signPasskey: b5018Passkey(t, store, ws, rpID, origin)}
+	return &b6821Chat{t: t, pool: pool, ws: ws, r: r, signPasskey: b5018Passkey(t, store, ws, rpID, origin), tokens: map[string]string{}}
 }
 
 func (c *b6821Chat) as(actx *auth.AuthContext, method, path, body string) (int, map[string]any) {
 	c.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	c.sign(req, body)
 	req = req.WithContext(auth.WithAuthContext(req.Context(), actx))
 	w := httptest.NewRecorder()
 	c.r.ServeHTTP(w, req)
@@ -102,8 +104,44 @@ func (c *b6821Chat) register(user string, d *b6821Device, challenge, sign string
 	code, out := c.call(user, http.MethodPost, "/v1/chat/devices", body)
 	if code == http.StatusCreated {
 		d.id = out["device"].(map[string]any)["id"].(string)
+		c.own(user, d)
 	}
 	return code, out
+}
+
+// own opens a session for user's device d with its own key over a fresh challenge (B50.73), as the phone does, and
+// keeps its token, so every call naming d carries it. A device whose session can't be opened has none.
+func (c *b6821Chat) own(user string, d *b6821Device) {
+	c.t.Helper()
+	code, out := c.call(user, http.MethodPost, "/v1/chat/devices/"+d.id+"/session/challenge", "")
+	ch, _ := out["challenge"].(string)
+	if code != http.StatusOK || ch == "" {
+		return
+	}
+	sig := ed25519.Sign(d.priv, economy.ChatDeviceSessionMessage(ch, d.id))
+	code, out = c.call(user, http.MethodPost, "/v1/chat/devices/"+d.id+"/session", `{"challenge":"`+ch+`","signature":"`+b6821b64(sig)+`"}`)
+	if token, _ := out["token"].(string); code == http.StatusCreated && token != "" {
+		c.tokens[d.id] = token
+	}
+}
+
+// sign sets req's Chat-Device-Token to the session of the device it names — in its device_id query, its
+// /v1/chat/devices/{id}/ path or its body's device_id — when this chat opened one.
+func (c *b6821Chat) sign(req *http.Request, body string) {
+	id := req.URL.Query().Get("device_id")
+	if rest, ok := strings.CutPrefix(req.URL.Path, "/v1/chat/devices/"); ok && id == "" {
+		id, _, _ = strings.Cut(rest, "/")
+	}
+	if id == "" {
+		var in struct {
+			DeviceID string `json:"device_id"`
+		}
+		_ = json.Unmarshal([]byte(body), &in)
+		id = in.DeviceID
+	}
+	if token := c.tokens[id]; token != "" {
+		req.Header.Set(economy.ChatDeviceTokenHeader, token)
+	}
 }
 
 // approval is approver's signature approving d over challenge, as the field the route takes.
