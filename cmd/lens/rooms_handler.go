@@ -63,6 +63,12 @@ import (
 // {"code":"ROOM_MESSAGES_LATER","error":"Messages in Rooms come with encrypted groups."}, a page has no messages and
 // the stream no events; the messages stored stay as they are.
 //
+// B68.40 — a room with its encrypted group (room_groups_handler.go) has its messages there: a plain-text post, edit or
+// delete is 403 {"code":"ROOM_MESSAGES_ENCRYPTED"}, a page is empty with "encrypted": true, the stream sends no message
+// events, the room's AI reads no transcript, and GET /v1/rooms/{roomID} shows its members the chat_group_id. A member
+// reports one of its messages on POST /v1/rooms/{roomID}/reports with {reason, details, seq, text}: the message's place
+// in the group and the plaintext the member's app sends, which is all Lens keeps of it.
+//
 // B32.31 — contributions: propose, fork with lineage, vote (internal/rooms/contributions.go):
 //
 //	POST  /v1/rooms/{roomID}/contributions        {kind, title, description, artifact, changelog, price_usd_micros, parents}
@@ -145,6 +151,8 @@ func mountRoomRoutes(r chi.Router, store *rooms.Store) {
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, rooms.ErrMessagesLater):
 			writeJSONOK(w, http.StatusForbidden, map[string]any{"code": "ROOM_MESSAGES_LATER", "error": rooms.MessagesLater})
+		case errors.Is(err, rooms.ErrMessagesEncrypted):
+			writeJSONOK(w, http.StatusForbidden, map[string]any{"code": "ROOM_MESSAGES_ENCRYPTED", "error": rooms.MessagesEncrypted})
 		case errors.Is(err, rooms.ErrForbidden):
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, rooms.ErrConflict):

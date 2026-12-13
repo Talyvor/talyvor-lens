@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -54,9 +55,11 @@ const (
 type Report struct {
 	ID          string    `json:"id"`
 	RoomID      string    `json:"room_id"`
-	MessageID   string    `json:"message_id,omitempty"` // empty: the room itself
+	MessageID   string    `json:"message_id,omitempty"` // empty: the room itself; mls:<seq>, a message of its encrypted group
 	Reason      string    `json:"reason"`
 	Details     string    `json:"details,omitempty"`
+	Seq         *int64    `json:"seq,omitempty"`  // B68.40: the reported message's place in the room's encrypted group
+	Text        *string   `json:"text,omitempty"` // and its plaintext, as the member's app sent it
 	CreatedAt   time.Time `json:"created_at"`
 	AlreadyMade bool      `json:"already_reported,omitempty"` // this reporter's earlier report of it is still open
 }
@@ -65,7 +68,14 @@ type Report struct {
 type ReportDraft struct {
 	Reason  string `json:"reason"`
 	Details string `json:"details"`
+	// B68.40: a message of the room's encrypted group, which Lens cannot read, is reported by a member's app sending
+	// its sequence number in the group and its plaintext, on POST /v1/rooms/{id}/reports. Lens keeps what was sent.
+	Seq  *int64 `json:"seq,omitempty"`
+	Text string `json:"text,omitempty"`
 }
+
+// maxReportedText is the most characters of an encrypted message's plaintext a report carries.
+const maxReportedText = 4000
 
 // SetReportsHide sets LENS_ROOM_REPORTS_HIDE; below 1 it is the default.
 func (s *Store) SetReportsHide(n int) {
@@ -101,12 +111,41 @@ func (s *Store) Report(ctx context.Context, ws, roomID, msgID string, d ReportDr
 	if len(d.Details) > maxReportDetails {
 		return Report{}, invalid("details must be at most %d characters", maxReportDetails)
 	}
-	out := Report{ID: "rrpt_" + strings.ReplaceAll(uuid.NewString(), "-", ""), RoomID: roomID, MessageID: msgID, Reason: d.Reason, Details: d.Details}
+	var text *string
+	switch {
+	case d.Seq != nil && msgID != "":
+		return Report{}, invalid("report an encrypted message on the room's reports, with its seq")
+	case d.Seq != nil:
+		t := strings.TrimSpace(d.Text)
+		if t == "" || utf8.RuneCountInString(t) > maxReportedText || *d.Seq < 1 {
+			return Report{}, invalid("an encrypted message's report carries its seq and its text, at most %d characters", maxReportedText)
+		}
+		text, msgID = &t, fmt.Sprintf("mls:%d", *d.Seq)
+	case d.Text != "":
+		return Report{}, invalid("text comes with the seq of the encrypted message it reports")
+	}
+	out := Report{ID: "rrpt_" + strings.ReplaceAll(uuid.NewString(), "-", ""), RoomID: roomID, MessageID: msgID, Reason: d.Reason, Details: d.Details,
+		Seq: d.Seq, Text: text}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := readable(ctx, tx, ws, roomID); err != nil {
 			return err
 		}
-		if msgID != "" {
+		if d.Seq != nil {
+			// Only the room's members read its group, and only a message the group holds is reported.
+			if _, ok, err := member(ctx, tx, roomID, ws); err != nil {
+				return err
+			} else if !ok {
+				return fmt.Errorf("%w: only the room's members report its encrypted messages", ErrForbidden)
+			}
+			var found bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rooms r JOIN chat_messages m ON m.group_id = r.chat_group_id
+				WHERE r.id = $1 AND m.seq = $2 AND m.kind = 'application')`, roomID, *d.Seq).Scan(&found); err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("%w: no such message in this room's chat", ErrNotFound)
+			}
+		} else if msgID != "" {
 			var found bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_messages WHERE id = $1 AND room_id = $2)`, msgID, roomID).Scan(&found); err != nil {
 				return err
@@ -115,15 +154,15 @@ func (s *Store) Report(ctx context.Context, ws, roomID, msgID string, d ReportDr
 				return fmt.Errorf("%w: no such message in this room", ErrNotFound)
 			}
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO room_reports (id, room_id, message_id, reporter_workspace_id, reason, details)
-			VALUES ($1, $2, $3, $4, $5, $6)
+		err := tx.QueryRow(ctx, `INSERT INTO room_reports (id, room_id, message_id, reporter_workspace_id, reason, details, group_seq, reported_text)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (room_id, message_id, reporter_workspace_id) WHERE resolved_at IS NULL DO NOTHING
-			RETURNING created_at`, out.ID, roomID, msgID, ws, d.Reason, d.Details).Scan(&out.CreatedAt)
+			RETURNING created_at`, out.ID, roomID, msgID, ws, d.Reason, d.Details, d.Seq, text).Scan(&out.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out.AlreadyMade = true
-			return tx.QueryRow(ctx, `SELECT id, reason, details, created_at FROM room_reports
+			return tx.QueryRow(ctx, `SELECT id, reason, details, reported_text, created_at FROM room_reports
 				WHERE room_id = $1 AND message_id = $2 AND reporter_workspace_id = $3 AND resolved_at IS NULL`, roomID, msgID, ws).
-				Scan(&out.ID, &out.Reason, &out.Details, &out.CreatedAt)
+				Scan(&out.ID, &out.Reason, &out.Details, &out.Text, &out.CreatedAt)
 		}
 		return err
 	})
@@ -176,7 +215,7 @@ func (s *Store) ReportQueue(ctx context.Context) ([]ReportedRoom, error) {
 		}
 		for i := range out {
 			rows, err := tx.Query(ctx, `SELECT rr.id, rr.room_id, rr.message_id, rr.reason, rr.details, rr.created_at, rr.reporter_workspace_id,
-				COALESCE(m.body, '') FROM room_reports rr LEFT JOIN room_messages m ON m.id = rr.message_id AND rr.message_id <> ''
+				COALESCE(rr.reported_text, m.body, ''), rr.group_seq FROM room_reports rr LEFT JOIN room_messages m ON m.id = rr.message_id AND rr.message_id <> ''
 				WHERE rr.room_id = $1 AND rr.resolved_at IS NULL ORDER BY rr.created_at DESC, rr.id`, out[i].Room.ID)
 			if err != nil {
 				return err
@@ -184,7 +223,7 @@ func (s *Store) ReportQueue(ctx context.Context) ([]ReportedRoom, error) {
 			out[i].Reports = []ReportedEntry{}
 			for rows.Next() {
 				var e ReportedEntry
-				if err := rows.Scan(&e.ID, &e.RoomID, &e.MessageID, &e.Reason, &e.Details, &e.CreatedAt, &e.ReporterWorkspaceID, &e.MessageBody); err != nil {
+				if err := rows.Scan(&e.ID, &e.RoomID, &e.MessageID, &e.Reason, &e.Details, &e.CreatedAt, &e.ReporterWorkspaceID, &e.MessageBody, &e.Seq); err != nil {
 					rows.Close()
 					return err
 				}
