@@ -145,6 +145,9 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/{}/attachments":    moneySideEither,
 	"/v1/workspaces/{}/agents/{}/attachments/{}": moneySideEither,
 
+	// agent_thread_handler.go (B69.44): an answer to the agent's question, never money
+	"/v1/workspaces/{}/agents/{}/questions/{}/answer": moneySideEither,
+
 	// agent_services_handler.go (B69.1): which services an agent may use, a rule; moves no money
 	"/v1/workspaces/{}/agents/{}/services":              moneySideEither,
 	"/v1/workspaces/{}/agents/{}/services/{}":           moneySideEither,

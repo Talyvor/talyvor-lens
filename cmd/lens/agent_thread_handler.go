@@ -43,6 +43,11 @@ import (
 //	                                                        and its payments as receipts (economy.ThreadTimeline); the
 //	                                                        newest page first, ?cursor= from next_cursor for the one
 //	                                                        before it, ?limit= (1 to 100)
+//	POST /v1/workspaces/{wsID}/agents/{agentID}/questions/{questionID}/answer
+//	                                                        B69.44: {"answer": n} chooses answer n (from 0) of a question
+//	                                                        the agent asked (ask_owner), once (409 after); the choice is
+//	                                                        kept as the record and the answer as the person's message to
+//	                                                        the agent, which starts its reply turn as a message does
 //
 // For the workspace's owner and its role sessions: every role reads and marks read, and every role but Viewer writes
 // (auth.RoleAllows' threadRoutes). An agent's own key, or any other key, gets 403: an agent reads and writes its own
@@ -63,6 +68,8 @@ type agentThreads interface {
 	PostOwnerMessage(ctx context.Context, workspaceID, agentID, authorID, body string, uploads, links []string) (economy.ThreadMessage, error)
 	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
 	ChatList(ctx context.Context, workspaceID, userID string) (economy.ChatList, error)
+	// B69.44: the owner answers a question the agent asked.
+	AnswerQuestion(ctx context.Context, workspaceID, agentID, questionID, answeredBy string, answer int) (economy.ThreadQuestions, economy.ThreadMessage, error)
 }
 
 // threadWriterRoles are the roles that write in an agent's thread beside the owner: every role but Viewer.
@@ -104,6 +111,12 @@ func writeThreadErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrThreadBody), errors.Is(err, economy.ErrThreadCursor), errors.Is(err, economy.ErrThreadAttachment):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, economy.ErrQuestionAnswer):
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, economy.ErrQuestionNotFound):
+		writeJSONErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, economy.ErrQuestionAnswered):
+		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrAttachmentNotFound):
 		writeJSONErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, economy.ErrAttachmentTooBig):
@@ -286,6 +299,26 @@ func mountAgentThreadRoutes(r chi.Router, bank agentThreads, reply threadReplier
 			"chars", utf8.RuneCountInString(m.Body), "attachments", len(m.Attachments))
 		writeJSONOK(w, http.StatusCreated, m)
 		if reply != nil { // B68.3
+			reply(wsID, agentID, m.ID)
+		}
+	}, threadWriterRoles...))
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/questions/{questionID}/answer", threadOwnerSide(bank, func(w http.ResponseWriter, req *http.Request) { // B69.44
+		var in struct {
+			Answer *int `json:"answer"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<10)).Decode(&in); err != nil || in.Answer == nil {
+			writeJSONErr(w, http.StatusBadRequest, "body must be {\"answer\": the chosen answer's number, from 0}")
+			return
+		}
+		wsID, agentID := chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID")
+		asked, m, err := bank.AnswerQuestion(req.Context(), wsID, agentID, chi.URLParam(req, "questionID"), threadPerson(req), *in.Answer)
+		if err != nil {
+			writeThreadErr(w, err)
+			return
+		}
+		slog.Info("agent thread: question answered", "workspace_id", wsID, "agent_id", agentID, "questions", asked.ID)
+		writeJSONOK(w, http.StatusOK, map[string]any{"questions": asked, "message": m})
+		if reply != nil { // the answer is the owner's message: the agent's reply turn starts as for any (B68.3)
 			reply(wsID, agentID, m.ID)
 		}
 	}, threadWriterRoles...))
