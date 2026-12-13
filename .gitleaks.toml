@@ -28,6 +28,9 @@ regexes = [
   '''^a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90$''',
   '''^5a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071$''',
   '''^ac1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9$''',
+  # B68.76: the HPKE keys of the agent made up for internal/mls/testdata/openmls-agent.json's vectors
+  '''^7669c06d0235650b2fb01f958fcf6d4df842089f038edaa96e53b21a4d90e0bb$''',
+  '''^57dcc0b1d5e25f1cc09062c0377ffcdb7c44265948ae8297e6bf54510397778c$''',
   # the placeholder workspace key in docs/quickstart.md
   '''^tlv_ws_1a2b3c4d5e6f7a8b9c0d1e2f30$''',
   # public values, not secrets: Base Sepolia's USDC contract address, a Stripe event id, a Go field

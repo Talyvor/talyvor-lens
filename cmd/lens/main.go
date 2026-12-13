@@ -5265,10 +5265,12 @@ func run() error {
 		callServer := calls.Server{Enabled: cfg.CallsEnabled, URL: cfg.LiveKitURL, InternalURL: cfg.LiveKitInternalURL, APIKey: cfg.LiveKitAPIKey, APISecret: cfg.LiveKitAPISecret}
 		// B68.3: each message the owner writes to an agent starts one reply turn, asked as the agent and billed to it.
 		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
+		// B68.76: after a person's message to an encrypted chat, each agent in it reads it and answers once, billed to it.
+		chatAgentPass := newChatAgentPasser(dualToken, tenantStore, chatAgentAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatWebPairingRoutes(authed, dualToken)                                    // B68.55: the web as a linked device, added by scanning with the phone
-		mountChatDeliveryRoutes(authed, dualToken)                                      // B68.22: the delivery service for encrypted chats
+		mountChatDeliveryRoutes(authed, dualToken, chatAgentPass)                       // B68.22: the delivery service for encrypted chats
 		mountChatGroupRoutes(authed, dualToken)                                         // B68.37: encrypted groups' admins, name and membership events
 		mountRoomChatGroupRoutes(authed, dualToken)                                     // B68.40: a Room's messages on its encrypted group
 		mountChatGroupInviteRoutes(authed, dualToken)                                   // B68.38: invite links for encrypted groups
