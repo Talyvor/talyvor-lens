@@ -11,6 +11,9 @@
 // The webhook's URL is its credential, so it is kept as a provider key is (internal/byok): sealed by internal/envelope
 // with the workspace and kind as aad, accepted only while LENS_PROVIDER_SECRET_KEK is armed, and never returned —
 // an answer names its kind and host. Errors from a delivery are stripped of the URL before anyone logs them.
+//
+// B68.77: a test (synthetic) workspace's posts never leave Lens. Each one's exact body is kept instead, the latest
+// maxCaptures of them, and the testers read them back through the synthetic-key routes (Captured).
 package approvalchat
 
 import (
@@ -71,6 +74,18 @@ type Approval struct {
 // no field for a balance, an account number or a card, so none can be posted.
 type Receipt struct {
 	EntryID, Agent, To, Amount, URL string
+}
+
+// maxCaptures is how many of a test workspace's posts are kept; older ones are deleted as new ones come.
+const maxCaptures = 100
+
+// Capture is one post a test workspace's webhook would have been sent: its kind, approval or receipt, the exact JSON
+// body and when. It holds no part of the webhook's URL.
+type Capture struct {
+	Kind string          `json:"kind"`
+	What string          `json:"what"`
+	Body json.RawMessage `json:"body"`
+	At   time.Time       `json:"at"`
 }
 
 // Store keeps workspaces' webhooks, sealed, and posts approvals to them.
@@ -208,11 +223,12 @@ func (s *Store) PostReceipt(ctx context.Context, workspaceID string, r Receipt) 
 // receipt is marked posted before it goes, so two sweeps reading the same payment never both post it.
 func (s *Store) deliver(ctx context.Context, workspaceID, what, name string, msg func(kind string) any) error {
 	var kind string
-	var approvals, receipts bool
+	var approvals, receipts, test bool
 	var sealed envelope.Sealed
-	err := s.pool.QueryRow(ctx, `SELECT kind, approvals, receipts, key_id, wrapped_dek, dek_nonce, ciphertext, ct_nonce
-		FROM workspace_approval_chat WHERE workspace_id = $1`, workspaceID).Scan(&kind, &approvals, &receipts,
-		&sealed.KeyID, &sealed.WrappedDEK, &sealed.DEKNonce, &sealed.Ciphertext, &sealed.CTNonce)
+	err := s.pool.QueryRow(ctx, `SELECT c.kind, c.approvals, c.receipts, c.key_id, c.wrapped_dek, c.dek_nonce, c.ciphertext, c.ct_nonce,
+			COALESCE(w.synthetic, false)
+		FROM workspace_approval_chat c LEFT JOIN workspaces w ON w.id = c.workspace_id WHERE c.workspace_id = $1`, workspaceID).
+		Scan(&kind, &approvals, &receipts, &sealed.KeyID, &sealed.WrappedDEK, &sealed.DEKNonce, &sealed.Ciphertext, &sealed.CTNonce, &test)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -245,6 +261,9 @@ func (s *Store) deliver(ctx context.Context, workspaceID, what, name string, msg
 		// A sweep reads minutes back, so a day of marks is plenty.
 		_, _ = s.pool.Exec(ctx, `DELETE FROM approval_chat_receipts WHERE workspace_id = $1 AND posted_at < NOW() - INTERVAL '1 day'`, workspaceID)
 	}
+	if test {
+		return s.capture(ctx, workspaceID, kind, strings.TrimSuffix(what, "s"), body)
+	}
 	for try := 1; ; try++ {
 		again, err := s.send(ctx, hook, body)
 		if err == nil || !again || try == s.tries {
@@ -259,6 +278,41 @@ func (s *Store) deliver(ctx context.Context, workspaceID, what, name string, msg
 		case <-time.After(time.Duration(try) * s.pause):
 		}
 	}
+}
+
+// capture keeps body as what a test workspace's webhook would have been sent, and only the latest maxCaptures.
+func (s *Store) capture(ctx context.Context, workspaceID, kind, what string, body []byte) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO approval_chat_captures (workspace_id, kind, what, body) VALUES ($1, $2, $3, $4)`,
+		workspaceID, kind, what, string(body)); err != nil { // a string: under PgBouncer a []byte would be bytea (B39.1)
+		return fmt.Errorf("approvalchat: keep a test workspace's %s: %w", what, err)
+	}
+	_, _ = s.pool.Exec(ctx, `DELETE FROM approval_chat_captures WHERE workspace_id = $1 AND id <= (
+		SELECT id FROM approval_chat_captures WHERE workspace_id = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)`, workspaceID, maxCaptures)
+	return nil
+}
+
+// Captured is what a test workspace's webhook would have been sent, newest last; test is false, and there are none,
+// for a workspace that is not a test one.
+func (s *Store) Captured(ctx context.Context, workspaceID string) (posts []Capture, test bool, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT synthetic FROM workspaces WHERE id = $1), false)`, workspaceID).
+		Scan(&test); err != nil || !test {
+		return nil, false, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT kind, what, body, created_at FROM approval_chat_captures WHERE workspace_id = $1 ORDER BY id`,
+		workspaceID)
+	if err != nil {
+		return nil, true, fmt.Errorf("approvalchat: read a test workspace's posts: %w", err)
+	}
+	defer rows.Close()
+	posts = []Capture{}
+	for rows.Next() {
+		var c Capture
+		if err := rows.Scan(&c.Kind, &c.What, &c.Body, &c.At); err != nil {
+			return nil, true, err
+		}
+		posts = append(posts, c)
+	}
+	return posts, true, rows.Err()
 }
 
 // send posts body once; again says whether another try is safe and may succeed. Its error never holds the URL.
