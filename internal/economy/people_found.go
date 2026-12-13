@@ -29,6 +29,10 @@ import (
 // number or email nobody holds, one whose person has not said yes, and a person whose identity check has not passed
 // answer the same words, padded to the same time (personFindFloor). Every lookup, by find or by a payment, counts
 // against the account's limit an hour.
+//
+// B68.78: a payment also names a person by their chat id (cp_…, B68.23) when they are the paying account's accepted
+// contact and neither has blocked the other; they are then paid as their name would pay them. Anyone else's chat id is
+// the same nobody.
 
 var (
 	// ErrPersonNotFound is the one answer for a name, number or email that finds nobody, for whatever reason; it is
@@ -136,6 +140,8 @@ func PersonNameFor(raw string) (name, key string, err error) {
 		return bad("a Talyvor name uses only the letters a to z, digits, dots and underscores")
 	case !personNameShape.MatchString(name):
 		return bad("a Talyvor name starts and ends with a letter or a digit, and never has two dots or underscores together")
+	case strings.HasPrefix(name, chatProfilePrefix):
+		return bad("a Talyvor name does not start with cp_, which names a contact")
 	}
 	key = nameKey(name)
 	if reservedPersonNames[key] || strings.Contains(key, "talyvor") {
@@ -168,11 +174,13 @@ func personPhone(raw string) string {
 	return p
 }
 
-// personQuery says what to is — a "name", a "phone" number or an "email" — and answers it as it is kept, or "" when it
-// cannot be anyone's.
+// personQuery says what to is — a "name", a "phone" number, an "email" or a "contact"'s chat id (B68.78) — and answers
+// it as it is kept, or "" when it cannot be anyone's.
 func personQuery(to string) (kind, value string) {
 	to = strings.TrimSpace(to)
 	switch {
+	case strings.HasPrefix(to, chatProfilePrefix):
+		return "contact", to
 	case strings.Contains(to, "@") && !strings.HasPrefix(to, "@"):
 		if e, err := personEmail(to); err == nil {
 			return "email", e
@@ -344,15 +352,16 @@ type FoundPerson struct {
 // FindPerson looks up to — an exact Talyvor name, phone number or email — for workspaceID, counting it against the
 // account's limit an hour, and answers the person's shown name or ErrPersonNotFound.
 func (s *DualTokenStore) FindPerson(ctx context.Context, workspaceID, to string) (FoundPerson, error) {
-	p, err := s.lookUpPerson(ctx, workspaceID, to)
+	p, err := s.lookUpPerson(ctx, workspaceID, "", to)
 	if err != nil {
 		return FoundPerson{}, err
 	}
 	return FoundPerson{ShownName: p.ShownName}, nil
 }
 
-// lookUpPerson is FindPerson with what paying the person needs.
-func (s *DualTokenStore) lookUpPerson(ctx context.Context, workspaceID, to string) (foundPerson, error) {
+// lookUpPerson is FindPerson with what paying the person needs; chatUser, when it is not "", is whose contacts a chat id
+// names (B68.78).
+func (s *DualTokenStore) lookUpPerson(ctx context.Context, workspaceID, chatUser, to string) (foundPerson, error) {
 	if strings.TrimSpace(to) == "" {
 		return foundPerson{}, fmt.Errorf("%w: give a name, phone number or email", ErrPersonFinding)
 	}
@@ -361,7 +370,7 @@ func (s *DualTokenStore) lookUpPerson(ctx context.Context, workspaceID, to strin
 	}
 	floor := time.Now().Add(personFindFloor)
 	defer func() { time.Sleep(time.Until(floor)) }()
-	p, found, err := s.resolvePerson(ctx, to)
+	p, found, err := s.resolvePerson(ctx, chatUser, to)
 	switch {
 	case err != nil:
 		return foundPerson{}, err
@@ -399,17 +408,27 @@ func (s *DualTokenStore) countLookup(ctx context.Context, workspaceID string) er
 	return tx.Commit(ctx)
 }
 
-// resolvePerson finds the person to names who said yes to being found that way and whose identity check has passed.
-func (s *DualTokenStore) resolvePerson(ctx context.Context, to string) (foundPerson, bool, error) {
+// resolvePerson finds the person to names who said yes to being found that way, or chatUser's contact a chat id names
+// (B68.78), and whose identity check has passed.
+func (s *DualTokenStore) resolvePerson(ctx context.Context, chatUser, to string) (foundPerson, bool, error) {
 	kind, value := personQuery(to)
-	if kind == "" {
+	if kind == "contact" {
+		user, err := chatContactUser(ctx, s.pool, chatUser, value)
+		if err != nil {
+			return foundPerson{}, false, err
+		}
+		value = user // the account their chat id is theirs on: their first, or one they opened after it
+	}
+	if kind == "" || value == "" {
 		return foundPerson{}, false, nil
 	}
 	var p foundPerson
 	err := s.pool.QueryRow(ctx, `SELECT f.person_id, f.person_key, f.first_workspace_id, f.receive_workspace_id, pe.phone_sandbox
 		FROM people_found f JOIN people pe ON pe.id = f.person_id
 		WHERE CASE $1 WHEN 'name' THEN f.by_name AND f.name = $2 WHEN 'phone' THEN f.by_phone AND pe.phone = $2
-			WHEN 'email' THEN f.by_email AND f.email = $2 ELSE false END`, kind, value).
+			WHEN 'email' THEN f.by_email AND f.email = $2
+			WHEN 'contact' THEN pe.deleted_at IS NULL AND (f.first_workspace_id = $2
+				OR f.person_key = (SELECT pa.person_key FROM person_accounts pa WHERE pa.workspace_id = $2)) ELSE false END`, kind, value).
 		Scan(&p.personID, &p.personKey, &p.firstID, &p.receiveID, &p.phoneSandbox)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return foundPerson{}, false, nil
