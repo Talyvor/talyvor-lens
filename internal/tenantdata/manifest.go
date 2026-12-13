@@ -398,6 +398,7 @@ var Manifest = map[string]Entry{
 	"workspace_provider_keys":      {Delete, "B27.26: the workspace's own provider keys (BYOK), sealed; deleting the row is the end of Talyvor's custody"},
 	"workspace_approval_chat":      {Delete, "B56.16: the workspace's Slack, Teams or Discord (B68.65) incoming webhook approvals and receipts are posted to, sealed; deleting the row disconnects it"},
 	"approval_chat_receipts":       {Delete, "B68.65: which of the workspace's payments had a receipt posted to its webhook, a day of them, so none is posted twice"},
+	"approval_chat_captures":       {Delete, "B68.77: a test workspace's approvals and receipts as its webhook would have been sent them, the latest 100"},
 	"workspace_sso_connections":    {Delete, "B56.18: the workspace's identity provider — issuer, client id and its client secret, sealed"},
 	"workspace_sso_domains":        {Delete, "B56.18: the email domains its single sign-on covers, and whether each is proven"},
 	"webauthn_challenges":          {Delete, ""},

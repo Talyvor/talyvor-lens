@@ -3341,6 +3341,11 @@ func run() error {
 	}
 	// B17.1 — synthetic test workspaces, only when LENS_SYNTHETIC_KEY is set.
 	syntheticAnswers := storedanswers.New(pool, redisClient)
+	// B68.77 — a test workspace's Slack, Teams or Discord posts, kept instead of sent; only while webhooks can be kept.
+	var syntheticChat syntheticChatPosts
+	if approvalChat != nil {
+		syntheticChat = approvalChat
+	}
 	mountSyntheticRoutes(limited, cfg.SyntheticKey, syntheticDeps{
 		workspaces: wsManager,
 		credits:    dualToken,
@@ -3354,9 +3359,10 @@ func run() error {
 		// B25.7 — a test user's loan instalment, bill, refund and card purchase brought due now.
 		due: syntheticDue,
 		// B54.45 — a .test domain's DKIM key, for an email confirming a deal.
-		dkim:     syntheticDKIM,
-		roles:    wsManager,
-		roleMint: roleMint,
+		dkim:      syntheticDKIM,
+		roles:     wsManager,
+		roleMint:  roleMint,
+		chatPosts: syntheticChat,
 	})
 	mountProvisionRoute(limited, cfg.ProvisionSecret, screenedSignups{wsManager, screener},
 		newWorkspaceStarter(dualToken, cfg.StarterTestMoneyULXC),
