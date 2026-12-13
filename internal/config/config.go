@@ -656,7 +656,8 @@ type Config struct {
 	// agent's Agent Card names its own URL and its key's under it (B45.23).
 	PublicURL string
 	// SignInRealSites lets Sign in with Talyvor serve real sites, not only test ones (env: LENS_SIGN_IN_REAL_SITES,
-	// B68.58). Off by default, and off until the privacy text covers giving a site a person's name and adult status.
+	// B68.58). Off by default, and off until the privacy text covers giving a site a person's name and adult status,
+	// and until "checked adult" rests on the date of birth read off the identity document, not the one the person gave.
 	SignInRealSites bool
 	// PersonaAPIKey and PersonaTemplateID are Persona's API key and the inquiry template of its "KYC" solution (env:
 	// LENS_PERSONA_API_KEY, LENS_PERSONA_TEMPLATE_ID, B30.112): with both set a person's identity check (L2) goes to

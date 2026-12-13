@@ -175,8 +175,10 @@ type VerificationCheck struct {
 	// identity check confirms: a lockdown's lift goes only to that session, for a re-check matching the earlier one.
 	RequestedSession  string `json:"-"`
 	DateOfBirthDigest string `json:"-"`
-	// Adult is whether the date of birth an identity check confirms was 18 years or more before the check (B68.58):
-	// a yes or no, never the date. Nil for a check of another level, or one made before it was kept.
+	// Adult is whether the date of birth an identity check was given was 18 years or more before the check (B68.58):
+	// a yes or no, never the date. Nil for a check of another level, or one made before it was kept. Until the date
+	// Persona reads off the document is compared with it (kyc_real.go's shortcut), it is the date the person gave,
+	// which is why Sign in with Talyvor's real sites stay off (LENS_SIGN_IN_REAL_SITES).
 	Adult *bool `json:"-"`
 	// ProviderStatus is the provider's own word for where the check stands (Persona's inquiry status), kept for
 	// support only: Detail says it in plain words (B65.1).
