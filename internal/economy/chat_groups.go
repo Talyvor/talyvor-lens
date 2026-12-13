@@ -75,15 +75,30 @@ type ChatGroupEvent struct {
 	At      time.Time       `json:"at"`
 }
 
-// chatGroupRole is userID's role in groupID inside tx: "" when they hold none.
+// chatGroupRole is userID's role in groupID inside tx: "" when they hold none. In a room's group (B68.40) the room
+// decides it: its owner's and editors' people are admins, its other people in the group members, and anyone who left
+// the room holds none, whatever chat_group_roles still says.
 func chatGroupRole(ctx context.Context, tx pgx.Tx, groupID []byte, userID string) (string, error) {
+	room, err := roomChatStanding(ctx, tx, groupID, userID)
+	if err != nil {
+		return "", err
+	}
+	if room.linked && !room.reads() {
+		return "", nil
+	}
 	var role string
-	err := tx.QueryRow(ctx, `SELECT role FROM chat_group_roles WHERE group_id = $1 AND user_id = $2`, groupID, userID).Scan(&role)
+	err = tx.QueryRow(ctx, `SELECT role FROM chat_group_roles WHERE group_id = $1 AND user_id = $2`, groupID, userID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("economy: chat groups: %w", err)
+	}
+	if room.linked {
+		role = chatRoleMember
+		if room.admin() && !isChatAgent(userID) {
+			role = chatRoleAdmin
+		}
 	}
 	return role, nil
 }
@@ -168,6 +183,12 @@ func moveChatGroupPeople(ctx context.Context, tx pgx.Tx, groupID []byte, seq int
 		went = true
 	}
 	if !went {
+		return nil
+	}
+	// B68.40: a room's group has the room's owner and editors as admins; it promotes no one of its own.
+	if room, err := roomChatStanding(ctx, tx, groupID, userID); err != nil {
+		return err
+	} else if room.linked {
 		return nil
 	}
 	var promoted string

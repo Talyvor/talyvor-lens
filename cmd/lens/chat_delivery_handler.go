@@ -58,7 +58,8 @@ func writeChatDeliveryErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, economy.ErrChatDeviceUnproven): // B50.73
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrChatEpoch), errors.Is(err, economy.ErrChatGroupTaken), errors.Is(err, economy.ErrChatGroupFull),
-		errors.Is(err, economy.ErrChatLastAdmin), errors.Is(err, economy.ErrChatRoomLinked), errors.Is(err, economy.ErrChatRoomRoles):
+		errors.Is(err, economy.ErrChatLastAdmin), errors.Is(err, economy.ErrChatRoomLinked), errors.Is(err, economy.ErrChatRoomRoles),
+		errors.Is(err, economy.ErrChatRoomLinks):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, economy.ErrChatDeliveryBusy):
 		w.Header().Set("Retry-After", "60")

@@ -393,14 +393,10 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 	if err != nil {
 		return 0, 0, err
 	}
-	admin := role == chatRoleAdmin
-	// B68.40: in a room's group the admins are the room's owner and editors, and only the room's people are added.
+	admin := role == chatRoleAdmin // B68.40: in a room's group, the room's owner and editors (chatGroupRole)
 	room, err := roomChatStanding(ctx, tx, groupID, userID)
 	if err != nil {
 		return 0, 0, err
-	}
-	if room.linked {
-		admin = room.admin()
 	}
 	// B68.39: an agent's key adds and removes no one.
 	if isChatAgent(userID) {

@@ -730,6 +730,9 @@ func (s *Store) ChangeMember(ctx context.Context, actor, roomID, target string, 
 				roomID, target); err != nil {
 				return err
 			}
+			if err := syncChatRoles(ctx, tx, roomID); err != nil {
+				return err
+			}
 			if err := touch(ctx, tx, roomID); err != nil {
 				return err
 			}
@@ -824,6 +827,9 @@ func (s *Store) moderateMember(ctx context.Context, actor, roomID, target string
 		if err != nil {
 			return err
 		}
+		if err := syncChatRoles(ctx, tx, roomID); err != nil {
+			return err
+		}
 		if err := touch(ctx, tx, roomID); err != nil {
 			return err
 		}
@@ -836,8 +842,9 @@ func (s *Store) moderateMember(ctx context.Context, actor, roomID, target string
 	return out, err
 }
 
-// syncChatRoles makes the roles in roomID's encrypted group follow the room's (B68.40): its owner's and editors' people
-// are admins, everyone else a member.
+// syncChatRoles makes the roles roomID's encrypted group shows follow the room's (B68.40): its owner's and editors'
+// people are admins, everyone else a member. What anyone may do in the group is read from the room itself
+// (economy.chatGroupRole); this keeps what the group shows the same.
 func syncChatRoles(ctx context.Context, tx pgx.Tx, roomID string) error {
 	_, err := tx.Exec(ctx, `UPDATE chat_group_roles g SET role = CASE WHEN EXISTS (SELECT 1 FROM room_members m
 			WHERE m.room_id = r.id AND m.user_id = g.user_id AND m.removed_at IS NULL AND m.role IN ('owner', 'editor'))

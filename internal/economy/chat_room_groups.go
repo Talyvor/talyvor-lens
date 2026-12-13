@@ -34,6 +34,8 @@ var (
 	ErrChatRoomAddRefused = errors.New("economy: a room's chat adds only the devices of the room's members")
 	// ErrChatRoomReadOnly is a message from a viewer, a muted member, or into a locked or closed room.
 	ErrChatRoomReadOnly = errors.New("economy: you can't send messages in this room")
+	// ErrChatRoomLinks is an invite link to a room's chat: its people are the room's, who join the room.
+	ErrChatRoomLinks = errors.New("economy: a room's chat has no invite links: invite people to the room")
 	// ErrChatRoomRoles is a role changed in a room's chat: its admins are the room's owner and editors.
 	ErrChatRoomRoles = errors.New("economy: in a room's chat the admins are the room's owner and editors: change it on the room")
 )

@@ -22,12 +22,13 @@ import (
 // Carol; a plain-text post is now ROOM_MESSAGES_ENCRYPTED, a page is empty and marked encrypted, and the plain message
 // stored before is untouched. Carol reports Bob's message: the report holds the text she sent and its place, nothing
 // more. Bob, removed from the room, reads and sends nothing, and Ada's device is told to remove him; made an editor,
-// Carol is an admin of the group; muted, she sends nothing.
+// Carol is an admin of the group, whose roles and links follow the room (409); muted, she sends nothing.
 func TestB6840_ARoomsMessagesMoveOntoItsEncryptedGroupAndItsPeopleFollowTheRoom(t *testing.T) {
 	c := newB6823People(t, "ws-b6840-room")
 	ctx := context.Background()
 	mountChatGroupRoutes(c.r, c.store)
 	mountRoomChatGroupRoutes(c.r, c.store)
+	mountChatGroupInviteRoutes(c.r, c.store)
 	store := rooms.NewStore(c.pool, 3000) // as Lens runs it: LENS_ROOM_MESSAGES unset
 	store.SetMarket(market.NewStore(c.pool))
 	store.SetKeys(tenant.NewStore(c.pool))
@@ -219,6 +220,10 @@ func TestB6840_ARoomsMessagesMoveOntoItsEncryptedGroupAndItsPeopleFollowTheRoom(
 	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/groups/"+b6821b64(c.group)+"/roles",
 		`{"device_id":"`+adaDev.id+`","person":"`+carolID+`","role":"member"}`); code != http.StatusConflict {
 		t.Fatalf("a role changed in the group, not the room = %d %v; want 409", code, out)
+	}
+	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/groups/"+b6821b64(c.group)+"/invites",
+		`{"device_id":"`+adaDev.id+`","days":1,"uses":1}`); code != http.StatusConflict {
+		t.Fatalf("an invite link to the room's group = %d %v; want 409: people join the room", code, out)
 	}
 	muted := true
 	if _, err := store.ChangeMember(ctx, wsOf[c.ada], room.ID, wsOf[c.carol], rooms.MemberChange{Muted: &muted}); err != nil {
