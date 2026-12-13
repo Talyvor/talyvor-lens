@@ -245,6 +245,17 @@ type Config struct {
 	APNsTopic      string
 	APNsSandbox    bool
 	FCMCredentials string
+	// B68.48 — calls in Talyvor Chat, on the LiveKit media server beside lens (docker-compose.yaml, profile "calls").
+	// CallsEnabled (LENS_CALLS_ENABLED, default false) is the switch: off, lens answers "Calls aren't on yet." and is
+	// otherwise unchanged. LiveKitURL (LENS_LIVEKIT_URL, e.g. wss://calls.talyvor.com) is where a phone joins a call;
+	// LiveKitInternalURL (LENS_LIVEKIT_INTERNAL_URL, default http://livekit:7880) is where lens checks the server
+	// answers. LiveKitAPIKey and LiveKitAPISecret (LENS_LIVEKIT_API_KEY, LENS_LIVEKIT_API_SECRET) sign call tokens;
+	// the livekit container reads the same two from lens.env.
+	CallsEnabled       bool
+	LiveKitURL         string
+	LiveKitInternalURL string
+	LiveKitAPIKey      string
+	LiveKitAPISecret   string
 
 	// Global rate limits (Item 8). Zero = no global cap.
 	//
@@ -1571,6 +1582,11 @@ func Load() (*Config, error) {
 		APNsTopic:             os.Getenv("LENS_APNS_TOPIC"),
 		APNsSandbox:           os.Getenv("LENS_APNS_SANDBOX") == "true",
 		FCMCredentials:        os.Getenv("LENS_FCM_CREDENTIALS"),
+		CallsEnabled:          parseBoolEnv("LENS_CALLS_ENABLED"),
+		LiveKitURL:            os.Getenv("LENS_LIVEKIT_URL"),
+		LiveKitInternalURL:    getEnv("LENS_LIVEKIT_INTERNAL_URL", "http://livekit:7880"),
+		LiveKitAPIKey:         os.Getenv("LENS_LIVEKIT_API_KEY"),
+		LiveKitAPISecret:      os.Getenv("LENS_LIVEKIT_API_SECRET"),
 		DeviceTestAttestation: os.Getenv("LENS_DEVICE_TEST_ATTESTATION") == "true",
 		VAPIDPrivateKey:       os.Getenv("LENS_VAPID_PRIVATE_KEY"),
 		VAPIDSubject:          getEnv("LENS_VAPID_SUBJECT", "mailto:support@talyvor.com"),

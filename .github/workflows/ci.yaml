@@ -412,6 +412,30 @@ jobs:
           if out=$(./scripts/check-compose-secrets.sh "$t"); then echo "$out"; echo "the check passed a compose file that defaults POSTGRES_PASSWORD"; exit 1; fi
           echo "$out" | grep -q "secret-shaped variable 'POSTGRES_PASSWORD'" || { echo "$out"; echo "the check failed without naming POSTGRES_PASSWORD"; exit 1; }
 
+  # B68.48: the LiveKit media server for calls comes up from docker-compose.yaml (profile `calls`) and answers, and a
+  # plain `docker compose up` does not start it. The key and secret are made up here, for this run only.
+  livekit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      POSTGRES_PASSWORD: ci-only
+      LENS_DOMAIN: localhost
+      MEMBER_SYNC_SECRET: ci-only
+      DOCS_GATEWAY_AUTH_SECRET: ci-only
+      TRACK_GATEWAY_AUTH_SECRET: ci-only
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: LiveKit comes up from the compose file and answers
+        run: |
+          printf 'LENS_LIVEKIT_API_KEY=ci\nLENS_LIVEKIT_API_SECRET=%s\n' "$(openssl rand -hex 32)" > lens.env
+          if docker compose config --services | grep -qx livekit; then echo "a plain docker compose up would start livekit"; exit 1; fi
+          docker compose --profile calls up -d --wait --wait-timeout 180 livekit || { docker compose --profile calls logs livekit; exit 1; }
+          test "$(docker compose --profile calls exec -T livekit wget -qO- http://127.0.0.1:7880/)" = OK
+          env=$(docker compose --profile calls exec -T livekit sh -c 'tr "\0" "\n" < /proc/1/environ | cut -d= -f1')
+          test "$env" = LIVEKIT_KEYS || { echo "the media server's process holds more than its keys: $env"; exit 1; }
+          docker compose --profile calls down
+
   # B28.259: no committed file may hold a secret. gitleaks' default ruleset over the whole tree,
   # pinned by digest in scripts/secret-scan.sh; a made-up test value is allowlisted in .gitleaks.toml
   # by its exact value, never by path. The second step plants a fresh Stripe-shaped key in a test
