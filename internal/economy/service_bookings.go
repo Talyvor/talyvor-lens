@@ -305,8 +305,18 @@ func (s *DualTokenStore) holdServiceBooking(ctx context.Context, b ServiceBookin
 	if err := s.packageGuard(ctx, tx, b); err != nil {
 		return err
 	}
-	var hold string
+	var hold, planApproval string
 	if minor > 0 {
+		// B69.9: the owner's signed plan approval covers it, under the plan's lock, so the sum booked under it is read once.
+		cover, err := s.planCover(ctx, tx, cur)
+		if err != nil {
+			return err
+		}
+		if cover != nil {
+			req := agentRequestFrom(ctx)
+			req.Approved, req.AboveServiceLimit, req.plan = true, false, cover
+			ctx, planApproval = WithAgentRequest(ctx, req), cover.shown.ApprovalID
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM money_accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []string{from.companyID, from.id}); err != nil {
 			return fmt.Errorf("economy: service booking: %w", err)
 		}
@@ -339,8 +349,8 @@ func (s *DualTokenStore) holdServiceBooking(ctx context.Context, b ServiceBookin
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE service_bookings SET status = $2, attempt = $3, hold_account_id = $4, paid_from = $5, detail = '', updated_at = now()
-		WHERE id = $1`, b.ID, BookingBooking, attempt, hold, from.id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE service_bookings SET status = $2, attempt = $3, hold_account_id = $4, paid_from = $5, detail = '', updated_at = now(),
+		plan_approval_id = $6 WHERE id = $1`, b.ID, BookingBooking, attempt, hold, from.id, planApproval); err != nil {
 		return fmt.Errorf("economy: service booking: %w", err)
 	}
 	return tx.Commit(ctx)

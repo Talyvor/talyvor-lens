@@ -1893,6 +1893,10 @@ func run() error {
 	if n, err := strconv.Atoi(os.Getenv("LENS_PERSON_LOOKUPS_PER_HOUR")); err == nil {
 		dualToken.SetPersonLookupsPerHour(n)
 	}
+	// B68.35: how many chat invites a person may text a day, a setting Nick fills; unset or 0, none are texted.
+	if n, err := strconv.Atoi(os.Getenv("LENS_CHAT_INVITE_TEXTS_PER_DAY")); err == nil {
+		dualToken.SetChatInviteTextsPerDay(n)
+	}
 	// B30.5: every agent's Know Your Agent credential, signed with Ed25519.
 	kyaKey, kyaEphemeral, err := kya.ParseKey(cfg.KYASigningKey)
 	if err != nil {
@@ -3265,6 +3269,8 @@ func run() error {
 		pub.Get("/v1/public/chat-shares/{token}", publicChatShareHandler(pool))
 		// B69.4 — a shared plan's page, read by anyone holding its link: only what the owner chose it shows.
 		pub.Get("/v1/public/plan-shares/{token}", publicPlanShareHandler(dualToken))
+		// B68.35 — what a chat invite link shows whoever opens it: only its sender's chosen name and when it expires.
+		pub.Get("/v1/public/chat-invites/{token}", publicChatInviteHandler(dualToken))
 
 		// B51.2 — whether a card can be charged, for /pricing: "live", "test" or "off". Never any part of the key.
 		pub.Get("/v1/pricing", publicPricingHandler(billing.CardPayments(cfg.BillingEnabled, cfg.StripeSecretKey)))
@@ -5270,6 +5276,7 @@ func run() error {
 		mountChatPushRoutes(authed, dualToken)                                          // B68.26: a push for a new chat message, with no content
 		mountChatCallRoutes(authed, callServer, dualToken)                              // B68.48, B68.49: calls, for a chat's member devices
 		mountChatPeopleRoutes(authed, dualToken)                                        // B68.23: handles, finding someone, contacts and blocking
+		mountChatInviteRoutes(authed, dualToken, partnerRegistry.TextMessages)          // B68.35: a link for someone not on Talyvor yet
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
 		mountPlanShareRoutes(authed, dualToken)                                         // B69.4: share a plan by link

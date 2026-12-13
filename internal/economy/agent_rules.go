@@ -213,6 +213,9 @@ type AgentRequest struct {
 	// AboveServiceLimit: a booking above the most its service connection allows for one booking (B69.6), so it waits
 	// for the owner's approval, whatever the rules allow. Every rule still judges it.
 	AboveServiceLimit bool
+	// plan is the owner's plan approval that covers this booking (B69.9, planCover): with Approved, it needs no approval
+	// of its own, and its record names the plan approval. Every other rule still judges it.
+	plan *usedApproval
 	// Own is the movement in its own currency when it moves money from a currency account or a card, as the rules
 	// judge it (B61.12, judgedAmount); zero for LXC, and PaidFrom's account or card amount stands in for it.
 	Own partners.Money
@@ -1269,6 +1272,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 	if req.Approved {
 		rule = ProofRuleMandate
 	}
+	if req.Approved && req.plan != nil {
+		rule = ProofRulePlan
+	}
 	if overLine && req.Approved {
 		return ruleRefusal("this pull is over the second approver line, so it needs two approvers, and the mandate was signed by one")
 	}
@@ -1347,6 +1353,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 				return need
 			}
 		}
+	}
+	if used == nil && req.Approved && req.plan != nil { // B69.9: its record is the owner's signed plan approval
+		used = req.plan
 	}
 	if err := recordRuleSpend(ctx, tx, workspaceID, agentID, ref, j); err != nil {
 		return err
@@ -1714,6 +1723,9 @@ type AgentApproval struct {
 	// country, or paid in its account's currency (B41.110), and for no amount.
 	PayeeCountryAsked  bool `json:"payee_country_asked"`
 	PayeeCurrencyAsked bool `json:"payee_currency_asked"`
+	// Plan is what a plan approval names (B69.9): the plan, every item with its price, the total and their digest, as
+	// the owner signs it; null for every other approval.
+	Plan *PlanShown `json:"plan"`
 }
 
 // agentApprovalColumns reads an approval, unaliased, from agent_approvals: the paying agent's name and the payer's balance now too.
@@ -1774,7 +1786,11 @@ func (s *DualTokenStore) GetAgentApproval(ctx context.Context, workspaceID, appr
 	if err != nil {
 		return a, fmt.Errorf("economy: approval: %w", err)
 	}
-	return a, nil
+	one := []AgentApproval{a}
+	if err := withPlans(ctx, s.pool, workspaceID, one); err != nil { // B69.9
+		return a, err
+	}
+	return one[0], nil
 }
 
 // ListAgentApprovals reads a workspace's approvals, newest first.
@@ -1793,7 +1809,10 @@ func (s *DualTokenStore) ListAgentApprovals(ctx context.Context, workspaceID str
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, withPlans(ctx, s.pool, workspaceID, out) // B69.9
 }
 
 // DecideAgentApproval approves or denies a pending approval still within its life. Over the second-approver line
