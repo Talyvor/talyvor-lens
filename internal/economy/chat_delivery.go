@@ -257,6 +257,11 @@ func (s *DualTokenStore) PostChatMessage(ctx context.Context, userID, deviceID s
 
 	switch m.ContentType {
 	case mlskeys.ContentProposal:
+		// B68.39: an agent's key proposes no add and no remove but its own leaving.
+		if isChatAgent(userID) && m.Proposal != nil && (m.Proposal.Type == mlskeys.ProposalAdd ||
+			(m.Proposal.Type == mlskeys.ProposalRemove && int64(m.Proposal.RemoveLeaf) != me.leaf)) {
+			return ChatPosted{}, ErrChatAgentKey
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO chat_group_proposals (group_id, epoch, proposal_ref, message) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (group_id, proposal_ref) DO NOTHING`, groupID, epoch, m.ProposalRef, message); err != nil {
 			return ChatPosted{}, fmt.Errorf("economy: chat delivery: %w", err)
@@ -344,6 +349,14 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		return 0, 0, err
 	}
 	admin := role == chatRoleAdmin
+	// B68.39: an agent's key adds and removes no one.
+	if isChatAgent(userID) {
+		for _, p := range proposals {
+			if p.Type == mlskeys.ProposalAdd || p.Type == mlskeys.ProposalRemove {
+				return 0, 0, ErrChatAgentKey
+			}
+		}
+	}
 
 	for i, p := range proposals {
 		if p.Type != mlskeys.ProposalRemove {
@@ -355,7 +368,16 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		}
 		person, ownGoing := people[leaf], people[leaf] == people[proposers[i]]
 		if !admin && person != userID && !ownGoing {
-			return 0, 0, ErrChatNotAdmin
+			// B68.39: an agent's owner removes it as an admin does.
+			owner := ""
+			if isChatAgent(person) {
+				if owner, err = chatAgentOwner(ctx, tx, person); err != nil {
+					return 0, 0, err
+				}
+			}
+			if owner != userID {
+				return 0, 0, ErrChatNotAdmin
+			}
 		}
 		if ownGoing {
 			leaving[person] = true
@@ -384,17 +406,28 @@ func (s *DualTokenStore) applyChatCommit(ctx context.Context, tx pgx.Tx, userID 
 		if err != nil {
 			return 0, 0, fmt.Errorf("economy: chat delivery: %w", err)
 		}
-		if !admin && owner != userID {
-			return 0, 0, ErrChatNotAdmin
-		}
-		ok, err := mayChat(ctx, tx, userID, owner)
-		if err == nil && !ok {
-			ok, err = chatJoinAsked(ctx, tx, userID, owner, groupID) // B68.38: they asked to join by a link
-		}
-		if err != nil {
-			return 0, 0, err
-		} else if !ok {
-			return 0, 0, ErrChatAddRefused
+		if isChatAgent(owner) {
+			// B68.39: an agent is added by its owner only, admin or not, and by no one else.
+			agentOwner, err := chatAgentOwner(ctx, tx, owner)
+			if err != nil {
+				return 0, 0, err
+			}
+			if agentOwner == "" || agentOwner != userID {
+				return 0, 0, ErrChatAgentNotOwner
+			}
+		} else {
+			if !admin && owner != userID {
+				return 0, 0, ErrChatNotAdmin
+			}
+			ok, err := mayChat(ctx, tx, userID, owner)
+			if err == nil && !ok {
+				ok, err = chatJoinAsked(ctx, tx, userID, owner, groupID) // B68.38: they asked to join by a link
+			}
+			if err != nil {
+				return 0, 0, err
+			} else if !ok {
+				return 0, 0, ErrChatAddRefused
+			}
 		}
 		for _, d := range leaves {
 			if d == device {
