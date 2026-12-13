@@ -63,22 +63,13 @@ func (s *DualTokenStore) SetChatDeviceVoIP(ctx context.Context, userID, deviceID
 	return nil
 }
 
-// chatCallColumns reads a call, with a call that rang out unanswered ended at the end of its ringing; ring names the
-// query's parameter holding calls.JoinWindow in seconds.
-func chatCallColumns(ring string) string {
-	return fmt.Sprintf(`c.id, c.started_at,
-	COALESCE(c.ended_at, CASE WHEN NOT c.answered AND c.started_at < now() - make_interval(secs => %[1]s)
-		THEN c.started_at + make_interval(secs => %[1]s) END),
-	c.answered`, ring)
-}
-
+// scanChatCall reads a call's id, start, end and whether it was answered. A query reading one ends a call that rang
+// out unanswered at the end of its ringing (calls.JoinWindow, in seconds, as a parameter).
 func scanChatCall(row pgx.Row) (ChatCall, error) {
 	var c ChatCall
 	err := row.Scan(&c.ID, &c.StartedAt, &c.EndedAt, &c.Answered)
 	return c, err
 }
-
-const chatMemberDevice = `EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = %s AND m.device_id = %s AND m.left_epoch IS NULL)`
 
 // StartChatCall starts a call in groupID from userID's live device deviceID, a member of it, and rings the others.
 func (s *DualTokenStore) StartChatCall(ctx context.Context, userID, deviceID string, groupID []byte) (ChatCall, error) {
@@ -87,7 +78,7 @@ func (s *DualTokenStore) StartChatCall(ctx context.Context, userID, deviceID str
 	}
 	var member bool
 	var callable int
-	if err := s.pool.QueryRow(ctx, `SELECT `+fmt.Sprintf(chatMemberDevice, "$1", "$2")+`,
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = $1 AND m.device_id = $2 AND m.left_epoch IS NULL),
 		(SELECT count(DISTINCT d.user_id) FROM chat_group_members m JOIN chat_devices d ON d.id = m.device_id
 		 WHERE m.group_id = $1 AND m.left_epoch IS NULL AND d.revoked_at IS NULL AND d.user_id <> $3
 		   AND NOT EXISTS (SELECT 1 FROM chat_blocks b WHERE b.blocker_id = d.user_id AND b.blocked_id = $3))`,
@@ -121,8 +112,12 @@ func (s *DualTokenStore) JoinChatCall(ctx context.Context, userID, deviceID, cal
 		return ChatCall{}, err
 	}
 	ring := calls.JoinWindow.Seconds()
-	c, err := scanChatCall(s.pool.QueryRow(ctx, `SELECT `+chatCallColumns("$3")+` FROM chat_calls c
-		WHERE c.id = $1 AND `+fmt.Sprintf(chatMemberDevice, "c.group_id", "$2"), callID, deviceID, ring))
+	c, err := scanChatCall(s.pool.QueryRow(ctx, `SELECT c.id, c.started_at,
+		COALESCE(c.ended_at, CASE WHEN NOT c.answered AND c.started_at < now() - make_interval(secs => $3)
+			THEN c.started_at + make_interval(secs => $3) END), c.answered
+		FROM chat_calls c
+		WHERE c.id = $1 AND EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = c.group_id AND m.device_id = $2 AND m.left_epoch IS NULL)`,
+		callID, deviceID, ring))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return ChatCall{}, ErrChatNotMember
@@ -151,7 +146,7 @@ func (s *DualTokenStore) EndChatCall(ctx context.Context, userID, deviceID, call
 	}
 	var c ChatCall
 	err := s.pool.QueryRow(ctx, `UPDATE chat_calls c SET ended_at = COALESCE(c.ended_at, now())
-		WHERE c.id = $1 AND `+fmt.Sprintf(chatMemberDevice, "c.group_id", "$2")+`
+		WHERE c.id = $1 AND EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = c.group_id AND m.device_id = $2 AND m.left_epoch IS NULL)
 		RETURNING c.id, c.started_at, c.ended_at, c.answered`, callID, deviceID).Scan(&c.ID, &c.StartedAt, &c.EndedAt, &c.Answered)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -168,13 +163,16 @@ func (s *DualTokenStore) ChatCalls(ctx context.Context, userID, deviceID string,
 		return nil, err
 	}
 	var member bool
-	if err := s.pool.QueryRow(ctx, `SELECT `+fmt.Sprintf(chatMemberDevice, "$1", "$2"), groupID, deviceID).Scan(&member); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = $1 AND m.device_id = $2 AND m.left_epoch IS NULL)`, groupID, deviceID).Scan(&member); err != nil {
 		return nil, fmt.Errorf("economy: chat calls: %w", err)
 	}
 	if !member {
 		return nil, ErrChatNotMember
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+chatCallColumns("$2")+` FROM chat_calls c
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.started_at,
+		COALESCE(c.ended_at, CASE WHEN NOT c.answered AND c.started_at < now() - make_interval(secs => $2)
+			THEN c.started_at + make_interval(secs => $2) END), c.answered
+		FROM chat_calls c
 		WHERE c.group_id = $1 ORDER BY c.started_at DESC, c.id LIMIT 100`, groupID, calls.JoinWindow.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("economy: chat calls: %w", err)
