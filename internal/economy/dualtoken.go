@@ -425,6 +425,8 @@ type DualTokenStore struct {
 	// B28.472: the keyring wallet webhooks' signing secrets are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be
 	// added or rotated.
 	webhookRing *envelope.Keyring
+	// B69.7: the keyring travellers' details are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be kept.
+	travellerRing *envelope.Keyring
 }
 
 // NewDualTokenStore wraps a real pool.
