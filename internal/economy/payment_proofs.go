@@ -67,6 +67,9 @@ type ProofShown struct {
 	// Task is the agent's task on the approval, as kept (B62.2): signed with the rest (B62.8), "" for none, and no part
 	// of approvalMatches. Omitted when "", so a statement signed before it carried the task reads it as "".
 	Task string `json:"task,omitempty"`
+	// Plan is the plan a plan approval names (B69.9): its items, their total and the digest of them, signed with the
+	// rest. Omitted for every other approval, so their statements read as before.
+	Plan *PlanShown `json:"plan,omitempty"`
 }
 
 // DecisionStatement is what an owner's decision signs: its challenge is the SHA-256 of the statement's JSON.
@@ -178,6 +181,16 @@ func shownApprovals(ctx context.Context, q pgxDB, workspaceID string, ids []stri
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	plans, err := plansOfApprovals(ctx, q, workspaceID, ids) // B69.9
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range plans {
+		if shown, ok := byID[id]; ok {
+			shown.Plan = p
+			byID[id] = shown
+		}
 	}
 	out := make([]ProofShown, 0, len(ids))
 	for _, id := range ids {

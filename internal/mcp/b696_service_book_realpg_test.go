@@ -16,7 +16,8 @@ import (
 )
 
 // B69.6 — service_book from an agent's own key: Juno, given search and book, books the table chosen in its own plan
-// (free to hold, so no money moves); Bo, given search only, is refused book, and is refused Juno's plan.
+// (free to hold, so no money moves); Bo, given search only, is refused book, and is refused Juno's plan, to book or to
+// ask a yes for (B69.9).
 func TestB696_ServiceBookFromAnAgentsOwnKey(t *testing.T) {
 	pool := savingsTestPool(t)
 	ctx := context.Background()
@@ -94,6 +95,10 @@ func TestB696_ServiceBookFromAnAgentsOwnKey(t *testing.T) {
 	}
 	if text, isError := call("Bo", "service_book", `{"plan":"`+plan+`","item":"`+item+`"}`); !isError || !strings.Contains(text, "another agent's") {
 		t.Fatalf("Bo booking Juno's plan = %q, want a refusal", text)
+	}
+	// B69.9: one agent's key never asks the owner about another agent's plan.
+	if text, isError := call("Bo", "plan_request_approval", `{"plan":"`+plan+`"}`); !isError || !strings.Contains(text, "another agent's") {
+		t.Fatalf("Bo asking for a yes on Juno's plan = %q, want a refusal", text)
 	}
 	boPlan, boItem := planWithTable("Bo")
 	if text, isError := call("Bo", "service_book", `{"plan":"`+boPlan+`","item":"`+boItem+`"}`); !isError || !strings.Contains(text, "not given") {

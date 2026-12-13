@@ -312,6 +312,7 @@ var Manifest = map[string]Entry{
 	"travellers":                   {Delete, "B69.7: the people the workspace books for, their details sealed"},
 	"traveller_sends":              {Delete, "B69.7: which service received which traveller's details, for which plan, and when"},
 	"booking_tickets":              {Delete, "B69.8: the ticket files a service issued for a booking, sealed, with the first name each is in"},
+	"plan_approvals":               {Delete, "B69.9: what each plan approval names — the plan, its chosen items with their prices, the total and their digest — beside its agent_approvals row"},
 	"agent_approvers":              {Delete, "B45.28: which agent approves which agent's requests, up to what, and the owner's signed AP2 open mandate that said so"},
 	"agent_lxc_subbudgets":         {Delete, ""},
 	"agent_workspace_pauses":       {Delete, ""},
