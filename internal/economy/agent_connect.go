@@ -346,7 +346,7 @@ func (s *DualTokenStore) ConnectAgent(ctx context.Context, workspaceID, ownerUse
 		return AgentConnected{}, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_connects (id, workspace_id, agent_id, builder_key, built_by, runs_on, asks, read_chats, connected_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, workspaceID, agent.ID, []byte(key), r.BuiltBy, r.RunsOn, asks, readChats, ownerUserID); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, workspaceID, agent.ID, []byte(key), r.BuiltBy, r.RunsOn, string(asks), readChats, ownerUserID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" { // connected at the same moment elsewhere
 			return AgentConnected{}, ErrAgentConnectUsed
