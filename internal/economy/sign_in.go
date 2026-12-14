@@ -105,17 +105,20 @@ type SignInBegin struct {
 // SignInAsk is a sign-in request as the person's phone reads it after scanning: the site, the asking browser, and
 // exactly what the site gets.
 type SignInAsk struct {
-	ID        string    `json:"request_id"`
-	SiteID    string    `json:"client_id"`
-	Site      string    `json:"site"`     // the name its owner registered
-	Host      string    `json:"host"`     // where the browser goes back to, as "paperly.example"
-	LogoURL   string    `json:"logo_url"` // "" when none
-	Device    string    `json:"device"`   // the browser and computer that asked
-	Where     string    `json:"where"`    // the address it asked from, as Lens saw it
-	AskedAt   time.Time `json:"asked_at"` // when
-	ExpiresAt time.Time `json:"expires_at"`
-	Status    string    `json:"status"` // waiting, approved, refused or expired
-	Gets      struct {
+	ID     string `json:"request_id"`
+	SiteID string `json:"client_id"`
+	Site   string `json:"site"` // the name its owner registered
+	Host   string `json:"host"` // where the browser goes back to, as "paperly.example"
+	// RedirectURI is that address exactly as the site registered and asked for it: the phone shows Host and signs
+	// this, in SignInApprovalMessage (B68.97).
+	RedirectURI string    `json:"redirect_uri"`
+	LogoURL     string    `json:"logo_url"` // "" when none
+	Device      string    `json:"device"`   // the browser and computer that asked
+	Where       string    `json:"where"`    // the address it asked from, as Lens saw it
+	AskedAt     time.Time `json:"asked_at"` // when
+	ExpiresAt   time.Time `json:"expires_at"`
+	Status      string    `json:"status"` // waiting, approved, refused or expired
+	Gets        struct {
 		Name         string `json:"name"`          // the name the person shows; "" while they have none
 		CheckedAdult bool   `json:"checked_adult"` // whether their identity check confirmed them 18 or over
 	} `json:"gets"`
@@ -400,19 +403,18 @@ func signInStatus(decided, refused bool, live bool) string {
 // and what the site would get of them.
 func (s *DualTokenStore) SignInRequestFor(ctx context.Context, userID, requestID string) (SignInAsk, error) {
 	a := SignInAsk{ID: requestID}
-	var redirect string
 	var decided, refused, live bool
 	err := s.pool.QueryRow(ctx, `SELECT s.id, s.name, s.logo_url, r.redirect_uri, r.device, r.asked_from, r.asked_at, r.expires_at,
 		r.decided_at IS NOT NULL, r.refused, r.expires_at > now()
 		FROM sign_in_requests r JOIN sign_in_sites s ON s.id = r.site_id WHERE r.id = $1 AND s.removed_at IS NULL`, requestID).
-		Scan(&a.SiteID, &a.Site, &a.LogoURL, &redirect, &a.Device, &a.Where, &a.AskedAt, &a.ExpiresAt, &decided, &refused, &live)
+		Scan(&a.SiteID, &a.Site, &a.LogoURL, &a.RedirectURI, &a.Device, &a.Where, &a.AskedAt, &a.ExpiresAt, &decided, &refused, &live)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SignInAsk{}, ErrSignInRequestNotFound
 	}
 	if err != nil {
 		return SignInAsk{}, fmt.Errorf("economy: sign-in: %w", err)
 	}
-	a.Host, a.Status = signInHostOf(redirect), signInStatus(decided, refused, live)
+	a.Host, a.Status = signInHostOf(a.RedirectURI), signInStatus(decided, refused, live)
 	p, err := s.ChatProfile(ctx, userID)
 	if err != nil && !errors.Is(err, ErrChatProfileNeeded) {
 		return SignInAsk{}, err
