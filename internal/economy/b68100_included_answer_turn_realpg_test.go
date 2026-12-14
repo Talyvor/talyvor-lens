@@ -18,7 +18,7 @@ func TestB68100_OneIncludedAnswerCoversEveryModelCallInItsTurn(t *testing.T) {
 	ctx := context.Background()
 	s := NewDualTokenStore(nil, pool, nil)
 	s.SetPlatformFee(func(context.Context, FeeQuerier, string) (int64, error) { return 300, nil })
-	const ws, keyNova, keyOther, model = "ws-68100", "key-68100-nova", "key-68100-other", "claude-haiku-5-5"
+	const ws, keyNova, keyOther, model = "ws-68100", "nova-68100", "other-68100", "claude-haiku-5-5"
 	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, name, cache_prefix, account_type, plan) VALUES ($1, $1, $1, 'personal', $2)`,
 		ws, plans.PersonalCrew); err != nil {
 		t.Fatal(err)
