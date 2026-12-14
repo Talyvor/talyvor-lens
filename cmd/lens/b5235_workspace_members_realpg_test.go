@@ -38,10 +38,10 @@ func TestB5235_JoinByInviteListAndTokenForAWorkspace(t *testing.T) {
 		authed.Use(auth.AuthMiddleware(auth.New(pool), keys.mgr))
 		authed.Use(workspaceIsolationMiddleware)
 		mountWorkspaceMemberRoutes(authed, store)
-		// Any read and any write of the workspace, with no gate of their own.
+		// A read a member may make (B54.15) and a write, with no gate of their own.
 		probe := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
-		authed.Get("/v1/workspaces/{wsID}/probe", probe)
-		authed.Post("/v1/workspaces/{wsID}/probe", probe)
+		authed.Get("/v1/workspaces/{wsID}/agents", probe)
+		authed.Post("/v1/workspaces/{wsID}/agents", probe)
 	})
 	call := func(method, path, token, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -124,10 +124,10 @@ func TestB5235_JoinByInviteListAndTokenForAWorkspace(t *testing.T) {
 		t.Fatalf("provision B for A = %d %s, want a token for A", w.Code, w.Body.String())
 	}
 	memberToken := out.Token
-	if w := call(http.MethodGet, "/v1/workspaces/"+wsA+"/probe", memberToken, ""); w.Code != http.StatusOK {
+	if w := call(http.MethodGet, "/v1/workspaces/"+wsA+"/agents", memberToken, ""); w.Code != http.StatusOK {
 		t.Fatalf("B's token reads A = %d %s, want 200", w.Code, w.Body.String())
 	}
-	if w := call(http.MethodPost, "/v1/workspaces/"+wsA+"/probe", memberToken, ""); w.Code != http.StatusForbidden {
+	if w := call(http.MethodPost, "/v1/workspaces/"+wsA+"/agents", memberToken, ""); w.Code != http.StatusForbidden {
 		t.Fatalf("B's token writes A = %d %s, want 403: a member only reads", w.Code, w.Body.String())
 	}
 	if w := call(http.MethodGet, "/v1/workspaces/"+wsA+"/members", out.Token, ""); w.Code != http.StatusForbidden {
@@ -148,7 +148,7 @@ func TestB5235_JoinByInviteListAndTokenForAWorkspace(t *testing.T) {
 	if w, out := provision(idB, wsA); w.Code != http.StatusForbidden || out.Token != "" {
 		t.Fatalf("provision B for A after removal = %d %s, want 403 and no token", w.Code, w.Body.String())
 	}
-	if w := call(http.MethodGet, "/v1/workspaces/"+wsA+"/probe", memberToken, ""); w.Code != http.StatusUnauthorized {
+	if w := call(http.MethodGet, "/v1/workspaces/"+wsA+"/agents", memberToken, ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("B's token reads A after removal = %d %s, want 401: removal ends it at once", w.Code, w.Body.String())
 	}
 

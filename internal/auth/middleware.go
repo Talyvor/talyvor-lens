@@ -83,6 +83,10 @@ func AuthMiddleware(ks *KeyStore, m *Manager) func(http.Handler) http.Handler {
 					writeAuthError(w, http.StatusForbidden, "a member of this workspace may only read it")
 					return
 				}
+				if errors.Is(err, ErrMemberRoute) {
+					writeAuthError(w, http.StatusForbidden, "a member of this workspace may only read its agents, their money and its approvals")
+					return
+				}
 				if err == nil && actx.AuthMethod == MethodModeratorKey {
 					// B20.13: a moderator key reaches the marketplace review queue and nothing else.
 					writeAuthError(w, http.StatusForbidden, "a moderator key may only use the marketplace review queue")
