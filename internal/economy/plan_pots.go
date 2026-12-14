@@ -142,15 +142,27 @@ func scanPlanPot(row pgx.Row) (PlanPot, error) {
 	return p, err
 }
 
+const (
+	planPotQuery = `SELECT ` + planPotCols + ` FROM plan_pots p JOIN plans pl ON pl.id = p.plan_id WHERE p.plan_id = $1 AND p.workspace_id = $2
+		AND (NOT $3 OR p.status IN ('open', 'moved')) ORDER BY p.status IN ('open', 'moved') DESC, p.created_at DESC LIMIT 1`
+	planPotLockedQuery = planPotQuery + ` FOR UPDATE OF p`
+
+	planPotSharesQuery = `SELECT s.user_id, COALESCE(cp.id, ''), COALESCE(cp.name, ''), s.amount_minor, s.currency, s.paid_at, s.back_minor,
+		COALESCE(s.payer_workspace_id, ''), COALESCE(s.payer_account_id, ''), COALESCE(s.hold_account_id, ''), s.position
+		FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
+	planPotSharesLockedQuery = planPotSharesQuery + ` FOR UPDATE OF s`
+)
+
 // planPotOf reads planID's live pot (open or moved) in workspaceID, its row locked with lock; its newest when none is
 // live and live is false. ErrPlanPotNotFound when there is none.
 func planPotOf(ctx context.Context, q pgxDB, workspaceID, planID string, live, lock bool) (PlanPot, error) {
-	sql := `SELECT ` + planPotCols + ` FROM plan_pots p JOIN plans pl ON pl.id = p.plan_id WHERE p.plan_id = $1 AND p.workspace_id = $2
-		AND (NOT $3 OR p.status IN ('open', 'moved')) ORDER BY p.status IN ('open', 'moved') DESC, p.created_at DESC LIMIT 1`
+	var row pgx.Row
 	if lock {
-		sql += ` FOR UPDATE OF p`
+		row = q.QueryRow(ctx, planPotLockedQuery, planID, workspaceID, live)
+	} else {
+		row = q.QueryRow(ctx, planPotQuery, planID, workspaceID, live)
 	}
-	p, err := scanPlanPot(q.QueryRow(ctx, sql, planID, workspaceID, live))
+	p, err := scanPlanPot(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrPlanPotNotFound
 	}
@@ -162,13 +174,13 @@ func planPotOf(ctx context.Context, q pgxDB, workspaceID, planID string, live, l
 
 // withShares reads p's shares in member order, viewer's marked as theirs.
 func (p *PlanPot) withShares(ctx context.Context, q pgxDB, viewer string, lock bool) error {
-	sql := `SELECT s.user_id, COALESCE(cp.id, ''), COALESCE(cp.name, ''), s.amount_minor, s.currency, s.paid_at, s.back_minor,
-		COALESCE(s.payer_workspace_id, ''), COALESCE(s.payer_account_id, ''), COALESCE(s.hold_account_id, ''), s.position
-		FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
+	var rows pgx.Rows
+	var err error
 	if lock {
-		sql += ` FOR UPDATE OF s`
+		rows, err = q.Query(ctx, planPotSharesLockedQuery, p.ID)
+	} else {
+		rows, err = q.Query(ctx, planPotSharesQuery, p.ID)
 	}
-	rows, err := q.Query(ctx, sql, p.ID)
 	if err != nil {
 		return fmt.Errorf("economy: the plan's pot: %w", err)
 	}
