@@ -91,6 +91,9 @@ func marketToolDefinitions() []map[string]any {
 		tool("market_licences", "The licences that cover your uses: yours, and your workspace's commercial and enterprise ones. One marked idle renews but has not been used for 30 days.", map[string]any{}),
 		tool("market_cancel", "Stop a licence you took from renewing: it runs to its end and nothing more is charged.",
 			map[string]any{"licence_id": str("a licence from market_licences that you took")}, "licence_id"),
+		tool("market_share", "Share an agent or a skill from the marketplace in a chat: answers a reference (mls_…) to put in your reply, "+
+			"and the card everyone in the chat sees, drawn from the listing itself. Sharing hires and pays nothing.",
+			map[string]any{"listing_id": listing}, "listing_id"),
 	}
 }
 
@@ -193,6 +196,8 @@ func (s *Server) marketTool(ctx context.Context, name, ws, agent string, a marke
 			}
 		}
 		return nil, market.ErrNotFound
+	case "market_share": // B68.62
+		return s.market.ShareInChat(ctx, ws, "agent:"+agent, a.ListingID)
 	}
 	return nil, &toolRefusal{"unknown market tool: " + name}
 }

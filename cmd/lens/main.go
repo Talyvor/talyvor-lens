@@ -5366,6 +5366,7 @@ func run() error {
 		mountKYATAPAgentRoutes(authed, kyaTAP, dualToken)                               // B62.6
 		mountAgentCardOwnerRoutes(authed, agentCards)                                   // B45.23
 		mountMarketUseRoutes(authed, marketStore, r, marketMeter, dualToken)            // B20.2
+		mountMarketChatShareRoutes(authed, marketStore, r, marketMeter, dualToken)      // B68.62
 		mountNegotiationPlaybookRoutes(authed, marketStore, marketMeter, dualToken)     // B52.16
 		mountMarketReceiptRoutes(authed, marketStore)                                   // B32.40
 		mountMarketPayoutRoutes(authed, marketStore, stripeKinds.connectFor, dualToken, // B20.5

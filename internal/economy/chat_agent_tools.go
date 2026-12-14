@@ -103,13 +103,20 @@ var chatAgentAskTools = map[string]bool{
 	"agent_request_limit":    true,
 }
 
+// chatAgentShareTools are offered to a turn its owner asked: market_share (B68.62) gives a reference to a public or
+// unlisted agent or skill to put in the reply, which every app draws as the listing's own card. It hires and pays
+// nothing; hiring from the card is each member's own use, under their own rules.
+var chatAgentShareTools = map[string]bool{
+	"market_share": true,
+}
+
 // chatAgentOffered is what of tools a turn is offered: the member tools that read, and by its owner the reads of its
-// own money and the asking tools.
+// own money, the asking tools and sharing a listing.
 func chatAgentOffered(tools []ChatAgentTool, byOwner bool) []ChatAgentTool {
 	var out []ChatAgentTool
 	for _, t := range tools {
 		reads := t.Kind == ToolReads && (chatAgentMemberTools[t.Name] || (byOwner && chatAgentOwnerReadTools[t.Name]))
-		if reads || (byOwner && chatAgentAskTools[t.Name]) {
+		if reads || (byOwner && (chatAgentAskTools[t.Name] || chatAgentShareTools[t.Name])) {
 			out = append(out, t)
 		}
 	}

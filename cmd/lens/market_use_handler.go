@@ -79,37 +79,43 @@ func marketCaller(req *http.Request, agents marketAgents, wsID string) (agentID,
 	return "", "", nil
 }
 
+// serveMarketUse runs one use of listingID for the caller in {wsID}, as the use route does: B68.62's hire from a card
+// in a chat is this same use.
+func serveMarketUse(w http.ResponseWriter, req *http.Request, store *market.Store, lens http.Handler, meter market.Meter, agents marketAgents, listingID string) {
+	var in market.UseRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 256<<10)).Decode(&in); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, `body must be {"version", "model", "input", "variables"}: `+err.Error())
+		return
+	}
+	wsID := chi.URLParam(req, "wsID")
+	agentID, person, err := marketCaller(req, agents, wsID)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	in.Person = person
+	// B25.6: a test workspace's paid uses go on its Stripe test-mode bill.
+	m, byKind := meter, stripeByKind{}
+	if k, ok := meter.(stripeByKind); ok {
+		m, byKind = k.meterFor(wsID), k
+	}
+	deps := market.UseDeps{Runner: proxyRunner{lens: lens, from: req}, Meter: m, Agents: agents}
+	u, err := store.Use(req.Context(), deps, wsID, agentID, listingID, in)
+	switch {
+	case err != nil:
+		writeMarketUseErr(w, err, byKind, wsID)
+	default:
+		if u.MeterError != "" {
+			slog.Warn("market: a use ran but is not yet on the buyer's bill; the next pass bills it",
+				"use", u.ID, "workspace", wsID, "err", u.MeterError)
+		}
+		writeJSONOK(w, http.StatusOK, u)
+	}
+}
+
 func mountMarketUseRoutes(r chi.Router, store *market.Store, lens http.Handler, meter market.Meter, agents marketAgents) {
 	r.Post("/v1/workspaces/{wsID}/marketplace/listings/{listingID}/use", func(w http.ResponseWriter, req *http.Request) {
-		var in market.UseRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 256<<10)).Decode(&in); err != nil {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"version", "model", "input", "variables"}: `+err.Error())
-			return
-		}
-		wsID := chi.URLParam(req, "wsID")
-		agentID, person, err := marketCaller(req, agents, wsID)
-		if err != nil {
-			writeJSONErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		in.Person = person
-		// B25.6: a test workspace's paid uses go on its Stripe test-mode bill.
-		m, byKind := meter, stripeByKind{}
-		if k, ok := meter.(stripeByKind); ok {
-			m, byKind = k.meterFor(wsID), k
-		}
-		deps := market.UseDeps{Runner: proxyRunner{lens: lens, from: req}, Meter: m, Agents: agents}
-		u, err := store.Use(req.Context(), deps, wsID, agentID, chi.URLParam(req, "listingID"), in)
-		switch {
-		case err != nil:
-			writeMarketUseErr(w, err, byKind, wsID)
-		default:
-			if u.MeterError != "" {
-				slog.Warn("market: a use ran but is not yet on the buyer's bill; the next pass bills it",
-					"use", u.ID, "workspace", wsID, "err", u.MeterError)
-			}
-			writeJSONOK(w, http.StatusOK, u)
-		}
+		serveMarketUse(w, req, store, lens, meter, agents, chi.URLParam(req, "listingID"))
 	})
 	r.Post("/v1/workspaces/{wsID}/marketplace/listings/{listingID}/licences", func(w http.ResponseWriter, req *http.Request) {
 		var in market.LicenceRequest
