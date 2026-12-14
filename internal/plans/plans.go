@@ -189,6 +189,41 @@ func LoadPrices(getenv func(string) string) (map[string]map[string]int64, error)
 	return m, nil
 }
 
+// AnswersSetting is the environment variable each plan's included agent answers a month are read from (B68.94).
+const AnswersSetting = "LENS_PLAN_ANSWERS_INCLUDED"
+
+// DefaultAnswersIncluded are the agent answers each plan includes a month (Nick, 13 Dec 2026, B68.94): reply turns in an
+// agent's thread or a chat that Talyvor pays for, counted per account and calendar month (UTC). Custom is by contract,
+// Group's until one says otherwise.
+func DefaultAnswersIncluded() map[string]int64 {
+	return map[string]int64{PersonalSolo: 50, PersonalCrew: 200, PersonalFleet: 500,
+		BusinessStudio: 500, BusinessCompany: 2000, BusinessGroup: 7400, BusinessCustom: 7400}
+}
+
+// LoadAnswersIncluded reads the included answers from getenv: unset is the defaults; set, it names every plan in Order,
+// each a count of 0 or more, or -1 for no limit.
+func LoadAnswersIncluded(getenv func(string) string) (map[string]int64, error) {
+	v := strings.TrimSpace(getenv(AnswersSetting))
+	if v == "" {
+		return DefaultAnswersIncluded(), nil
+	}
+	var m map[string]int64
+	if err := json.Unmarshal([]byte(v), &m); err != nil {
+		return nil, fmt.Errorf("plans: %s must be a JSON object of each plan's agent answers included a month, like the default in lens.env.example: %w", AnswersSetting, err)
+	}
+	for name := range m {
+		if !known(name) {
+			return nil, fmt.Errorf("plans: %s names %q; the plans are %s", AnswersSetting, name, strings.Join(Order, ", "))
+		}
+	}
+	for _, name := range Order {
+		if n, ok := m[name]; !ok || n < Unlimited {
+			return nil, fmt.Errorf("plans: %s must give the %s plan its answers a month, 0 or more, or -1 for no limit", AnswersSetting, name)
+		}
+	}
+	return m, nil
+}
+
 // Load reads the gates from getenv: unset is the defaults; set, it names every plan in Order.
 func Load(getenv func(string) string) (map[string]Gates, error) {
 	v := strings.TrimSpace(getenv(Setting))
@@ -250,19 +285,23 @@ func known(plan string) bool {
 }
 
 var (
-	once          sync.Once
-	current       map[string]Gates
-	currentPrices map[string]map[string]int64
-	loadErr       error
+	once           sync.Once
+	current        map[string]Gates
+	currentPrices  map[string]map[string]int64
+	currentAnswers map[string]int64
+	loadErr        error
 )
 
 func load() {
 	if current, loadErr = Load(os.Getenv); loadErr == nil {
-		currentPrices, loadErr = LoadPrices(os.Getenv)
+		if currentPrices, loadErr = LoadPrices(os.Getenv); loadErr == nil {
+			currentAnswers, loadErr = LoadAnswersIncluded(os.Getenv)
+		}
 	}
 }
 
-// Check reports a malformed LENS_PLAN_GATES or LENS_PLAN_PRICES_MINOR; Lens will not start with one.
+// Check reports a malformed LENS_PLAN_GATES, LENS_PLAN_PRICES_MINOR or LENS_PLAN_ANSWERS_INCLUDED; Lens will not start
+// with one.
 func Check() error {
 	once.Do(load)
 	return loadErr
@@ -279,6 +318,15 @@ func CurrentPrices() map[string]map[string]int64 {
 		out[k] = maps.Clone(v)
 	}
 	return out
+}
+
+// AnswersIncluded is how many agent answers plan includes a month as this process runs, -1 for no limit (B68.94).
+func AnswersIncluded(plan string) int64 {
+	once.Do(load)
+	if loadErr != nil {
+		return DefaultAnswersIncluded()[plan]
+	}
+	return currentAnswers[plan]
 }
 
 // PriceIn is plan's monthly price in currency under prices, in minor units, and the currency it is charged in: a

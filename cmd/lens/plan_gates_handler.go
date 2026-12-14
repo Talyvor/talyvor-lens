@@ -34,6 +34,8 @@ type publicPlan struct {
 	Agents     int64            `json:"agents"` // -1 is unlimited
 	People     int64            `json:"people"` // -1 is unlimited
 	Gates      plans.Gates      `json:"gates"`
+	// AnswersIncluded is the agent answers a month the plan includes (B68.94); -1 is no limit.
+	AnswersIncluded int64 `json:"answers_included"`
 }
 
 // publicPlansHandler is GET /v1/public/plans (B61.57), beside /v1/public/fees: both ladders, each plan's monthly price
@@ -46,7 +48,7 @@ func publicPlansHandler(w http.ResponseWriter, _ *http.Request) {
 		for _, id := range ids {
 			g := gates[id]
 			out = append(out, publicPlan{ID: id, Name: plans.Name(id), PriceMinor: prices[id], ByContract: id == plans.BusinessCustom,
-				Agents: g.Agents, People: g.Seats, Gates: g})
+				Agents: g.Agents, People: g.Seats, Gates: g, AnswersIncluded: plans.AnswersIncluded(id)})
 		}
 		return out
 	}
@@ -131,7 +133,7 @@ func writePlanRefusal(w http.ResponseWriter, err error) bool {
 
 // GET /v1/workspaces/{wsID}/plan → the workspace's plan, its name and price, the ladder it chooses from, the gates it
 // has, the agents it has now, and (B61.58) each of its allowances this calendar month (UTC): what is free, used and
-// left, and the fee above it.
+// left, and the fee above it; and (B68.94) the agent answers it includes this month and how many are used, -1 for no limit.
 func newWorkspacePlanHandler(db plans.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		wsID := chi.URLParam(req, "wsID")
@@ -158,11 +160,18 @@ func newWorkspacePlanHandler(db plans.Querier) http.HandlerFunc {
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// B68.94: the agent answers the plan includes this month, and how many of them are used.
+		answersIncluded, answersUsed, err := economy.AnswersThisMonth(req.Context(), db, wsID, plan.Plan, now)
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"plan": plan.Plan, "name": plans.Name(plan.Plan), "account_type": plan.AccountType,
 			"ladder": plans.Ladder(plan.AccountType), "on_contract": plan.OnContract, "price_minor": plans.CurrentPrices()[plan.Plan],
 			"gated_as": plan.GatedAs, "byok_add_on": plan.BYOKAddOn,
 			"gates": plan.Gates, "own_provider_keys_allowed": plan.OwnKeysAllowed(), "agents_used": agents,
-			"allowances_month": now.Format("2006-01"), "allowances": allowances})
+			"allowances_month": now.Format("2006-01"), "allowances": allowances,
+			"answers_included": answersIncluded, "answers_used": answersUsed})
 	}
 }
 
