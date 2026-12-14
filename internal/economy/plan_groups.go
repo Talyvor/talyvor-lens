@@ -292,9 +292,10 @@ func unlockPlan(ctx context.Context, tx pgx.Tx, p Plan, actor *string, line Chat
 	return planGroupLine(ctx, tx, p, nil, planLineUnlocked, actor, line)
 }
 
-// unlockOnNewPrices ends, inside tx, the lock of every locked plan of workspaceID with a chosen item of providerID
-// whose service now quotes its reference at another price in the same currency, or at none: one line each.
-func unlockOnNewPrices(ctx context.Context, tx pgx.Tx, workspaceID, providerID string, opts []partners.ServiceOption) error {
+// unlockOnNewPrices ends, inside tx, the lock of every locked plan of agentID with a chosen item of providerID whose
+// service, searched by that agent, now quotes its reference at another price in the same currency, or at none: one
+// line each. Only the agent's own searches touch its plans, as only they fill them.
+func unlockOnNewPrices(ctx context.Context, tx pgx.Tx, workspaceID, agentID, providerID string, opts []partners.ServiceOption) error {
 	quoted := make(map[string]*partners.Money, len(opts))
 	refs := make([]string, 0, len(opts))
 	for _, o := range opts {
@@ -314,9 +315,9 @@ func unlockOnNewPrices(ctx context.Context, tx pgx.Tx, workspaceID, providerID s
 	}
 	rows, err := tx.Query(ctx, `SELECT p.id, p.agent_id, p.title, pi.title, pi.ref, pi.price_minor, pi.currency
 		FROM plan_items pi JOIN plans p ON p.id = pi.plan_id
-		WHERE pi.workspace_id = $1 AND pi.provider_id = $2 AND pi.ref = ANY($3) AND pi.state = 'chosen' AND pi.price_minor IS NOT NULL
-		  AND p.locked_until > now()
-		ORDER BY p.id, pi.id FOR UPDATE OF p`, workspaceID, providerID, refs)
+		WHERE pi.workspace_id = $1 AND p.agent_id = $4 AND pi.provider_id = $2 AND pi.ref = ANY($3) AND pi.state = 'chosen'
+		  AND pi.price_minor IS NOT NULL AND p.locked_until > now()
+		ORDER BY p.id, pi.id FOR UPDATE OF p`, workspaceID, providerID, refs, agentID)
 	if err != nil {
 		return fmt.Errorf("economy: plan locks: %w", err)
 	}

@@ -29,8 +29,8 @@ import (
 //     a reference, the booked flight's code, its traveller, the workspace or anyone's account. Carol's device, in no
 //     chat, reads 404; so does a plan not shared there.
 //   - Only Ada locks it: Bob and Scout's key are 403, another workspace 404. Locked, its items don't change (409) and the
-//     chat reads it locked until the earliest chosen price's hold. A search that quotes the same prices keeps it locked;
-//     one that quotes the stay at another price unlocks it, with a line to the chat naming the stay, was and now.
+//     chat reads it locked until the earliest chosen price's hold. A search that quotes the same prices keeps it locked,
+//     and so does Nova's; Scout's that quotes the stay at another price unlocks it, with a line naming the stay, was and now.
 func TestB6910_APlanInAGroupShownToItsMembersLockedByTheOwner(t *testing.T) {
 	t.Parallel()
 	c := newB6837Group(t, "ws-b6910-groups")
@@ -242,6 +242,10 @@ func TestB6910_APlanInAGroupShownToItsMembersLockedByTheOwner(t *testing.T) {
 		t.Fatal("the same prices quoted again unlocked the plan")
 	}
 	stayQuery.ToDate = day.AddDate(0, 0, 3).Format("2006-01-02")
+	search(nova, stayQuery) // another agent's search touches none of Scout's plans
+	if _, _, got := read(c.bob, c.bobDev); got.Locked == nil {
+		t.Fatal("Nova's search unlocked Scout's plan")
+	}
 	search(scout, stayQuery)
 	if _, raw, got := read(c.bob, c.bobDev); got.Locked != nil {
 		t.Fatalf("the stay quoted at another price left the plan locked: %s", raw)

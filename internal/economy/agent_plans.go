@@ -198,7 +198,7 @@ func (s *DualTokenStore) recordSearchOptions(ctx context.Context, workspaceID, a
 		}
 	}
 	// B69.10: a locked plan's chosen price quoted differently ends its lock.
-	if err := unlockOnNewPrices(ctx, tx, workspaceID, providerID, opts); err != nil {
+	if err := unlockOnNewPrices(ctx, tx, workspaceID, agentID, providerID, opts); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
