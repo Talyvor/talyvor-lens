@@ -57,6 +57,9 @@ func agentRoutesDB(t testing.TB) *pgxpool.Pool {
 	}
 	poolCfg.ConnConfig.Database = name
 	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	// A clone is dropped when its test ends, so its commits need not wait for the WAL to reach disk (B54.46):
+	// what a test reads back is the same, and on CI's disks the waits were a large share of cmd/lens's time.
+	poolCfg.ConnConfig.RuntimeParams["synchronous_commit"] = "off"
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		t.Fatal(err)
