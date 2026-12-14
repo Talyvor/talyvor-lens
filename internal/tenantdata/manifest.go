@@ -472,6 +472,8 @@ var Manifest = map[string]Entry{
 	"person_accounts":               {Delete, "B61.7: which person (a hash of their identity) opened this workspace after their first account"},
 	"person_lookups":                {Delete, "B61.32: when the account looked a person up, for its limit an hour"},
 	"person_crypto_wallets":         {Delete, "B48.32: the agent wallet a person receives crypto into on each network; it goes with the person (ON DELETE CASCADE)"},
+	"gift_drops":                    {Retain, "B68.42: keys `sender_workspace_id`: each gift a workspace's person dropped in a group chat — the total, shares and expiry it signed for and the account it pays from; it explains the claims' money_entries; financial-record retention"},
+	"gift_claims":                   {Retain, "B68.42: keys `claimer_workspace_id`: each share of a gift drop a person claimed and the money entry that paid it; it explains money_entries; financial-record retention"},
 	"pot_shares":                    {Retain, "B68.41: keys `payer_workspace_id`: each add a workspace made to a Room's pot and each return paid back to it — the payer's account, shown name and amount; it explains money_entries; financial-record retention"},
 	"person_payments":               {Retain, "B61.32: audit-guarded (2611160232b, append-only): each payment to a person on Talyvor — both accounts, both sides' shown names, the amount and the note; it explains money_entries; financial-record retention"},
 	"people_found":                  {Delete, "B61.32: the person's Talyvor name, email and switches for being found; it goes with the person (ON DELETE CASCADE)"},
