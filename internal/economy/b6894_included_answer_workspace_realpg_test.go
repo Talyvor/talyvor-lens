@@ -30,7 +30,7 @@ func TestB6894_AnIncludedAnswerIsNotTakenByAnotherAccount(t *testing.T) {
 	if _, err := s.FundAgent(ctx, wsB, b.ID, 50_000_000); err != nil {
 		t.Fatal(err)
 	}
-	actx, err := s.takeIncludedAnswer(ctx, wsA, "atr-6894-a")
+	actx, err := s.takeIncludedAnswer(ctx, wsA, keyB, "atr-6894-a")
 	if err != nil {
 		t.Fatal(err)
 	}
