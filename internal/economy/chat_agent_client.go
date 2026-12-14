@@ -498,9 +498,16 @@ func (s *DualTokenStore) chatAgentTurn(ctx context.Context, ask PromptAsker, rou
 	prompt := chatAgentTurnPrompt(name, lines)
 	provider, model := route(prompt)
 	turn := ChatAgentTurn{RequestID: "acg_" + uuid.NewString()}
-	actx, cancel := context.WithTimeout(ctx, promptAskTimeout)
+	actx, err := s.takeIncludedAnswer(ctx, workspaceID, turn.RequestID) // B68.94: one of the plan's answers first
+	if err != nil {
+		return turn, "", err
+	}
+	actx, cancel := context.WithTimeout(actx, promptAskTimeout)
 	answer, aerr := ask.AskAsKey(actx, workspaceID, key, provider, model, prompt, turn.RequestID)
 	cancel()
+	if err := s.keepIncludedAnswer(ctx, turn.RequestID); err != nil {
+		return turn, "", err
+	}
 	if aerr != nil {
 		turn.Outcome = TurnFailed
 		if refusedByRules(aerr) {

@@ -48,6 +48,7 @@ func TestB6887_AnAgentInAGroupAnswersOnlyWhenSomeoneWritesItsName(t *testing.T) 
 	if _, err := c.pool.Exec(ctx, `INSERT INTO lxc_balances (workspace_id, balance, cash_backed_ulxc) VALUES ($1, 20000000, 20000000)`, c.ws); err != nil {
 		t.Fatal(err)
 	}
+	answersUsedUp(t, c.pool, c.ws) // B68.94: the plan's included answers are used, so the agent pays
 	if _, err := c.store.FundAgent(ctx, c.ws, nova.ID, 10_000_000); err != nil {
 		t.Fatal(err)
 	}

@@ -44,6 +44,7 @@ func TestB6890_AReplyTurnOnAnthropicIsChargedAtTheNewerModelsPrice(t *testing.T)
 
 	const ws, fund = "ws-log", int64(10_000_000)
 	seamFund(t, pool, ws, 100_000_000)
+	answersUsedUp(t, pool, ws) // B68.94: the plan's included answers are used, so the agent pays
 	var key string
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace_api_keys (workspace_id, key_hash, key_prefix, scopes) VALUES ($1, 'h6890', 'p', '{proxy}')
 		RETURNING id::text`, ws).Scan(&key); err != nil {
