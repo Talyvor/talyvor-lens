@@ -326,6 +326,8 @@ var w626PopulationDelta = []string{
 	"annotation_tasks", "benchmark_eval_items", "confidential_compute_mints",
 	"distill_royalty_basis", "distill_royalty_mints", "distill_serve_attribution",
 	"eval_contribution_mints", "eval_correctness_attestations",
+	"gift_claims", // B68.42: keyed claimer_workspace_id, classified in the manifest
+	"gift_drops",  // B68.42: keyed sender_workspace_id, classified in the manifest
 	"market_earnings",
 	"market_invoices",            // B28.140: keyed buyer_workspace_id, classified in the manifest
 	"market_ip_claims",           // B32.47: keyed claimant_workspace_id, classified in the manifest
