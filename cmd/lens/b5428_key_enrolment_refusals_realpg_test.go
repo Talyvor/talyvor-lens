@@ -10,6 +10,7 @@ import (
 // B54.28 — a passkey already registered is refused in words at once, never kept waiting to fail on approval with a 500;
 // and a workspace whose every key is revoked gets no code no key could approve, but words saying so.
 func TestKeyEnrolment_AKnownPasskeyIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b5428-known")
 	phone, laptop := newB551Phone(), newB551Passkey()
 	if code, out := h.registerPhone(phone); code != http.StatusCreated {
@@ -45,6 +46,7 @@ func TestKeyEnrolment_AKnownPasskeyIsRefusedAtOnce(t *testing.T) {
 }
 
 func TestKeyEnrolment_OnlyRevokedKeysGetNoCode(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b5428-revoked")
 	phone := newB551Phone()
 	if code, out := h.registerPhone(phone); code != http.StatusCreated {
@@ -76,6 +78,7 @@ func TestKeyEnrolment_OnlyRevokedKeysGetNoCode(t *testing.T) {
 
 // B55.15: a removed passkey is no live key either, so a workspace whose only passkey was removed gets no code.
 func TestKeyEnrolment_OnlyRemovedPasskeysGetNoCode(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b5515-removed")
 	if code, out := h.registerPasskey(newB551Passkey()); code != http.StatusCreated {
 		t.Fatalf("first key = %d %v", code, out)

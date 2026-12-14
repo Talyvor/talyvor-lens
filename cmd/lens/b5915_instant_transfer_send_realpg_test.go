@@ -64,6 +64,7 @@ func (h *failAfterLeg) RecordLeg(ctx context.Context, l partners.LegRecord) erro
 // it was; an agent without "Can use Instant transfer" is refused with that field; and a fiat or stablecoin workspace
 // cannot reach the route.
 func TestB5915_InstantTransferToATalyvorAccount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const sender = "ws-b5915-sender"

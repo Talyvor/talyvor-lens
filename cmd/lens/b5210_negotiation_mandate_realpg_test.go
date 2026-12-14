@@ -21,6 +21,7 @@ import (
 // same RFQ, on either side of a deal the counterparty confirmed, is refused without being told who holds it, and cannot
 // read the first's mandate.
 func TestB5210_TheNegotiationMandateTheOwnerSigns(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB, rpID, origin = "ws-b5210-buyer", "ws-b5210-rival", "app.talyvor.com", "https://app.talyvor.com"

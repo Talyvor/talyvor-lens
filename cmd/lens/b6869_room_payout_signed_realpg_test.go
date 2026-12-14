@@ -32,6 +32,7 @@ import (
 // pays as before; a member who is not the owner is 403 and another workspace 404. The route is Rooms', so a workspace
 // that never had the marketplace switched on reaches it.
 func TestB6869_ARoomPayoutIsSignedWithTheOwnersKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author, stranger = "ws-b6869-owner", "ws-b6869-author", "ws-b6869-stranger"

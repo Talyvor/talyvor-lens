@@ -17,6 +17,7 @@ import (
 // workspace with no row reads hybrid, as every one made before B59.6. A fiat workspace is refused an on-chain route and
 // a stablecoin workspace a fiat one; each reaches its own side, and a hybrid workspace both.
 func TestB597_TheGateReadsTheWorkspacesKind(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	for _, ws := range []string{"fiat", "stablecoin", "hybrid"} {

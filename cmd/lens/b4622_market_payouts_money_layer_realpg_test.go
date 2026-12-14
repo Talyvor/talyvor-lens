@@ -19,6 +19,7 @@ import (
 // as a sale; a creator earning only royalties is paid them as a royalty; a seller whose details are not yet verified is
 // held, not paid. The run again that week pays nothing more.
 func TestB4622_TheWeeklyRunPaysSellersAndRoyaltiesOnTheMoneyLayerOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const marketplace, seller, creator, pending = "ws-b4622-marketplace", "ws-b4622-seller", "ws-b4622-creator", "ws-b4622-pending"

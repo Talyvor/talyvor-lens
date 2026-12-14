@@ -21,6 +21,7 @@ import (
 // The boost is set and read through the routes the console uses; the holds are the agent's key's, judged at the
 // time each names, so the test needs no clock to pass.
 func TestB28308_AfterABoostEndsAHoldAtTheBoostedSizeWritesNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, key = "ws-rule-boost", "key-rule-boost"

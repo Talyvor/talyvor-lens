@@ -18,6 +18,7 @@ import (
 // lineage royalties earned as a royalty, the rest as a sale. A test seller without details is still paid by
 // tr_synthetic_. The run asked again pays nothing twice.
 func TestB4625_TheSyntheticPayoutRunPaysATestSellerOnTheMoneyLayer(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const marketplace, seller, plain = "ws-b4625-marketplace", "ws-b4625-seller", "ws-b4625-plain"

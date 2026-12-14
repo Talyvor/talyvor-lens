@@ -20,6 +20,7 @@ import (
 // with 403 before Stripe is asked for a card, no card is recorded, and a purchase on a card Stripe might hold anyway is
 // declined and writes no posting. Lifting is B41.116's; this is the gap it left on the issue route.
 func TestB5058_LockedDownWorkspaceIssuesNoCard(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5058"

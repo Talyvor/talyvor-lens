@@ -18,6 +18,7 @@ import (
 // edge at 1000, and B's next version keeps it; declaring B a parent of A is refused as a cycle; declaring a parent
 // whose policy is none is refused; the lineage read returns A as B's parent, and A's remix count.
 func TestMarketLineage_ParentsLockTheirShareAndRefuseCyclesAndClosedListings(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const sellerA, sellerB, sellerC, buyer = "ws-lin-a", "ws-lin-b", "ws-lin-c", "ws-lin-buyer"

@@ -23,6 +23,7 @@ import (
 // version is recorded; a new terms version asks it again; a viewer cannot be given may_spend; an agent joins only as
 // its owner's member; GET /v1/rooms lists an open public room and not a closed one.
 func TestRooms_CreateJoinUnderTermsRolesAndTheOpenList(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, joiner, outsider = "ws-room-owner", "ws-room-joiner", "ws-room-outsider"
@@ -164,6 +165,7 @@ func TestRooms_CreateJoinUnderTermsRolesAndTheOpenList(t *testing.T) {
 // is revoked and then answers 404; a workspace the owner names sees the room and joins it; the 51st member and the
 // 11th agent of a Free owner's room are refused.
 func TestRooms_PrivateRoomsInviteLinksAndPlanLimits(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, guest, late, named, freeOwner = "ws-b3229-owner", "ws-b3229-guest", "ws-b3229-late", "ws-b3229-named", "ws-b3229-free"
@@ -504,6 +506,7 @@ func TestRooms_MessagesScannedStreamedEditedDeletedAndLimited(t *testing.T) {
 // workspaces.name; a workspace whose name is still its id reads "A workspace not named yet". A named invite carries the
 // name only once its workspace has been a member: naming an id must not tell the owner whose it is.
 func TestRooms_MembersAuthorsAndInvitesCarryWorkspaceNames(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ana, ben, cy, dee = "ws-b5534-ana", "ws-b5534-ben", "ws-b5534-cy", "ws-b5534-dee"

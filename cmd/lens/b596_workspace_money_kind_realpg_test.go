@@ -103,6 +103,7 @@ func TestB596_NewWorkspaceIsItsTypeAndKindAndItsFirstAgentFollowsIt(t *testing.T
 // again. An agent of a kind the workspace does not allow is refused, made or changed. Each change is the operator's
 // (B61.6) and is audited, naming the operator.
 func TestB596_TheKindChangesOnlyAsTheSpecSays(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b596", "whsec_b596"

@@ -20,6 +20,7 @@ import (
 // B53.17 — a charge on an agent's reusable card at a 5411 merchant shows in GET /v1/money/spending under groceries,
 // on the agent's wallet, in its total and by category; a correction for that merchant moves it.
 func TestB5317_ReusableCardChargesShowInSpending(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5317"

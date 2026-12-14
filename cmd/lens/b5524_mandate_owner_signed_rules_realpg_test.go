@@ -43,6 +43,7 @@ func (b b5524Bank) AgentOfKey(_ context.Context, key string) (string, string, er
 // is judged by the agent's rules: over its daily limit, or to a payee it may not pay, nothing moves. The owner's signed
 // mandate stands in for the approval a pull over the approval amount would need. A declined request pulls nothing.
 func TestMandate_NeedsTheOwnersSignedSayAndKeepsTheAgentsRules(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payeeWS = "ws-b5524-payer", "ws-b5524-payee"

@@ -21,6 +21,7 @@ import (
 // merchant's authorisation is declined naming the lock, on the card's statement, and holds nothing on the account;
 // locked by the owner to a merchant id they set, only that merchant is approved.
 func TestB3031_ALockedCardDeclinesASecondMerchantNamingTheLock(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3031"

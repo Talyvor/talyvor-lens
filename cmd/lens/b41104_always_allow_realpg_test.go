@@ -22,6 +22,7 @@ import (
 // held for approval — a pay posting, no approval filed. Past the allowance a payment waits for approval again, another
 // payee's never stopped, and the payee's monthly cap refuses what would pass it.
 func TestB41104_ApprovingWithAlwaysAllowLetsTheNextPaymentToThatPayeeThroughWithoutApproval(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-always-allow"

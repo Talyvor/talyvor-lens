@@ -65,6 +65,7 @@ func TestB6153_SignUpRefusesACountryTalyvorDoesNotServe(t *testing.T) {
 
 // The identity check route answers a country Talyvor does not serve with the same code and sentence, recording nothing.
 func TestB6153_TheIdentityCheckRouteRefusesACountryTalyvorDoesNotServe(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

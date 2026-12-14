@@ -19,6 +19,7 @@ import (
 // a remix grant, publishes the copy approved with its edge; the publisher's own near-copy is not held; and a new version
 // that copies another seller's listing holds its listing too. CI fingerprints with the offline hashed embedder.
 func TestMarketSimilarity_AnUndeclaredCopyIsHeldNamingTheOriginal(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, copier, stranger = "ws-sim-seller", "ws-sim-copier", "ws-sim-stranger"

@@ -23,6 +23,7 @@ import (
 // never switched anything on for lists rooms and creates a Room through the area gate; Room messages stay off as
 // B68.12 left them; every other area stays off until the operator switches it on.
 func TestB6868_RoomsAreOnForEveryWorkspace(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6868-default"

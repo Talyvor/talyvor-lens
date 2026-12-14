@@ -19,6 +19,7 @@ import (
 // shows both with shares that add up to 100% of the pool, with the note that nothing is final until the Gate, and
 // anyone who is not a member does not see it.
 func TestRooms_LeaderboardSharesTheWholePoolBetweenItsHolders(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, alice, bob = "ws-b41145-owner", "ws-b41145-alice", "ws-b41145-bob"

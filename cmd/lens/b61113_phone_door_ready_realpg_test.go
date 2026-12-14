@@ -23,6 +23,7 @@ import (
 const b61113Secret = "b61113-passcode-secret-0123456789abcdef"
 
 func TestB61113PhoneDoorStartWaitsForThePasscodeSecret(t *testing.T) {
+	t.Parallel()
 	const provision = "provision-secret"
 	pool := phoneRoutesDB(t)
 	store := &phonesignin.Store{DB: pool, Sender: partners.NewRegistry(nil).TextMessages, Key: []byte(provision), PerAddressHour: 20}

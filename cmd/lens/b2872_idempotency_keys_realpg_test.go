@@ -22,6 +22,7 @@ import (
 // and a standing order, each sent twice with one key, write one row and one posting; the same key with another amount
 // is answered 409 and writes nothing.
 func TestB2872_EveryMoneyRouteSentTwiceWithOneKeyWritesOneRowAndOnePosting(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b2872-keys"

@@ -20,6 +20,7 @@ import (
 // reported with their reasons, and nothing moves. One approval pays the 48 — the ledger shows 48 payments out from
 // the hold to the partner — and approving again pays nothing twice.
 func TestMoneyPayoutRoutes_FiftyRowsTwoBadOneApproval(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3021-payouts"

@@ -169,6 +169,7 @@ func TestB5235_JoinByInviteListAndTokenForAWorkspace(t *testing.T) {
 // An invite lets an outside identity into the workspace, so it is the owner's signed-in session's to make, as a key is
 // (B50.33): no workspace key, an admin-scoped one included, makes, lists or revokes invites or removes members.
 func TestB5235_NoKeyLetsAnyoneIn(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5235-keys"

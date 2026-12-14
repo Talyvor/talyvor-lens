@@ -4,18 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/areas"
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
-	"github.com/talyvor/lens/migrations"
 )
 
 // fixedAuthenticator answers requireAdmin with the caller the test names.
@@ -27,36 +23,7 @@ func (f fixedAuthenticator) Authenticate(*http.Request) (*auth.AuthContext, erro
 
 func areasDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG areas test")
-	}
-	const schema = "cmd_areas_realpg"
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema, `SET search_path = ` + schema + `,public`} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return agentRoutesDB(t)
 }
 
 // B59.1 — every area is off for a workspace until the operator switches it on: one route of each area with routes
@@ -64,6 +31,7 @@ func areasDB(t *testing.T) *pgxpool.Pool {
 // the marketplace on for one workspace its route answers for that workspace only; a customer's admin key cannot
 // switch it; launch-pack routes are untouched. Rooms are on for every workspace (B68.68), listed without a switch.
 func TestAreas_AHiddenAreaAnswers404UntilTheOperatorSwitchesItOn(t *testing.T) {
+	t.Parallel()
 	pool := areasDB(t)
 	store := areas.NewStore(pool)
 

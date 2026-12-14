@@ -15,6 +15,7 @@ import (
 // agent's rules. And no live money is paid out until payments_out is cleared for it — neither a new payout nor one
 // already held.
 func TestB4623_AHeldEarningsPayoutPassesTheGateOnlyToItsOwnRecipientAndNoLiveMoneyBeforeClearance(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, seller, other = "ws-b4623", "ws-b4623-seller", "ws-b4623-other"

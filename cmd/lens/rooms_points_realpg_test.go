@@ -19,6 +19,7 @@ import (
 // in an append-only row, and a fork credits its original the room's remix share; royalties already received take
 // points off a size, rejecting accepted work takes its points back, and an owner holds points once identity-checked.
 func TestRooms_PointsLedgerEarnsSizeTimesQualityAndAForkCreditsItsOriginal(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author, forker = "ws-b41143-owner", "ws-b41143-author", "ws-b41143-forker"

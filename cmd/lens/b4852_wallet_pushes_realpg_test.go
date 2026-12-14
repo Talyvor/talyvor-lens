@@ -73,6 +73,7 @@ func (n *b4852Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // on, the agent, the amount, and the other side's address only shortened. A chain event seen again, or a movement
 // confirmed again, tells nobody twice.
 func TestB4852_TheOwnersPhonesAreToldOfMoneyInMoneyOutAndARequestPaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4852"

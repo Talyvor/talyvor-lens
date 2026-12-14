@@ -40,6 +40,7 @@ import (
 // the provider's next key; a lockdown freezes every agent of the workspace at once, and the gate refuses each. The
 // calls each change answers are proven on chain in internal/money/smartaccount's devnet test.
 func TestB4815_RecoveryRotationAndLockdown(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b4815", "app.talyvor.com", "https://app.talyvor.com"

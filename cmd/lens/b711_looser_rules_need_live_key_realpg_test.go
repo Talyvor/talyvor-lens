@@ -26,6 +26,7 @@ import (
 // sentence, the old rules stay in force and the agent still cannot pay more. A workspace that has only held test money
 // loosens as before, one with a key is asked for its signature, and another workspace's session is refused.
 func TestB711_LooserRulesWaitForALiveKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := economy.WithUseCountry(context.Background(), "GB")
 	registry := partners.NewRegistry(nil)

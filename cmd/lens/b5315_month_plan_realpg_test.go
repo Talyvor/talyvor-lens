@@ -24,6 +24,7 @@ import (
 // each day; a spending spree raises "the rent is short at this pace" once, with the right amount, and its notice; a
 // bill larger than its supplier's last is a finding; and a payday that passes with no income raises its own.
 func TestB5315_MonthPlan(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5315"

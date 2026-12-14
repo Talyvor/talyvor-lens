@@ -25,6 +25,7 @@ import (
 // another agent, a listing's use on the marketplace bill, a card purchase, an invoice of $340.00 paid from an agent's
 // dollar account (judged as 3,400 LXC), an agent with no monthly limit, and a row filed before any of this was kept.
 func TestApprovals_SayWhatPaysThemAndTheBudgetLeftAfter(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, sellerWS = "ws-b5711", "ws-b5711-seller"

@@ -27,6 +27,7 @@ import (
 // payable after the holdback once that bill is paid. A payment between two companies that share a card is
 // refused as a wash trade.
 func TestAgentPayment_AnotherCompanysAgentIsPaidThroughTheMarketplace(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const payerCo, payeeCo, twinCo, secret = "ws-co-payer", "ws-co-payee", "ws-co-twin", "whsec_company_payments"

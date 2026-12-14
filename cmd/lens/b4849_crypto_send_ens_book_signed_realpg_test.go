@@ -99,6 +99,7 @@ func b4849SignedApproval(t *testing.T, r http.Handler, owner *auth.AuthContext, 
 // and a test amount sent there first, are signed the same way. Every check is on the rows kept and the operations the bundler
 // took.
 func TestB4849_TheOwnerSendsToAnENSNameOrASavedAddressSignedByTheirPasskey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b4849", "app.talyvor.com", "https://app.talyvor.com"

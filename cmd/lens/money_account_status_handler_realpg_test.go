@@ -31,6 +31,7 @@ import (
 // balance — an agent's into the company's account, the company's to a saved payee — and each reads closed at zero,
 // read off postings.
 func TestMoneyAccountRoutes_FreezeRefusesMoneyOutAndCloseMovesTheBalance(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b3024-status", "app.talyvor.com", "https://app.talyvor.com"

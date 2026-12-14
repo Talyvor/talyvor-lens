@@ -31,6 +31,7 @@ import (
 // database are refused. Freeze refuses everything at once and answers the call that takes the agent's key off chain;
 // that call, signed by the person's passkey, is refused-after on a local devnet in internal/money/smartaccount.
 func TestB483_TheOwnersSpendPermissionAndAnInstantFreeze(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b483", "app.talyvor.com", "https://app.talyvor.com"

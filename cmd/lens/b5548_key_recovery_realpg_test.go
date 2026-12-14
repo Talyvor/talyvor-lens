@@ -170,6 +170,7 @@ func b5548Audit(t *testing.T, e b5548Env, ws, kind string) []map[string]any {
 // carries the code, which is kept only as a hash; the ordinary routes still let no key in; the right code adds a live
 // key once and answers a new code; the spent code is then refused; and with a live key every recovery route is 409.
 func TestB5548_TheRecoveryCodeAddsAKeyOnce(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws = "ws-b5548-code"
@@ -243,6 +244,7 @@ func TestB5548_TheRecoveryCodeAddsAKeyOnce(t *testing.T) {
 
 // B55.48 — a new recovery code is signed like any key change and voids the old one.
 func TestB5548_ANewRecoveryCodeIsSignedAndVoidsTheOld(t *testing.T) {
+	t.Parallel()
 	e, _ := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws = "ws-b5548-new-code"
@@ -306,6 +308,7 @@ func stringOf(v any) string { s, _ := v.(string); return s }
 // so even the right code is refused then; another IP for the same workspace is refused too, and the same IP for another
 // workspace.
 func TestB5548_SixWrongCodesAnswer429(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws, other = "ws-b5548-limit", "ws-b5548-limit-other"
@@ -343,6 +346,7 @@ func TestB5548_SixWrongCodesAnswer429(t *testing.T) {
 // Caddy with a forged entry ahead of Caddy's is counted under the entry Caddy wrote. Either way, five wrong codes lock
 // that client out of another workspace too.
 func TestB672_ForgedForwardedForIsCountedUnderTheProxysView(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	recoverFrom := func(ws, peer, xff, code string) int {
@@ -378,6 +382,7 @@ func TestB672_ForgedForwardedForIsCountedUnderTheProxysView(t *testing.T) {
 // B55.48 — only the owner, signed in within 10 minutes, starts, completes or recovers with a code: an admin, an API
 // key, an agent's key and a Connect token are refused, and so is a sign-in older than 10 minutes, or none.
 func TestB5548_OnlyTheOwnerRecentlySignedIn(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws = "ws-b5548-who"
@@ -417,6 +422,7 @@ func TestB5548_OnlyTheOwnerRecentlySignedIn(t *testing.T) {
 // B55.48 — recovery without the code: one waiting request per workspace, shown to every session; refused before
 // ready_at; cancelled by an admin; completed only by the person who started it, from ready_at; expired 24 hours later.
 func TestB5548_RecoveryAfter72Hours(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws = "ws-b5548-wait"

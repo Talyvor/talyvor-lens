@@ -32,6 +32,7 @@ import (
 // the network all answer the same status and the same words. Every check is on the rows kept and the operations the
 // bundler took.
 func TestB4832_AnAgentSendsUSDCToAPersonByTheirNameOrEmail(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b4832", "app.talyvor.com", "https://app.talyvor.com"

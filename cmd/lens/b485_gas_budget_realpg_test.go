@@ -37,6 +37,7 @@ func (p b485Pushes) Send(_ context.Context, _, _ string, m nativepush.Message) e
 // and the owner asked to top up once, however many sends are refused; a top-up lets the next one through. The
 // paymaster and the chain themselves are in internal/money/smartaccount's devnet test.
 func TestB485_TheWalletPaysNetworkFeesWithinTheWorkspacesBudget(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, base = "ws-b485", int64(8453)
@@ -189,6 +190,7 @@ func (b485ClearAll) Screen(context.Context, string, string) error { return nil }
 // payment fails, its USDC goes back to the agent and the owner is asked to top up; the minute's sweep charges each
 // sent operation what its receipt says the paymaster paid, a released one included, which lets the next send through.
 func TestB485_AnAgentsUSDCSendThroughTheAppIsRefusedWhenTheGasBudgetIsSpentAndChargedWhenItRuns(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, sepolia = "ws-b485-cdp", int64(84532)

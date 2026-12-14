@@ -32,6 +32,7 @@ var (
 )
 
 func TestREADMEWalletQuickstartRuns(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "default"

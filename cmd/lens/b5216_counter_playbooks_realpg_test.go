@@ -21,6 +21,7 @@ import (
 // then on Counter plans with the playbook's rounds and words its counter in the playbook's words, still short of the
 // walk-away; once the playbook is taken down, it words nothing more.
 func TestB5216_CounterPlaybookThroughTheRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, creator, rpID, origin = "ws-b5216-owner", "ws-b5216-creator", "app.talyvor.com", "https://app.talyvor.com"

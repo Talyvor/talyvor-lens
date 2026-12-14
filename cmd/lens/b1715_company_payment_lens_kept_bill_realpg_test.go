@@ -23,6 +23,7 @@ import (
 // payee's share is pending until that bill is paid (B25.7's synthetic bill-pay), then earned past the
 // holdback. A real company there has no bill, so its payment is refused and nothing is recorded.
 func TestB1715_ATestCompanysAgentPaysAnotherCompanysAgentOnALensKeptBill(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const tPayer, tPayee, rPayer, rPayee = "s-b1715-payer", "s-b1715-payee", "u-b1715-payer", "u-b1715-payee"

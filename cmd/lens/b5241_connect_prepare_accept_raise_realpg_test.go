@@ -110,6 +110,7 @@ func (c *b5241Connect) count(query string, args ...any) (n int64) {
 // B52.41 (1) — a payments:prepare Connect token's payment inside the rules files one pending approval naming the
 // assistant and posts nothing; once the owner approves it, the retry pays once.
 func TestB5241_PrepareOnlyTokenFilesAnApprovalAndPostsNothing(t *testing.T) {
+	t.Parallel()
 	c := newB5241Connect(t, "ws-b5241-prepare")
 	ctx := context.Background()
 	// The rules would let 0.1 LXC through on a payments:send token.
@@ -172,6 +173,7 @@ func TestB5241_PrepareOnlyTokenFilesAnApprovalAndPostsNothing(t *testing.T) {
 // B52.41 (2) — a Connect token accepts a money request made of its own agent once (one transfer pair), answers a
 // retry with the same Idempotency-Key as made, and is 403 on a request made of another agent.
 func TestB5241_ConnectTokenAcceptsAMoneyRequestOfItsOwnAgentOnce(t *testing.T) {
+	t.Parallel()
 	c := newB5241Connect(t, "ws-b5241-accept")
 	ctx := context.Background()
 	other, err := c.store.CreateAgent(ctx, c.ws, "other", "user-owner")
@@ -227,6 +229,7 @@ func TestB5241_ConnectTokenAcceptsAMoneyRequestOfItsOwnAgentOnce(t *testing.T) {
 // B52.41 (3) — a raise filed as a proposal changes nothing until it is approved with the workspace's key over its
 // challenge; a proposal that only tightens applies at once.
 func TestB5241_ARaiseProposalWaitsForThePasskey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

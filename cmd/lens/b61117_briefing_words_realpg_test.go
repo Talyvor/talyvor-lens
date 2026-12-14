@@ -13,6 +13,7 @@ import (
 // say LXC: the parked credit is written as the dollars it is worth, so a day that spent credit and dollars reads as
 // one dollar figure, not "$0.30 and $5.00".
 func TestB61117_BriefingAndSimulatorSayTheCurrencyNotLXC(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

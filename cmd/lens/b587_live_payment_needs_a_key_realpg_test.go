@@ -24,6 +24,7 @@ import (
 // payment." and nothing on the ledger. The same payment in test money still posts. Once the workspace has a key, a live
 // payment is asked for that key's signature, as a payment always was (B54.33).
 func TestLivePayment_WaitsForTheWorkspacesFirstKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b587-live-needs-key"
 	confirmedAccounts(t, pool, ws) // B61.52
@@ -120,6 +121,7 @@ func TestLivePayment_WaitsForTheWorkspacesFirstKey(t *testing.T) {
 // others: 403 with the same sentence, and it stays pending. A request to spend test money is approved as before, and the
 // live one may still be declined, which moves nothing.
 func TestLiveApproval_WaitsForTheWorkspacesFirstKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b587-live-approval"
@@ -200,6 +202,7 @@ func b587LiveMoney(t *testing.T, pool *pgxpool.Pool, store *economy.DualTokenSto
 // B58.7 — a mandate the owner granted with no key pulls no live money: the payee's live pull is refused 403 with the
 // sentence and nothing on the ledger, while a pull of test money under the same mandate moves as before.
 func TestLiveMandatePull_WaitsForThePayersFirstKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := economy.WithUseCountry(context.Background(), "GB")
 	const ws, payeeWS = "ws-b587-payer", "ws-b587-payee"

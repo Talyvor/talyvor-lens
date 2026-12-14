@@ -19,6 +19,7 @@ import (
 // B41.152 (B41.52's DONE line, from Lens alone) — a member claims a task and others see the claim, and nothing in the
 // task model can assign a task to a named person or set a due date.
 func TestRooms_TasksBoardMemberClaimsAndOthersSeeItAndNothingAssignsOrSetsADeadline(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, ann, bob = "ws-b41152-owner", "ws-b41152-ann", "ws-b41152-bob"

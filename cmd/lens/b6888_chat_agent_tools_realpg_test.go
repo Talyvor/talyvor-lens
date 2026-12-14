@@ -52,6 +52,7 @@ func (a *b6888Asker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, pro
 //     not offered in a chat and calling it pays nothing; agent_request_approval files an approval Ada signs, and
 //     nothing moves until she does: Ana's balance is unchanged and Nova's statement moves only by the turn's charge.
 func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6888-tools")
 	mountChatGroupRoutes(c.r, c.store)
 	ctx := context.Background()

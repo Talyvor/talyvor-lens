@@ -38,6 +38,7 @@ func overPgBouncer(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
 // refuses a message and a run on its wallet, which posts nothing to the wallet's ledger; each operator action has its
 // operator_audit row.
 func TestRooms_ReportsHideARoom_BanMute_AndTheOperatorLocksAndCloses(t *testing.T) {
+	t.Parallel()
 	pool := overPgBouncer(t, agentRoutesDB(t))
 	ctx := context.Background()
 	const owner, member, troll, quiet = "ws-b3252-owner", "ws-b3252-member", "ws-b3252-troll", "ws-b3252-quiet"

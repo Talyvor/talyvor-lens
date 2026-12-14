@@ -24,6 +24,7 @@ import (
 // B54.4 — a lockdown is the emergency button: when the second of three agents' freeze fails, the first and the third
 // are still frozen, the answer is 207 naming the frozen and the failed by agent, and a retry freezes the one still open.
 func TestB544_LockdownFreezesEveryAgentEvenWhenOneFails(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b544", "app.talyvor.com", "https://app.talyvor.com"

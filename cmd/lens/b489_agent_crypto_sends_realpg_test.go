@@ -154,6 +154,7 @@ func (f *fakeChain) payments() []smartaccount.Payment {
 // lost and it is asked again. A send over the owner's permission is refused before anything is signed; one the network
 // refuses gives its use of the allowance back. Every check is on the rows kept and the operations the bundler took.
 func TestB489_AnAgentSendsUSDCToAnAgentOrAnyAddress(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b489", "app.talyvor.com", "https://app.talyvor.com"

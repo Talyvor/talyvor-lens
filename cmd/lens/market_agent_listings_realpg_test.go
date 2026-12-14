@@ -19,6 +19,7 @@ import (
 // B19.14 — an agent whose rules name listing A is served through A and refused through listing B: 403,
 // the model never called, nothing recorded or billed. (A use is answered buffered; there is no streamed use.)
 func TestMarketUse_AnAgentUsesOnlyTheListingsItsRulesName(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-seller", "ws-buyer"

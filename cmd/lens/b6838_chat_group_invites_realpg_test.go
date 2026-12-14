@@ -80,6 +80,7 @@ func (c *b6838Invites) asks() []string {
 // can't claim her key packages; once she does, Ada's device claims them and adds Erin with a Commit, and Erin reads the
 // chat. The link, used once, answers 404 to Frank; and a link past its expiry answers 404 to open and to join.
 func TestB6838_ALinkWorksForItsUsesAndExpiresTheOpenPageNeverListsMembers(t *testing.T) {
+	t.Parallel()
 	c := newB6838Invites(t, "ws-b6838-uses")
 	if code, out := c.add(c.ada, c.adaDev, 0, 0, c.bobDev); code != http.StatusCreated {
 		t.Fatalf("Ada adds Bob = %d %v", code, out)
@@ -154,6 +155,7 @@ func TestB6838_ALinkWorksForItsUsesAndExpiresTheOpenPageNeverListsMembers(t *tes
 // person Ada blocked finds her links as if they did not exist, and someone whose identity check has not passed can't
 // ask to join (403).
 func TestB6838_ASwitchedOffLinkIs404AndABlockedPersonCantUseTheAdminsLinks(t *testing.T) {
+	t.Parallel()
 	c := newB6838Invites(t, "ws-b6838-off")
 	frank, _ := c.stranger("frank")
 	gina, _ := c.stranger("gina")

@@ -27,6 +27,7 @@ import (
 // revoked, the same kind of signature on a new approval is refused, the approval still needs a signature, and the
 // mandate it signed is blocked.
 func TestDeviceKeys_SignApprovalsAndMandatesUntilRevoked(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b404-devices"

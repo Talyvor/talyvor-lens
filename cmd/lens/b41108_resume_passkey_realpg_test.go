@@ -26,6 +26,7 @@ import (
 // by Lens and the agent stays paused. The owner's phone holds a device key; one tap pauses an agent, and only the
 // phone's signature over the resume challenge starts it again. The same for pause-all and resume-all.
 func TestB41108_PauseIsOneTapResumeTakesTheOwnersSignature(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b41108-resume"

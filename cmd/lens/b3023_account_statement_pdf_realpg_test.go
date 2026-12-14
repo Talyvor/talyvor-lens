@@ -22,6 +22,7 @@ import (
 // balance is what the ledger holds for the account, every line with where its money stands, and no made-up account
 // details while the Test partner holds the account.
 func TestMoneyAccountRoutes_AMonthsPDFClosesAtTheLedgerBalance(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3023-statement-pdf"

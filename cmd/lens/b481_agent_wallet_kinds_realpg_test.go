@@ -25,6 +25,7 @@ import (
 // with receive details of its own at the partner (shown only once a live partner serves them, B49.1); the owner changes its kind, and a kind whose wallet still holds money is not removed;
 // the owner has a wallet of each asset their agents use.
 func TestB481_AgentsAreFiatCryptoOrBothAndEachOwnsItsWallets(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b481", "whsec_b481"

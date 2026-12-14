@@ -24,6 +24,7 @@ import (
 // over its limit, to an agent with no account in the currency, or in money the payee's workspace does not hold, it is
 // refused and both balances stay as they were.
 func TestB6118_AnAgentPaysAnotherAgentFromItsCurrencyAccount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other, fiat = "ws-b6118", "ws-b6118-other", "ws-b6118-fiat"

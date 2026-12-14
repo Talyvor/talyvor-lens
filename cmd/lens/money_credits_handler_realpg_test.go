@@ -22,6 +22,7 @@ import (
 // another amount, credits too many to count, an agent's key, a role session and an account held for review (B30.149)
 // move nothing.
 func TestMoneyCreditRoutes_ATestPurchasePostsOneEntryAndOneMatchingCreditRow(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3025-credits"

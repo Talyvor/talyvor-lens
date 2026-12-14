@@ -215,6 +215,7 @@ func (h *b551Harness) approvalSignedBy(signer func(string) *passkey.Assertion) (
 // (1) Only a phone key: a passkey registered unsigned waits, cannot sign an approval, is let in by the phone over its
 // enrolment's challenge, then signs one.
 func TestKeyEnrolment_PasskeyJoinsFromThePhone(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b551-passkey-joins")
 	phone := newB551Phone()
 	if code, out := h.registerPhone(phone); code != http.StatusCreated {
@@ -244,6 +245,7 @@ func TestKeyEnrolment_PasskeyJoinsFromThePhone(t *testing.T) {
 
 // (2) The mirror: a passkey first, and a phone key waiting until the passkey lets it in.
 func TestKeyEnrolment_PhoneJoinsFromThePasskey(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b551-phone-joins")
 	laptop := newB551Passkey()
 	if code, out := h.registerPasskey(laptop); code != http.StatusCreated {
@@ -267,6 +269,7 @@ func TestKeyEnrolment_PhoneJoinsFromThePasskey(t *testing.T) {
 // (3) A revoked key, another workspace's key, an expired enrolment and a second approval let nothing in; (4) a declined
 // or expired one never signs. At most 3 wait at once.
 func TestKeyEnrolment_RefusedApprovals(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b551-refused")
 	phone, spare := newB551Phone(), newB551Passkey()
 	if code, out := h.registerPhone(phone); code != http.StatusCreated {

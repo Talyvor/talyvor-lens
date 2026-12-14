@@ -42,6 +42,7 @@ func b4610Postings(t *testing.T, pool *pgxpool.Pool, ws string) string {
 // merchant and capped; a charge at the locked merchant up to the cap is approved once and closes the card; a second
 // charge, another merchant, more than the cap or a paused agent is declined; a card unused for 24 hours is closed and its cap given back.
 func TestB4610_OneApprovalIssuesThreeLockedCardsAndEachPaysItsMerchantOnceUpToItsCap(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4610"
@@ -174,6 +175,7 @@ func issuerRef(t *testing.T, pool *pgxpool.Pool, id string) string {
 // B46.10 — on the sandbox, which serves cards until an issuer is switched on: one approval issues the batch on the
 // agent's account at the Test partner, and its cap is held.
 func TestB4610_OnTheSandboxOneApprovalIssuesTheBatch(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4610-sandbox"

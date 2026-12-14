@@ -85,6 +85,7 @@ func (f *marketStripe) SendMeterEvent(_ context.Context, name, customer, identif
 // own listing (or a buyer linked to them) earns nothing — asserted on the ledger rows. A buyer's agent
 // uses a listing within its rules, and its charge lands on its company's bill.
 func TestMarketUse_PayPerUseMeteredThenClearedAndTheSellerEarns(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer, linkedBuyer, secret = "ws-seller", "ws-buyer", "ws-seller-alt", "whsec_market_test"

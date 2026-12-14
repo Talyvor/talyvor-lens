@@ -23,6 +23,7 @@ import (
 // for approval, newest first, each as GET /{id} returns it: another workspace's, an approved one and a cancelled one are
 // absent, and any other status is 400.
 func TestPaymentRequests_ListPending(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b4038-mine", "ws-b4038-other"
@@ -89,6 +90,7 @@ func TestPaymentRequests_ListPending(t *testing.T) {
 // B55.9 — a request nobody answered within the approval life reads expired: GET /{id} says so, the pending list leaves it
 // out, approving it is refused in words, and it can still be cancelled. One inside its life is unchanged.
 func TestPaymentRequests_AnUnansweredRequestExpires(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b559"
@@ -156,6 +158,7 @@ func TestPaymentRequests_AnUnansweredRequestExpires(t *testing.T) {
 // cancelled or expired, newest decision first, each with decided_at: when the signed approval was kept, when it was
 // cancelled, or when its approval life ran out. One still waiting and another workspace's are absent.
 func TestPaymentRequests_ListDecided(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b57148-mine", "ws-b57148-other"
@@ -250,6 +253,7 @@ func TestPaymentRequests_ListDecided(t *testing.T) {
 // paid", "Approved" while what it approved is not all paid, "Declined" and "Expired". It holds the newest 20 decisions;
 // an agent's key lists only that agent's own decided requests, never another agent's or another workspace's.
 func TestPaymentRequests_DecidedListWordsAndScope(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b57161-mine", "ws-b57161-other"

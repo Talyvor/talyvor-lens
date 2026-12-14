@@ -20,6 +20,7 @@ import (
 // estimated total for 500 uses on its cheapest commercial offer and why it fits; a listing that does something else
 // is not among them, and a volume given beats the number in the words.
 func TestMarketAsk_TopThreeWithEstimates(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := market.NewStore(pool)

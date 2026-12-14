@@ -21,6 +21,7 @@ import (
 // $0.05 a use returns only listings with that capability and a per-use price at or under it; a public collection lists
 // exactly its listings, and a featured one is listed first.
 func TestMarketDiscovery_TrendingSearchAndCollections(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := market.NewStore(pool)

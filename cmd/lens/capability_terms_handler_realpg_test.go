@@ -19,6 +19,7 @@ import (
 // it starts: every money capability is listed unaccepted; the fx text is the draft; the operator may not accept for
 // the workspace (403), nor anyone a version that is not the latest (409); the owner's acceptance is 201 and listed.
 func TestCapabilityTermsRoutes_TheOwnerReadsAndAcceptsTheFXTerms(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	store := economy.NewDualTokenStore(nil, pool, nil)
 	if _, err := store.PublishFirstTerms(context.Background(), economy.CapabilityTermsTexts(capabilityterms.FS)); err != nil {

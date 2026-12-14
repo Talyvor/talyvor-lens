@@ -16,6 +16,7 @@ import (
 // error while the ECB answers 503; then, once the ECB's file is stored, its day as the latest held, the fetch's time,
 // and no error.
 func TestB5949_ECBRatesHealth(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	today := time.Now().UTC().Format("2006-01-02")

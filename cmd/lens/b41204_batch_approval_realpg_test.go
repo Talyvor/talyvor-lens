@@ -28,6 +28,7 @@ import (
 // mandate; replaying it decides nothing, an assertion over a different set is refused, and a set where one is no
 // longer pending is 409 with none decided.
 func TestB41204_OnePasskeyAssertionDecidesSeveralApprovals(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-agents", "app.talyvor.com", "https://app.talyvor.com"

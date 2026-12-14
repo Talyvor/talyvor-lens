@@ -27,6 +27,7 @@ import (
 // person approves it: the agent's key cannot, an unsigned approval cannot, and once the owner signs its challenge the
 // daily limit of the rules in force is raised and nothing else. A declined request never applies.
 func TestB28319_AnAgentAsksForAHigherDailyLimitAndAPersonApproves(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28319"
@@ -164,6 +165,7 @@ func TestB28319_AnAgentAsksForAHigherDailyLimitAndAPersonApproves(t *testing.T) 
 // Mounted behind workspaceIsolationMiddleware as main.go mounts it: B's owner signed in to B is refused A's paths, and
 // through B's own paths A's request is not there. A's request stays pending and A's rules are unchanged.
 func TestB28319_AnotherWorkspaceNeverSeesOrDecidesALimitRequest(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB = "ws-b28319-a", "ws-b28319-b"

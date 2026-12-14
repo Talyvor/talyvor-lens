@@ -145,6 +145,7 @@ func b5951Postings(t *testing.T, pool *pgxpool.Pool, ws, prefix string) string {
 // only to a bank saved as their own, and once under its key; the money leaves through the payments-out hold to the
 // partner, each entry summing to zero.
 func TestB5951_OwnerWithdrawsToTheirOwnBank(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	w := newB5951Wallet(t, pool, "ws-b5951-withdraw", economy.MoneyKindHybrid)
 	path := "/v1/money/accounts/" + w.gbp + "/withdraw"
@@ -192,6 +193,7 @@ func TestB5951_OwnerWithdrawsToTheirOwnBank(t *testing.T) {
 // conversion, moved once under its key with each currency summing to zero; a fiat-only or stablecoin-only workspace
 // is refused with wrong_money_kind and nothing is quoted or posted.
 func TestB5951_HybridConvertsBetweenTheTwoSides(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	w := newB5951Wallet(t, pool, "ws-b5951-convert", economy.MoneyKindHybrid)

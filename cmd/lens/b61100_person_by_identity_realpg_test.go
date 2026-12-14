@@ -20,6 +20,7 @@ import (
 // number is found (with whether they have a passcode, never their number), an identity nobody holds is 404, and each
 // ask is a row in the door's audit trail.
 func TestPersonByIdentity(t *testing.T) {
+	t.Parallel()
 	const secret = "provision-secret"
 	const identity = "https://accounts.google.com\x00108234567890100100100"
 	const phone = "+447700901001"

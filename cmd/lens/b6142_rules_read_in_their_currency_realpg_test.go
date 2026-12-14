@@ -37,6 +37,7 @@ func b6142Payer(t *testing.T, ws, rules string) b468Payer {
 // with the euro moved by 5% since the rules were saved. On main the sheet has only the µLXC the rules were written in
 // for the parked gateway.
 func TestB6142_TheApprovalSheetReadsTheRulesInTheirCurrency(t *testing.T) {
+	t.Parallel()
 	b := b6142Payer(t, "ws-b6142-sheet", `{"currency":"EUR","approval_above_minor":10000,"monthly_limit_minor":200000}`)
 	var need *economy.ApprovalNeededError
 	if err := b.try("asks", 15_000); !errors.As(err, &need) {
@@ -62,6 +63,7 @@ func TestB6142_TheApprovalSheetReadsTheRulesInTheirCurrency(t *testing.T) {
 // B61.42 — the euro agent's Know Your Agent credential states its limits in euros, as the owner typed them, with the
 // euro moved by 5% since.
 func TestB6142_TheCredentialStatesTheLimitsInTheirCurrency(t *testing.T) {
+	t.Parallel()
 	b := b6142Payer(t, "ws-b6142-kya", `{"currency":"EUR","max_per_payment_minor":50000,"daily_limit_minor":30000,`+
 		`"monthly_limit_minor":200000,"approval_above_minor":10000}`)
 	f, err := b.store.AgentKYAFacts(context.Background(), b.acct.WorkspaceID, b.acct.AgentID)
@@ -80,6 +82,7 @@ func TestB6142_TheCredentialStatesTheLimitsInTheirCurrency(t *testing.T) {
 // since the rules were saved, and says so in euros, not LXC: what the payment was worth in euros as the rules let it
 // through (B61.41). On main it is 924 LXC of 1,100 LXC, which is 84%.
 func TestB6142_TheLimitAlertSaysTheRulesCurrency(t *testing.T) {
+	t.Parallel()
 	b := b6142Payer(t, "ws-b6142-alert", `{"currency":"EUR","daily_limit_minor":10000}`)
 	b.pay(t, "eighty", 8_000)
 	raised, err := b.store.CheckSpendAlerts(context.Background(), b.acct.WorkspaceID, time.Now())

@@ -14,6 +14,7 @@ import (
 // wallet on its authorisation and on its posting, and the card its form factor; a row from before B53.1 reads
 // "unknown"; and the charge is decided, and posts, exactly as before.
 func TestB531_AFakeIssuerChargeCarriesCategoryCountryChannelAndWallet(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b531"

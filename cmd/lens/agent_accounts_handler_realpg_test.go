@@ -34,7 +34,7 @@ import (
 
 // agentRoutesDB gives each test its own database, cloned from a template migrated once per run: 161
 // tests share this helper, and migrating for each of them took cmd/lens past its 600s CI timeout (B54.2).
-func agentRoutesDB(t *testing.T) *pgxpool.Pool {
+func agentRoutesDB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("LENS_TEST_DATABASE_URL")
 	if url == "" {
@@ -124,6 +124,7 @@ func dropAgentRoutesTemplate() {
 }
 
 func TestAgentRoutes_AWorkspaceFundsTwoAgentsAndTakesFundsBack(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"
@@ -207,6 +208,7 @@ func TestAgentRoutes_AWorkspaceFundsTwoAgentsAndTakesFundsBack(t *testing.T) {
 // B17.26 — the app sends a Take back again, with the same Idempotency-Key, when the first met a deploy
 // and got no answer: the LXC moves once, and the retry answers the balance it left.
 func TestAgentRoutes_ATakeBackSentTwiceWithOneKeyMovesOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents-retry"
@@ -257,6 +259,7 @@ func TestAgentRoutes_ATakeBackSentTwiceWithOneKeyMovesOnce(t *testing.T) {
 // B17.33 — the app sends a pot move again, with the same Idempotency-Key, when the first met a deploy and
 // got no answer: 1.2 LXC in, then 0.4 out sent twice under one key, leaves the pot 0.8 and the agent the rest.
 func TestAgentPotRoutes_AMoveOutSentTwiceWithOneKeyMovesOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-pots-retry"
@@ -315,6 +318,7 @@ func TestAgentPotRoutes_AMoveOutSentTwiceWithOneKeyMovesOnce(t *testing.T) {
 // can read the rules but not change them, and a misspelt or invalid rule is refused rather than
 // stored as no rule.
 func TestAgentRoutes_TheOwnerSetsAnAgentsRulesAndDecidesItsApprovals(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"
@@ -426,6 +430,7 @@ func TestAgentRoutes_TheOwnerSetsAnAgentsRulesAndDecidesItsApprovals(t *testing.
 // postings, the workspace's LXC and its lxc_ledger do not move, only the paying agent's own key (or the
 // owner) can pay from it, and the payer's rules judge the payment.
 func TestAgentRoutes_AnAgentPaysAnotherInOnePairOfLedgerRows(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"
@@ -560,6 +565,7 @@ func TestAgentRoutes_AnAgentPaysAnotherInOnePairOfLedgerRows(t *testing.T) {
 // agent and for the workspace, as JSON and as CSV; two adjoining periods chain into the whole; and asking
 // for a closed period again, after more movements, answers the same bytes.
 func TestAgentRoutes_AStatementForAnyPeriodReDerivesTheAuditLog(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"
@@ -759,6 +765,7 @@ func TestAgentRoutes_AStatementForAnyPeriodReDerivesTheAuditLog(t *testing.T) {
 // B23.5 — a payment above the payer's approval amount files an approval that names who is being paid and
 // why: on the row, and in the approvals the owner reads.
 func TestAgentRoutes_AnApprovalSaysWhoIsBeingPaidAndWhy(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"

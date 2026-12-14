@@ -20,6 +20,7 @@ import (
 // a room message is 403 ROOM_MESSAGES_LATER and reading them is an empty page with no events; the message stored
 // before stays as it was, and the room's tasks and wallet are unchanged.
 func TestB6812_RoomMessagesStayOffUntilEncryptedGroups(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, member = "ws-b6812-owner", "ws-b6812-member"

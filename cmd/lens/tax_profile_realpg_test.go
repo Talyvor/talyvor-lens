@@ -17,6 +17,7 @@ import (
 // B32.38 — the owner saves a profile with a VAT number over PUT /v1/workspaces/{ws}/tax-profile and reads it back
 // with where the workspace resolves to; a member's agent key is refused, and a country that is not two letters is 400.
 func TestTaxProfileRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	mountTaxProfileRoutes(r, taxprofile.NewStore(pool, partners.NewRegistry(nil)))

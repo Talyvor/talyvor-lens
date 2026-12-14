@@ -31,6 +31,7 @@ import (
 // address, payee or memo is in any row; and a workspace key, a moderator key, the operator read key and the admin key
 // are all refused on the view.
 func TestB625_ThePartnerReadsEveryAgentPaymentOnItsOwnKey(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b625")
 	ctx := context.Background()
 

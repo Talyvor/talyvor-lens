@@ -23,6 +23,7 @@ import (
 // October payment and stays quiet on the ordinary ones; and a monthly Netflix charge is a subscription after its third
 // charge, not its second, with the right next date, reminder and costs.
 func TestB535_UnusualSpendingAndSubscriptions(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b535"

@@ -337,6 +337,7 @@ func readsLensEnvVars(t *testing.T) map[string]string {
 
 // TestEveryCredentialTheProcessReadsIsForwarded is the guard proper.
 func TestEveryCredentialTheProcessReadsIsForwarded(t *testing.T) {
+	t.Parallel()
 	compose := readCompose(t)
 	lensEnv := lensServiceEnv(t, compose)
 	reads := readsLensEnvVars(t)
@@ -374,6 +375,7 @@ func TestEveryCredentialTheProcessReadsIsForwarded(t *testing.T) {
 // TestCredentialGuardIsNotVacuous — the class must DISTINGUISH. If the rule matched nothing, or
 // matched everything, the test above would be theatre either way.
 func TestCredentialGuardIsNotVacuous(t *testing.T) {
+	t.Parallel()
 	compose := readCompose(t)
 	lensEnv := lensServiceEnv(t, compose)
 	reads := readsLensEnvVars(t)
@@ -401,6 +403,7 @@ func TestCredentialGuardIsNotVacuous(t *testing.T) {
 // TestCredentialExemptionsAreStillRead keeps the exemptions honest in the other direction: an
 // exemption for a name nothing reads any more is dead weight that hides the next real one.
 func TestCredentialExemptionsAreStillRead(t *testing.T) {
+	t.Parallel()
 	reads := readsLensEnvVars(t)
 	for name, reason := range credentialExemptions {
 		if _, ok := reads[name]; !ok {

@@ -20,6 +20,7 @@ import (
 // bill, each asked with the skill's instructions and each answer naming its charge; a model call that fails charges
 // nothing, a chat hanging up once its answer is in is still charged, and a request naming no listing passes through untouched — asserted on market_uses and the meter events.
 func TestChatListing_TwoQuestionsAreTwoBilledUses(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-chat-seller", "ws-chat-buyer"
@@ -121,6 +122,7 @@ func TestChatListing_TwoQuestionsAreTwoBilledUses(t *testing.T) {
 // bills exactly one use: an agent with its instructions first, a prompt with its template filled from "variables",
 // which never reaches the model's provider — asserted on market_uses and the meter events.
 func TestChatListing_ListingAsModelIsOneBilledUse(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-model-seller", "ws-model-buyer"

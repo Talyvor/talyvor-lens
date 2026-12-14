@@ -20,6 +20,7 @@ import (
 // buyer's bill and answers the licence (201); the same key again answers the same licence (200) and buys nothing; the
 // next use is 'licensed' under it, and the buyer's licences list it with that use counted.
 func TestMarketLicences_RentOverHTTPCoversTheNextUse(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-lic-seller", "ws-lic-buyer"

@@ -21,6 +21,7 @@ import (
 // the BFF, and only the BFF, gets the secret. Free is refused in words; a domain another workspace proved is refused.
 // On a migrated schema through the real handlers, asserted on the rows.
 func TestB5618_SSOConnection(t *testing.T) {
+	t.Parallel()
 	pool := b2613DB(t)
 	ctx := context.Background()
 	ring, err := envelope.NewKeyring(bytes.Repeat([]byte{7}, 32))

@@ -24,6 +24,7 @@ import (
 // under its key, so a retry converts once; a quote converts once and never after it expires; both legs are lines on
 // the agent's account statements. All read off the ledger.
 func TestB5623_ConvertAtThePlansFXMargin(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5623-convert"

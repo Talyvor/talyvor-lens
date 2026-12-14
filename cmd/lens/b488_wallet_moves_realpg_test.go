@@ -112,6 +112,7 @@ func (b488TravelRuleDown) Send(context.Context, partners.TravelRuleTransfer) (st
 // wallet; and cashes it out to their own checked bank account. Each is quoted first and posts exactly once, at the
 // quoted rate and fee, in both wallets' ledger.
 func TestB488_TopUpAndCashOutAnAgentsWalletPostOnceAtTheQuote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b488", "whsec_b488"

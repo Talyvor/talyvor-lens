@@ -17,6 +17,7 @@ import (
 // moved it at that moment. So the partner's view no longer refuses once something is Live: in Sandbox it shows the
 // Sandbox payments, in Live the Live ones, each row with its mode, and never the two mixed.
 func TestB627_EachPaymentKeepsItsModeAndThePartnerSeesOneModeAtATime(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b627")
 	ctx := context.Background()
 	store := w.b.store

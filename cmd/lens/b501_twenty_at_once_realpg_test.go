@@ -52,6 +52,7 @@ func b501Balanced(t *testing.T, pool *pgxpool.Pool, ws string) {
 // B50.1 — the same card batch approval, payout batch approval, standing-order tick or payment out sent 20 times at once
 // moves money once, read from the ledger's rows.
 func TestB501_TwentyIdenticalRequestsAtOnceMoveMoneyOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := agentRoutesDB(t)
 	ada := economy.OutsidePayee{Name: "Ada Lovelace", Country: "GB", SortCode: "200000", AccountNumber: "55779911"}

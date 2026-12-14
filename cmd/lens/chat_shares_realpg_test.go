@@ -17,6 +17,7 @@ import (
 // B28.452 — a chat shared from Chat is read signed out by its link until the link is turned off, and then the copy is
 // gone and the link answers 404. Another workspace can neither list nor turn it off.
 func TestChatShares_ReadSignedOutUntilTurnedOff(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	r.Group(func(authed chi.Router) {

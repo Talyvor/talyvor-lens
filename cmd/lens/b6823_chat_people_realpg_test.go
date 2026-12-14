@@ -107,6 +107,7 @@ func (c *b6823People) id(user string) string {
 // that read alike are refused, and a handle changes at most once a month. Each person's finds stop at the limit an
 // hour, and another person's do not.
 func TestB6823_FindByHandleAndPhoneNothingPrivateAnUncheckedAccountNotFoundRateLimited(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6823-find")
 	c.store.SetPersonLookupsPerHour(6)
 	bobID := c.id(c.bob)
@@ -184,6 +185,7 @@ func (c *b6823People) fetchAs(user string, d *b6821Device, after int) (int, []in
 // device to a chat, and her message reaches him. When Bob blocks Ada, neither finds the other, she can't ask again or
 // read his directory, and what she sends no longer reaches him.
 func TestB6823_ContactsOpenTheKeyDirectoryABlockHidesBothAndStopsDelivery(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6823-block")
 	adaID, bobID := c.id(c.ada), c.id(c.bob)
 	c.findableByPhone()

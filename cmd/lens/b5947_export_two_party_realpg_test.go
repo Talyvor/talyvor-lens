@@ -15,6 +15,7 @@ import (
 // workspace id: the other party is its display name, as its own statement names it. A third workspace's export holds
 // none of it, and a table with two workspaces that is not a payment both see stays out of both.
 func TestB5947_TheExportCarriesTwoPartyPaymentsWithTheOtherPartyByName(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	stamp := time.Now().Format("150405.000000")

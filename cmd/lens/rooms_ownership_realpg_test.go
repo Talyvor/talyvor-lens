@@ -20,6 +20,7 @@ import (
 // wording to its members and nothing to a signed-out visitor or a non-member; only the owner sets it, within 10–50%;
 // and a workspace that is not synthetic sees no shared-ownership switch at all until room_equity is cleared.
 func TestRooms_SharedOwnershipIsIntentOnlyAndGatedOnRoomEquity(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, member, stranger, live = "ws-b41141-owner", "ws-b41141-member", "ws-b41141-stranger", "ws-b41141-real"

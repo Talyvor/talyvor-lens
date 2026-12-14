@@ -21,6 +21,7 @@ import (
 // shared without prices or names, then with both, then switched off: the page shows only what the owner chose, never
 // a service's reference, the workspace, the agent, a payment or any id, and once off answers 404 with nothing else.
 func TestB694_ShareAPlanByLink(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b694"

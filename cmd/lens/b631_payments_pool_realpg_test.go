@@ -78,6 +78,7 @@ func (p b631BlockedPool) Measure(ctx context.Context, _ economy.SettledPayment) 
 // name. The payment's own money is byte for byte the same with measuring on and off, a measure that cannot be written
 // never fails or delays the payment, and the operator's read is counts and sums by week only.
 func TestB631_ThePaymentsPoolMeasuresEachSettledPaymentBesideIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {

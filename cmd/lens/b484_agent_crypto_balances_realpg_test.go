@@ -28,6 +28,7 @@ func (h heldBy) Holdings(_ context.Context, addr string) ([]holdings.Held, error
 // GET …/agents/{id}/crypto-balances: from its smart account's address on the EVM networks and its Solana wallet on
 // Solana. A member who does not manage agents is refused.
 func TestB484_TheOwnerSeesAnAgentsBalancesPerTokenAndNetwork(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b484"
 	store := economy.NewDualTokenStore(nil, pool, nil)

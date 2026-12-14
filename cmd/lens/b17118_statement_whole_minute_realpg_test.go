@@ -18,6 +18,7 @@ import (
 // B17.118 — an agent serves 60 requests, each held and settled on its account, and its statement, read with no
 // limit the way Agent Wallets reads it, shows all 60 holds: three lines a request no longer push half of them off.
 func TestB17118_AStatementReadUnaskedShowsEveryHoldOfSixtyRequests(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, key = "ws-statement-minute", "key-statement-minute"

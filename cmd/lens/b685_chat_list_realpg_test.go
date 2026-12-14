@@ -25,6 +25,7 @@ import (
 // a paused agent — and Talyvor Help last. The unread count moves with the caller's read marker. Another workspace sees
 // none of it, and an agent's own key gets 403.
 func TestChatList_WaitingFirstThenNewestRoomsAndHelpLast(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-chats", "ws-chats-other"

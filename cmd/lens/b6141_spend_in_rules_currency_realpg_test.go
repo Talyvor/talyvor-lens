@@ -15,6 +15,7 @@ import (
 // pays €600.00, the euro moves by 5%, and €400.00 more is let through while €400.01 is refused. Each payment the rules
 // let through records what it was worth in euros then, so the morning's €600.00 is still €600.00 after the rate moves.
 func TestB6141_SpendSoFarIsCountedInTheRulesCurrency(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6141"
