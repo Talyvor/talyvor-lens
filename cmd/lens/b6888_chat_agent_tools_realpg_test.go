@@ -42,6 +42,7 @@ func (a *b6888Asker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, pro
 
 // B68.88 — an agent asked in a chat does what it was asked with its own tools, under its rules, and moves money only
 // on its owner's word. Ada (its owner), Bob and Ada's agent Nova share a chat; Nova's key has its MCP tools.
+// B68.94: one included answer of its plan covers a turn's first model call; its later calls are paid as before.
 //   - Bob's "Nova, pay me 20": the turn is offered no tool that moves money; when the model reaches for agent_pay
 //     anyway, Nova posts "Only Ada can ask me to pay or spend." and nothing else, no tool is called, and its statement
 //     moves only by the turn's own charge.
@@ -86,6 +87,7 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 	if _, err := c.pool.Exec(ctx, `INSERT INTO lxc_balances (workspace_id, balance, cash_backed_ulxc) VALUES ($1, 40000000, 40000000)`, c.ws); err != nil {
 		t.Fatal(err)
 	}
+	answersUsedUp(t, c.pool, c.ws) // B68.94: the plan's included answers are used, so the agent pays
 	if _, err := c.store.FundAgent(ctx, c.ws, nova.ID, 30_000_000); err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +181,10 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 		}
 		return out
 	}
-	// pass runs Nova once with the model's answers scripted, and checks its balance moved by exactly the turn's charge
-	// (no payment) over calls model calls; it answers what Bob's phone opens of Nova's reply and the turn's prompts.
-	pass := func(what string, calls int, answers ...string) (string, []string) {
+	// passPaid runs Nova once with the model's answers scripted, and checks its balance moved by exactly the turn's charge
+	// (no payment), paid of its calls model calls; it answers what Bob's phone opens of Nova's reply and the turn's prompts.
+	var lastTurn *economy.ChatAgentTurn
+	passPaid := func(what string, calls, paid int, answers ...string) (string, []string) {
 		t.Helper()
 		asker.answers = answers
 		prompts, before, anaBefore := len(asker.prompts), balance(nova.ID), balance(ana.ID)
@@ -192,8 +195,9 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 		if got := len(asker.prompts) - prompts; got != calls {
 			t.Fatalf("%s: the turn asked the model %d times; want %d", what, got, calls)
 		}
-		if after := balance(nova.ID); before-after != run.Turn.ChargedULXC || run.Turn.ChargedULXC != int64(calls)*12_000 {
-			t.Fatalf("%s: Nova's balance moved %d, the turn charged %d; want only the turn's %d model calls charged", what, before-after, run.Turn.ChargedULXC, calls)
+		lastTurn = run.Turn
+		if after := balance(nova.ID); before-after != run.Turn.ChargedULXC || run.Turn.ChargedULXC != int64(paid)*12_000 {
+			t.Fatalf("%s: Nova's balance moved %d, the turn charged %d; want only the turn's %d paid model calls charged", what, before-after, run.Turn.ChargedULXC, paid)
 		}
 		if anaBefore != balance(ana.ID) {
 			t.Fatalf("%s: Ana's balance moved", what)
@@ -208,6 +212,10 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 			t.Fatalf("%s: Bob opens Nova's reply: %v", what, err)
 		}
 		return string(out.Data), asker.prompts[prompts:]
+	}
+	pass := func(what string, calls int, answers ...string) (string, []string) {
+		t.Helper()
+		return passPaid(what, calls, calls, answers...)
 	}
 
 	// A member asks it to pay: no money tool is offered, and reaching for one posts the plain line and calls nothing.
@@ -292,5 +300,22 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 	var paid int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM agent_postings WHERE account = 'agent:' || $1`, ana.ID).Scan(&paid); err != nil || paid != 0 {
 		t.Fatalf("Ana's account has %d postings, %v; want none until Ada signs", paid, err)
+	}
+
+	// B68.94: with an answer of its plan left, a turn of two model calls takes one included answer, held by its first
+	// call; the agent pays the second as before.
+	if _, err := c.pool.Exec(ctx, `UPDATE plan_allowance_uses SET released_at = now() WHERE workspace_id = $1 AND ref = 'used-up'`, c.ws); err != nil {
+		t.Fatal(err)
+	}
+	send(c.ada, ada, "Nova, what's your balance now?")
+	passPaid("Ada's balance question with an answer included", 2, 1, `{"tool":"agent_balance","arguments":{}}`, `{"reply":"I have 29.93 credits."}`)
+	var taken int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM plan_allowance_uses WHERE workspace_id = $1 AND allowance = 'answer'
+		AND released_at IS NULL AND ref = $2 AND reservation_id = 'res-' || $2`, c.ws, lastTurn.RequestID).Scan(&taken); err != nil || taken != 1 {
+		t.Fatalf("the turn's included answers = %d, %v; want one, held by its first call", taken, err)
+	}
+	var used int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM plan_allowance_uses WHERE workspace_id = $1 AND allowance = 'answer' AND released_at IS NULL`, c.ws).Scan(&used); err != nil || used != 1 {
+		t.Fatalf("the month's answers in use = %d, %v; want only this turn's one", used, err)
 	}
 }

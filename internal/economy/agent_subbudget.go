@@ -1,6 +1,7 @@
 package economy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -427,6 +428,13 @@ func (s *DualTokenStore) reserveLXCForAgent(ctx context.Context, scopedKeyID, wo
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// B68.94: a reply turn's call on one of its plan's included answers holds nothing; its rules still judge it.
+	if included, err := s.holdIncludedAnswer(ctx, tx, scopedKeyID, workspaceID, reservationID, heldLXC, meta); err != nil {
+		return err
+	} else if included {
+		return tx.Commit(ctx)
+	}
+
 	// B32.11: the hold is the estimate plus its platform fee, so the agent's balance and every limit judge the
 	// whole price; the rate rides the reservation to its settle.
 	bps, err := s.platformFeeBPS(ctx, tx, workspaceID)
@@ -572,13 +580,14 @@ func (s *DualTokenStore) settleLXCReservation(ctx context.Context, reservationID
 
 	var scopedKeyID, workspaceID, status, reqModel, reqID string
 	var heldLXC, bps int64
+	var included bool
 	// requested_model + request_id come from the reservation ROW — the SINGLE source the hold wrote, so the
 	// settle's rows stamp exactly what the hold row shows (never a second in-memory copy that could drift).
 	// So does the platform fee's rate (B32.11): the hold counted the fee at it.
 	err = tx.QueryRow(ctx,
-		`SELECT scoped_key_id, workspace_id, held_ulxc, status, COALESCE(requested_model, ''), COALESCE(request_id, ''), platform_fee_bps
+		`SELECT scoped_key_id, workspace_id, held_ulxc, status, COALESCE(requested_model, ''), COALESCE(request_id, ''), platform_fee_bps, included
 		   FROM lxc_reservations WHERE reservation_id = $1 FOR UPDATE`,
-		reservationID).Scan(&scopedKeyID, &workspaceID, &heldLXC, &status, &reqModel, &reqID, &bps)
+		reservationID).Scan(&scopedKeyID, &workspaceID, &heldLXC, &status, &reqModel, &reqID, &bps, &included)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, fmt.Errorf("economy: settle unknown reservation %q", reservationID)
 	}
@@ -588,6 +597,15 @@ func (s *DualTokenStore) settleLXCReservation(ctx context.Context, reservationID
 	if status != "held" {
 		// ⚠ IDEMPOTENT NO-OP, and it is what makes a double settle unable to double-decrement
 		// cash-backed: the second call returns before consumeCashBacked is ever reached.
+		return 0, 0, nil
+	}
+	if included { // B68.94: an included answer is Talyvor's: its cost goes on Talyvor's line, and nothing is charged
+		if err := settleIncludedAnswer(ctx, tx, reservationID, finalLXC, cut, cmp.Or(meta.ServedModel, reqModel)); err != nil {
+			return 0, 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, 0, fmt.Errorf("economy: commit settle: %w", err)
+		}
 		return 0, 0, nil
 	}
 	// The lock order: the key's sub-budget and its agent before the workspace's balance, as the hold took them.
@@ -712,13 +730,14 @@ func (s *DualTokenStore) releaseLXCReservation(ctx context.Context, reservationI
 	var scopedKeyID, workspaceID, status, reqModel, reqID string
 	var heldLXC int64
 	var replays int
+	var included bool
 	// requested_model + request_id from the reservation ROW so the release row (in-band OR stranded-swept —
 	// both flow through here) stamps the same model/id the hold recorded. A refund serves nothing → no served_model.
 	// FOR UPDATE: a release judges the hold's replays against an Idempotency-Key retry counting itself in (B50.47).
 	err = tx.QueryRow(ctx,
-		`SELECT scoped_key_id, workspace_id, held_ulxc, status, COALESCE(requested_model, ''), COALESCE(request_id, ''), replays
+		`SELECT scoped_key_id, workspace_id, held_ulxc, status, COALESCE(requested_model, ''), COALESCE(request_id, ''), replays, included
 		   FROM lxc_reservations WHERE reservation_id = $1 FOR UPDATE`,
-		reservationID).Scan(&scopedKeyID, &workspaceID, &heldLXC, &status, &reqModel, &reqID, &replays)
+		reservationID).Scan(&scopedKeyID, &workspaceID, &heldLXC, &status, &reqModel, &reqID, &replays, &included)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // nothing to release — a double-sweep or a never-held id is a safe no-op
 	}
@@ -730,6 +749,12 @@ func (s *DualTokenStore) releaseLXCReservation(ctx context.Context, reservationI
 	}
 	if replays > 0 && !swept {
 		return nil // a retry may be answering on this hold: it settles it, or the sweeper gives it back
+	}
+	if included { // B68.94: an included answer held nothing, so nothing moves; the answer is given back
+		if err := releaseIncludedAnswer(ctx, tx, reservationID); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	// The lock order: the key's sub-budget and its agent before the workspace's balance, as the hold took them.
 	if err := lockKeyAndAgent(ctx, tx, scopedKeyID); err != nil {
