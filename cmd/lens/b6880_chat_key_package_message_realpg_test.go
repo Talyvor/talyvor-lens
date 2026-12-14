@@ -13,6 +13,7 @@ import (
 // section 6) and its add_members reads claimed ones back the same way. Lens takes them so framed and hands them out
 // byte for byte as uploaded; a bare KeyPackage, which no phone could add, and any other wire format are refused.
 func TestB6880_KeyPackagesFramedAsTheyAreOnThePhone_RealPG(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6880-framed")
 	ada := "user-ada"
 	d := newB6821Device(ada)

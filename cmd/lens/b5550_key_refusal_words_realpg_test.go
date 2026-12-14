@@ -10,6 +10,7 @@ import (
 // B55.50 — a key waiting to join, or one Lens refuses, is answered in a sentence a person can act on: never the
 // package's name, never a dash.
 func TestKeyRefusals_AreSentences(t *testing.T) {
+	t.Parallel()
 	h := newB551Harness(t, "ws-b5550-words")
 	says := func(what string, code int, out map[string]any, wantCode int, want string) {
 		t.Helper()

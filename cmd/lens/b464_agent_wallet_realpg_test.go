@@ -28,6 +28,7 @@ import (
 // ledger once, and the owner's GET …/wallet and the agent's own agent_balance tool show the same balance; money out of
 // the wallet above the agent's approval amount moves nothing and files an approval for its owner.
 func TestB464_ANewAgentHasAWalletItsBalanceAgreesAndBigPaymentsWaitForApproval(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b464", "whsec_b464"
@@ -155,6 +156,7 @@ func (clearedForTest) CapabilityCleared(context.Context, string) (bool, error) {
 // B46.17, B49.1 — once a live partner serves the wallet, its address is real, so the owner's GET …/wallet and the
 // agent's agent_balance tool both show it, and neither carries a notice.
 func TestB4617_ALiveWalletCarriesNoPreviewNotice(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, partner = "ws-b4617", "fake-live"

@@ -35,6 +35,7 @@ import (
 // down, and creates no money: the rounding stays in the wallet. Another workspace is 404 and an agent's own key 403. A
 // group chat's admin opens a pot for a chat without a room, which opens a private room holding the chat's people.
 func TestB6841_AGroupsPotOnItsRoomsWallet(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, ann, bob, cy, stranger = "ws-b6841-owner", "ws-b6841-ann", "ws-b6841-bob", "ws-b6841-cy", "ws-b6841-stranger"

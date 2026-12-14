@@ -20,6 +20,7 @@ import (
 // approval_required above the approval amount without filing one, counts what the agent really spent, and agrees
 // with a real payment of the same amount.
 func TestB28306_TheSimulatorSaysRefusedForAnOverCapRequestAndThePostingsCountIsUnchanged(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-rule-simulator"

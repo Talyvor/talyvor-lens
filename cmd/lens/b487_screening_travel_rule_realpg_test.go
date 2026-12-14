@@ -166,6 +166,7 @@ func (b b487Payer) pay(ws string, payee economy.OutsidePayee, key string, minor 
 }
 
 func TestB487_AnAgentsUSDCPaymentIsScreenedAndCarriesTheTravelRule(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b487-out"
@@ -283,6 +284,7 @@ func (n *b487Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // B48.7 — a deposit into an agent's wallet from a sanctioned address is quarantined once it has its confirmations:
 // never posted to the ledger, the owner told once, a held case for an operator. Released, it posts once.
 func TestB487_ADepositFromAFlaggedAddressIsQuarantinedAndTheOwnerTold(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b487-in"
@@ -381,6 +383,7 @@ func (b487FailingTravelRule) Send(context.Context, partners.TravelRuleTransfer) 
 // B48.7 — a payment whose Travel Rule data keeps failing to go ends as failed after a bounded number of tries, its
 // money back and the owner told; and each retry screens the address again, so one flagged meanwhile is refused.
 func TestB487_ATravelRuleSendThatKeepsFailingEndsThePaymentAndARetryScreensAgain(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b487-retry"
@@ -427,6 +430,7 @@ func TestB487_ATravelRuleSendThatKeepsFailingEndsThePaymentAndARetryScreensAgain
 // deposit is: nothing posts (moneyLedger.PostCredit takes the notification), the owner is told once and an operator has a held case;
 // released, it posts once.
 func TestB487_AWebhookPaymentInFromAFlaggedAddressIsQuarantined(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b487-webhook"
@@ -491,6 +495,7 @@ func TestB487_AWebhookPaymentInFromAFlaggedAddressIsQuarantined(t *testing.T) {
 // refused and its money given back; and with the Travel Rule on, more than 1,000 USDC to a self-hosted address is held
 // until its recipient proves, once, that they hold its key, and then sent.
 func TestB487_AUSDCEarningsPayoutIsScreenedByAddressAndTakesTheTravelRule(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, flaggedSeller, ownSeller = "ws-b487-earnings", "ws-b487-flagged-seller", "ws-b487-own-seller"
@@ -545,6 +550,7 @@ func TestB487_AUSDCEarningsPayoutIsScreenedByAddressAndTakesTheTravelRule(t *tes
 // B48.7 — with no Travel Rule adapter (LENS_TRAVEL_RULE unset, as in production until a partner is chosen) the step is
 // off: more than 1,000 USDC to an address is sent, never a 409 nobody can clear, and its address is still screened.
 func TestB487_WithTheTravelRuleOffAnAddressIsScreenedAndPaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b487-off"
 	const mixer = "0x00000000000000000000000000000000000B4879"

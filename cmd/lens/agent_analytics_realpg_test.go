@@ -18,6 +18,7 @@ import (
 // B28.326 — an agent's spend by day, model and destination: days in its rules' time zone, a hold's unused part
 // returned on the day it came back, and buckets whose out_ulxc sum to the out_ulxc of its statement for the period.
 func TestAgentAnalyticsRoute_BucketsSumToTheStatementsOut(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28326-routes"

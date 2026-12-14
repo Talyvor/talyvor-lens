@@ -366,6 +366,7 @@ func TestMintRouteRegistrationCarriesNoScopeGate(t *testing.T) {
 // `operator_read` by their own by-name checks — none of those three go through RequireScope, which
 // is why this test counts call sites rather than asserting each scope is unenforced.)
 func TestRequireScopeHasExactlyOneCallSite(t *testing.T) {
+	t.Parallel()
 	sites, files, err := scanScopeGates(".")
 	if err != nil {
 		t.Fatalf("scan cmd/lens: %v", err)

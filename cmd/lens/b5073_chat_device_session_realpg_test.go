@@ -45,6 +45,7 @@ func b5073Bare(c *b6821Chat, user, method, path, body, token string) (int, []byt
 // own — is refused on every route that takes a device, and never reads, overwrites or deletes the phone's sealed
 // backup, takes its Welcomes or moves its push token. The phone, with its own session, still does all of it.
 func TestB5073_ACallNamingADeviceWithoutThatDevicesSessionIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newB5073Chat(t, "ws-b5073-routes")
 	phone, web := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	c.firstDevice(b6822Ada, phone)
@@ -106,6 +107,7 @@ func TestB5073_ACallNamingADeviceWithoutThatDevicesSessionIsRefused(t *testing.T
 // device's signature, or its own over another device's challenge, opens none; the token lapses after
 // ChatDeviceSessionTTL and ends with the device; another person never gets a challenge for it.
 func TestB5073_ADeviceOpensASessionOnlyWithItsOwnKeyOnceAndItEnds(t *testing.T) {
+	t.Parallel()
 	c := newB5073Chat(t, "ws-b5073-session")
 	phone, other := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	c.firstDevice(b6822Ada, phone)

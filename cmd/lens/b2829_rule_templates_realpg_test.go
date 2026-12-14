@@ -20,6 +20,7 @@ import (
 // its rules, and applying another to an agent with rules of every kind leaves it holding exactly that template's,
 // nothing kept from before. An unknown template creates nothing and changes nothing.
 func TestB2829_ApplyingATemplateWritesAgentRulesEqualToTheTemplate(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-rule-templates"

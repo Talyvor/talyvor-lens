@@ -25,6 +25,7 @@ import (
 // £15.45 "+ VAT"; asked in euros, the consumer's catalog shows €21.82; its US-dollar price stays 20,000,000 µUSD, and
 // the read says the charge is in US dollars on the monthly bill. A currency that is not an ISO code is refused.
 func TestMarketDisplay_AGBConsumerSeesVATIncludedInPoundsAndABusinessPlusVAT(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, consumer, business = "ws-display-seller", "ws-display-gb-consumer", "ws-display-gb-business"

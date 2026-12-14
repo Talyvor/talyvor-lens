@@ -172,6 +172,7 @@ func (c *b6821Chat) firstDevice(user string, d *b6821Device) {
 // B68.21 — a person's first chat device is approved with the passkey; a second is refused unsigned, with the passkey,
 // or signed by a device not theirs, and accepted with a signature by their first device over the new device's key.
 func TestB6821_FirstDeviceWithThePasskeySecondOnlyWithAnExistingDevicesSignature(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-register")
 	ada, bob := "user-ada", "user-bob"
 	first, second := newB6821Device(ada), newB6821Device(ada)
@@ -233,6 +234,7 @@ func TestB6821_FirstDeviceWithThePasskeySecondOnlyWithAnExistingDevicesSignature
 // device in the directory is 409 and adds nothing, and so is the same person's re-registration of a revoked device's
 // credential; only a new identity is taken.
 func TestB5072_ACredentialAnotherDeviceHoldsIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b5072-credential")
 	ada, bob := "user-ada", "user-bob"
 	adas := newB6821Device(ada)
@@ -274,6 +276,7 @@ func TestB5072_ACredentialAnotherDeviceHoldsIsRefused(t *testing.T) {
 
 // A workspace with no passkey or phone key cannot approve a first device.
 func TestB6821_FirstDeviceNeedsAWorkspaceKey(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-has-key")
 	c.ws = "ws-b6821-no-key"
 	d := newB6821Device("user-cy")
@@ -285,6 +288,7 @@ func TestB6821_FirstDeviceNeedsAWorkspaceKey(t *testing.T) {
 
 // Revoking a device is at once and unsigned: it approves nothing more, its unclaimed packages go, the version moves.
 func TestB6821_RevokeAtOnce(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-revoke")
 	ada := "user-ada"
 	first, second := newB6821Device(ada), newB6821Device(ada)
@@ -323,6 +327,7 @@ func TestB6821_RevokeAtOnce(t *testing.T) {
 
 // Key packages: only ones signed by the device's own key are kept, at most 100 held.
 func TestB6821_KeyPackagesAreTheDevicesOwnAndCapped(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-upload")
 	ada := "user-ada"
 	d := newB6821Device(ada)
@@ -343,6 +348,7 @@ func TestB6821_KeyPackagesAreTheDevicesOwnAndCapped(t *testing.T) {
 // Under eight claims at once, each of a device's three one-time packages is handed out exactly once; the other five
 // claims get its last-resort package.
 func TestB6821_AOneTimePackageIsClaimedOnceUnderConcurrentClaims(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-claim")
 	ada := "user-ada"
 	d := newB6821Device(ada)
@@ -395,6 +401,7 @@ func TestB6821_AOneTimePackageIsClaimedOnceUnderConcurrentClaims(t *testing.T) {
 
 // A package another claim holds right now is passed over, neither waited for nor handed out a second time.
 func TestB6821_AClaimPassesOverAPackageAnotherClaimHolds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newB6821Chat(t, "ws-b6821-held")
 	ada := "user-ada"
@@ -430,6 +437,7 @@ func TestB6821_AClaimPassesOverAPackageAnotherClaimHolds(t *testing.T) {
 
 // A stranger can neither read a person's devices nor claim their packages: 404, as for nobody, and nothing is used up.
 func TestB6821_AStrangerCannotClaim(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-stranger")
 	ada := "user-ada"
 	d := newB6821Device(ada)
@@ -450,6 +458,7 @@ func TestB6821_AStrangerCannotClaim(t *testing.T) {
 
 // The directory is rate limited per caller: ChatDirectoryPerMinute reads a minute, then 429; another caller is not.
 func TestB6821_DirectoryRateLimit(t *testing.T) {
+	t.Parallel()
 	c := newB6821Chat(t, "ws-b6821-rate")
 	ada := "user-ada"
 	for i := range economy.ChatDirectoryPerMinute {

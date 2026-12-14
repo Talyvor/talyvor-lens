@@ -18,6 +18,7 @@ import (
 // B28.51 — the owner searches and filters an agent's statement and pages past its newest lines: ?kind= keeps only
 // those kinds, ?q= only the lines whose words hold it, and page 2 continues below page 1 under the same filter.
 func TestAgentStatementRoutes_FilterByKindSearchAndPage(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b2851-routes"

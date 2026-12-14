@@ -22,6 +22,7 @@ import (
 // of it has started — what they pay, the fee, the rate, the USDC it buys and until when — and is no such move to anyone
 // else.
 func TestB4843_TheOwnerReadsTheTopUpTheirAgentAskedFor(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4843"

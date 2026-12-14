@@ -24,6 +24,7 @@ import (
 // writes no posting; a frozen card declines everything and unfrozen pays again. An agent's reusable card spends from
 // the agent's own account.
 func TestB532_TheOwnersReusableCardPaysWithinItsLimitsAndCategoriesAndFreezes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const ws = "ws-b532"
 	pool, b, _, call, charge := b532Cards(t, ws)
@@ -145,6 +146,7 @@ func b532Cards(t *testing.T, ws string) (*pgxpool.Pool, b468Payer, *issuerfake.I
 // B54.3 — the same idempotency key asked again with other merchant categories, or another gambling block, is a
 // different card, so it is refused rather than answered with the first card.
 func TestB543_AKeyReusedWithOtherCategoriesIsRefused(t *testing.T) {
+	t.Parallel()
 	_, _, _, call, _ := b532Cards(t, "ws-b543-key")
 	const card = `"currency":"GBP","per_payment_limit_minor":5000,"daily_limit_minor":8000,"idempotency_key":"k"`
 	if code, _ := call(http.MethodPost, "/v1/money/reusable-cards", `{`+card+`,"blocked_mccs":["5541"]}`); code != http.StatusCreated {
@@ -163,6 +165,7 @@ func TestB543_AKeyReusedWithOtherCategoriesIsRefused(t *testing.T) {
 // B54.3 — a new daily limit is the issuer's cap too: the issuer is asked to hold the new cap, and a card the issuer
 // refuses to change keeps its old limit, with the issuer's reason.
 func TestB543_ANewDailyLimitMovesTheIssuersCapOrNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool, b, issuer, call, charge := b532Cards(t, "ws-b543-cap")
 	code, card := call(http.MethodPost, "/v1/money/reusable-cards", `{"currency":"GBP","per_payment_limit_minor":5000,"daily_limit_minor":8000,"idempotency_key":"cap"}`)

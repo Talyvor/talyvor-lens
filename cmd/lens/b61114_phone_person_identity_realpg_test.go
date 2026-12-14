@@ -22,6 +22,7 @@ import (
 // as it was sent.
 
 func TestPhonePersonGoogleIdentity(t *testing.T) {
+	t.Parallel()
 	const secret = "provision-secret"
 	const identity = "https://accounts.google.com\x00108234567890123456789"
 	reg := partners.NewRegistry(nil)

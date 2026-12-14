@@ -21,6 +21,7 @@ import (
 // sweep writes ONE withdraw entry of the agent's whole balance and pauses it, and the agent's next request is refused
 // and writes no hold. A second pass moves nothing.
 func TestAgentRoutes_AtItsEndDateAnAgentIsSweptInOneWithdrawAndItsNextRequestRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-end-date"
@@ -146,6 +147,7 @@ func TestAgentRoutes_AtItsEndDateAnAgentIsSweptInOneWithdrawAndItsNextRequestRef
 // B28.311 — the date itself refuses the agent, before any sweep has run: an agent whose end date has passed holds
 // nothing, whatever its balance.
 func TestAgentEndDate_PassedRefusesBeforeTheSweep(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-end-date-unswept"

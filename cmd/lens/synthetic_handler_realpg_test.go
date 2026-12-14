@@ -12,56 +12,19 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/storedanswers"
 	"github.com/talyvor/lens/internal/workspace"
-	"github.com/talyvor/lens/migrations"
 )
 
 // B17.1 — the synthetic routes, through the real handlers on a migrated schema.
 
 func syntheticDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG synthetic-workspace test")
-	}
-	const schema = "cmd_synthetic_realpg"
-	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	cfg.RuntimeParams["search_path"] = schema + ",public"
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return agentRoutesDB(t)
 }
 
 func TestSynthetic_RoutesAre404WithoutTheKey(t *testing.T) {

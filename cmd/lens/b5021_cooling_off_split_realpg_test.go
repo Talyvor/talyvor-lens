@@ -13,6 +13,7 @@ import (
 // B50.21 — a new payee's cooling-off counts what was already paid to it: after £1,000 to a payee saved an hour ago, a
 // second £1,000 is held with nothing on the ledger, and is paid once the payee's 24 hours have passed.
 func TestNewPayeeCoolingOff_CountsEarlierPaymentsToThePayee(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5021-cooling-off-split"

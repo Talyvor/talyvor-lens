@@ -21,6 +21,7 @@ import (
 // B19.7 — the owner pauses every agent with one call and resumes them with another. B55.23: a payee's pull under a
 // mandate the paused agent granted is refused, and moves nothing, until the agents are started again.
 func TestAgentRoutes_OneSwitchPausesEveryAgent(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"

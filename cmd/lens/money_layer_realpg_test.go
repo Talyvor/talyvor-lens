@@ -22,6 +22,7 @@ import (
 // ledger has one entry, a replayed id is refused and posts nothing, a bad signature posts nothing, and the webhook is
 // a link of the hash-chained audit trail.
 func TestMoneyWebhook_ASignedCreditPostsOnceToTheLedger(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b463-webhook", "whsec_b463"

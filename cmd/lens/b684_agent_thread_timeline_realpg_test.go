@@ -26,6 +26,7 @@ import (
 // the reason it wrote on an approval is never shown. Pages go newest first by cursor, each oldest first. Another
 // workspace's owner gets 404 for the agent, a role of another workspace and the agent's own key 403.
 func TestAgentThreadTimeline_MessagesRequestsDecisionsAndReceiptsInOrder(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other, secret = "ws-timeline", "ws-timeline-other", "b684-provision-secret"

@@ -22,6 +22,7 @@ import (
 // while it is still below, and none once it is topped back up. The alert is queued once to the owner's push channel.
 // Another workspace can neither set a threshold on the agent nor see its alerts.
 func TestB28334_LowBalanceAlertsOncePerHour(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b28334", "ws-b28334-other"

@@ -21,6 +21,7 @@ import (
 // writes one; after the cancel a purchase on it writes none, and the agent can be issued a new card. Through the real
 // routes on the migrated schema, asserting the ledger, never a status code alone.
 func TestB28321_CancelledCardWritesNoPostingReplacementDoes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28321"
@@ -163,6 +164,7 @@ func TestB28321_CancelledCardWritesNoPostingReplacementDoes(t *testing.T) {
 // the cancel. A purchase elsewhere on the first, and any purchase on the second until it is unfrozen, is declined and
 // writes no posting.
 func TestB28321_ReplacementKeepsMerchantLockAndFreeze(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28321-keep"

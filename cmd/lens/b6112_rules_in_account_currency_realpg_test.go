@@ -47,6 +47,7 @@ func b6112TopUp(t *testing.T, pool *pgxpool.Pool, b b468Payer, minor int64) {
 // euro moved by 5%: the rules are held in euros and a payment in euros is judged on its own amount. A dollar payment
 // from it is judged at the rate, rounded up.
 func TestB6112_AnAgentsRulesHoldInTheAccountsOwnCurrency(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6112"
@@ -105,6 +106,7 @@ func TestB6112_AnAgentsRulesHoldInTheAccountsOwnCurrency(t *testing.T) {
 // B61.12 — rules saved before, in µLXC, read back in dollars at the peg, limit for limit; a boost in the rules'
 // currency raises the limit it names; a µLXC save on euro rules is refused rather than read as dollars.
 func TestB6112_RulesInMicroLXCMoveToDollarsAtThePeg(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6112-peg"

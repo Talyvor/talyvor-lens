@@ -132,6 +132,7 @@ func b6152Sweep(t *testing.T, routes []b597Route, open map[string]string) (wrong
 // The sweep: every change on a money route answers the one refusal to an unconfirmed account, and every GET and every
 // change named open is reached. A money route added later is refused until it is named open, so none moves money unasked.
 func TestB6152_AnUnconfirmedAccountIsRefusedEveryMoneyMovementAndLooksFreely(t *testing.T) {
+	t.Parallel()
 	routes := b597MoneyRoutes(t)
 	wrong, refused := b6152Sweep(t, routes, identityOpenRoutes)
 	for _, w := range wrong {
@@ -154,6 +155,7 @@ func TestB6152_AnUnconfirmedAccountIsRefusedEveryMoneyMovementAndLooksFreely(t *
 
 // Every path the item names that moves money is refused, not named open, and is a route Lens registers.
 func TestB6152_EveryPathThatMovesMoneyIsRefused(t *testing.T) {
+	t.Parallel()
 	registered := map[string]bool{}
 	for _, r := range b597MoneyRoutes(t) {
 		registered[r.method+" "+blankRouteParams(r.pattern)] = true
@@ -175,6 +177,7 @@ func TestB6152_EveryPathThatMovesMoneyIsRefused(t *testing.T) {
 
 // Mutation: a path that moves money left open — the check taken out of it — turns the sweep red.
 func TestB6152_ThePathLeftOpenTurnsTheSweepRed(t *testing.T) {
+	t.Parallel()
 	routes := b597MoneyRoutes(t)
 	mutated := map[string]string{"POST /v1/workspaces/{}/agents/{}/send": "the mutation"}
 	for k, v := range identityOpenRoutes {
@@ -210,6 +213,7 @@ func TestB6152_ThePathLeftOpenTurnsTheSweepRed(t *testing.T) {
 
 // A confirmed account and the operator reach every money route.
 func TestB6152_AConfirmedAccountAndTheOperatorReachEveryMoneyRoute(t *testing.T) {
+	t.Parallel()
 	routes := b597MoneyRoutes(t)
 	for name, h := range map[string]http.Handler{
 		"a confirmed account": b6152Router(t, routes, b6152Unconfirmed{false}, identityOpenRoutes, &auth.AuthContext{WorkspaceID: "ws-b6152"}),

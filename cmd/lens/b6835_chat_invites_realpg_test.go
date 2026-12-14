@@ -85,6 +85,7 @@ func (c *b6835Invites) contact(a, b string) string {
 // can't use their own link, someone whose ask the sender declined can't use it to overturn that, an expired link is
 // used by nobody, and Lens keeps only the token's SHA-256.
 func TestB6835_ALinkJoinsOnceAndExpires(t *testing.T) {
+	t.Parallel()
 	c := newB6835Invites(t, "ws-b6835-link")
 
 	code, out := c.call(c.ada, http.MethodPost, "/v1/chat/invites", `{}`)
@@ -170,6 +171,7 @@ func TestB6835_ALinkJoinsOnceAndExpires(t *testing.T) {
 // B68.35 — invites are not texted until Nick sets LENS_CHAT_INVITE_TEXTS_PER_DAY: a text to someone not on Talyvor
 // needs their consent. Unset, a text is refused, nothing is sent or kept, and a link to share still works.
 func TestB6835_InvitesAreNotTextedUntilNickSetsTheLimit(t *testing.T) {
+	t.Parallel()
 	c := newB6835Invites(t, "ws-b6835-off")
 	if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/invites", `{"phone":"+447911123456"}`); code != http.StatusForbidden || c.texter.count() != 0 {
 		t.Fatalf("text an invite with no limit set = %d %v; want 403 and nothing sent", code, out)
@@ -190,6 +192,7 @@ func TestB6835_InvitesAreNotTextedUntilNickSetsTheLimit(t *testing.T) {
 // limit, and another person's limit is their own. A number the sender refuses as having answered STOP is kept by its
 // hash, and nobody texts it again: the sender is not even asked, and nothing is kept of a text that was not sent.
 func TestB6835_TextsAreLimitedADayAndAStoppedNumberIsNeverTextedAgain(t *testing.T) {
+	t.Parallel()
 	c := newB6835Invites(t, "ws-b6835-text")
 	c.store.SetChatInviteTextsPerDay(2)
 	text := func(user, phone string) (int, map[string]any) {

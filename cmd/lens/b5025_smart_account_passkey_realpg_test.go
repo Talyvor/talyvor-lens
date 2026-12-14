@@ -29,6 +29,7 @@ import (
 // named owner key's signature over a challenge naming the agent, that key and the recovery address. With no signature,
 // a signature over another recovery address's challenge, or one by another of the workspace's keys, nothing is made.
 func TestB5025_MakingAnAgentsSmartAccountTakesTheOwnerKeysSignature(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b5025", "app.talyvor.test", "https://app.talyvor.test"

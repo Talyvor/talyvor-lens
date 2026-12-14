@@ -22,6 +22,7 @@ import (
 // B41.106 — the route B41.6's Home card reads: after a day with two payments, one held approval and one bill due, the
 // next morning's briefing names all four with their amounts, the approval first; and a quiet day says so in one line.
 func TestDailyBriefing_NamesYesterdaysPaymentsTheApprovalAndTheBillDue(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)
@@ -120,6 +121,7 @@ func TestDailyBriefing_NamesYesterdaysPaymentsTheApprovalAndTheBillDue(t *testin
 
 // B55.9 — a payment request nobody answered within the approval life has expired: the briefing no longer says it waits.
 func TestDailyBriefing_LeavesOutAnExpiredPaymentRequest(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

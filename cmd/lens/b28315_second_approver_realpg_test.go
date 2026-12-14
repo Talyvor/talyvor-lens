@@ -26,6 +26,7 @@ import (
 // approves it and the retry writes exactly one. Two approvals neither of which is the second approver's do not pay. A
 // Personal account has no second approver.
 func TestB28315_OverTheSecondApproverLineAPaymentNeedsTwoApprovers(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, personal = "ws-b28315-business", "ws-b28315-personal"
@@ -193,6 +194,7 @@ func TestB28315_OverTheSecondApproverLineAPaymentNeedsTwoApprovers(t *testing.T)
 // A mandate is signed by one person, so a pull under it over the second-approver line is refused and moves nothing; one
 // under the line is paid as before.
 func TestB28315_AMandatePullOverTheSecondApproverLineIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payee = "ws-b28315-mandate", "ws-b28315-mandate-payee"

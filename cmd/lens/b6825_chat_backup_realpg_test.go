@@ -51,6 +51,7 @@ func (c *b6825Chat) stored(user string) []byte {
 // removes the bytes and an old version cannot bring them back; another person, or a device that is not the person's
 // own approved one, gets 404 and never the bytes.
 func TestB6825_WriteReadAStaleBaseIs409DeleteAnotherPersonIs404(t *testing.T) {
+	t.Parallel()
 	c := newB6825Chat(t, "ws-b6825-backup")
 	devs := c.adaDevices(3)
 	a, b := devs[0], devs[1]
@@ -136,6 +137,7 @@ func TestB6825_WriteReadAStaleBaseIs409DeleteAnotherPersonIs404(t *testing.T) {
 
 // B68.25 — two devices writing over the same version at once: exactly one is kept, the other is 409.
 func TestB6825_TwoWritesOverOneVersionOneWinsTheOther409(t *testing.T) {
+	t.Parallel()
 	c := newB6825Chat(t, "ws-b6825-race")
 	devs := c.adaDevices(2)
 	if code, _, _ := c.backup(b6822Ada, http.MethodPut, devs[0].id, "0", []byte("sealed-0")); code != http.StatusOK {

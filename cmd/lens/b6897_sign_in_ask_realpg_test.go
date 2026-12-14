@@ -12,6 +12,7 @@ import (
 // B68.97 — the phone builds the message it signs from the ask it read alone: the request, the site and the exact
 // address the browser goes back to, which is the one ApproveSignIn verifies against.
 func TestB6897_ThePhoneSignsTheAskItReadAndItApprovesOnce(t *testing.T) {
+	t.Parallel()
 	c := newB6858SignIn(t, "ws-b6897-ask")
 	const back = "https://paperly.example/auth/talyvor?from=lens"
 	site := c.site(back)

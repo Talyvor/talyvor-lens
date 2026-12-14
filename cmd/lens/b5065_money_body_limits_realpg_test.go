@@ -62,6 +62,7 @@ func b5065Rows(t *testing.T, pool *pgxpool.Pool, ws string) int {
 }
 
 func TestB5065_AMemoOver200CharactersIsRefusedAndPostsNothing(t *testing.T) {
+	t.Parallel()
 	const ws = "ws-b5065-memo"
 	r, pool, payer, payee := b5065Router(t, ws)
 	before := b5065Rows(t, pool, ws)
@@ -90,6 +91,7 @@ func TestB5065_AMemoOver200CharactersIsRefusedAndPostsNothing(t *testing.T) {
 }
 
 func TestB5065_AnOversizedBodyOnFundIsRefused413AndWritesNothing(t *testing.T) {
+	t.Parallel()
 	const ws = "ws-b5065-fund"
 	r, pool, payer, _ := b5065Router(t, ws)
 	before := b5065Rows(t, pool, ws)

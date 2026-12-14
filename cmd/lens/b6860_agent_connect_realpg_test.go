@@ -34,6 +34,7 @@ import (
 // once, with exactly the asked rules and its card. An unsigned, reused or expired code is refused, as is one asking for
 // the owner's balance or other agents, whole. Another workspace sees nothing. Its builder takes its key once.
 func TestB6860_AnAgentConnectsByItsSignedCodeOnceWithExactlyTheRulesItAskedFor(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b6860", "ws-b6860-other"

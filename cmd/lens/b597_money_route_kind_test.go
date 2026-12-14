@@ -99,6 +99,7 @@ func b597InScope(blank string) bool {
 
 // Every money route is named in moneyRoutes, and every entry there is a route Lens registers.
 func TestB597_EveryMoneyRouteHasASide(t *testing.T) {
+	t.Parallel()
 	registered := map[string]bool{}
 	for _, r := range b597MoneyRoutes(t) {
 		blank := blankRouteParams(r.pattern)
@@ -144,6 +145,7 @@ var b597Param = regexp.MustCompile(`\{[^}]*\}`)
 // and the workspace's kind, and each of them a route across both sides (B59.14); a hybrid workspace reaches every money
 // route, and each kind every route of its own side and every route of either.
 func TestB597_AMoneyRouteOfTheWrongKindIsRefused(t *testing.T) {
+	t.Parallel()
 	routes := b597MoneyRoutes(t)
 	refusedTo := map[moneySide]string{moneySideFiat: economy.MoneyKindStablecoin, moneySideOnChain: economy.MoneyKindFiat}
 	sides := map[moneySide]int{}

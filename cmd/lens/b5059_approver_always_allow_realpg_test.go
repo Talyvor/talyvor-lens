@@ -23,6 +23,7 @@ import (
 // challenge) is refused 403 before the decision: the approval stays pending, the agent's rules gain no allowance, and
 // the next payment to that payee is held again. An Admin's always_allow still makes the rule.
 func TestB5059_AnApproversAlwaysAllowIsRefusedAndMakesNoRule(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5059"

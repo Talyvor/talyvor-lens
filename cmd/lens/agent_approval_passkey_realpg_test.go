@@ -33,6 +33,7 @@ import (
 // is refused and changes nothing, one with it succeeds once; and filing an approval posts one encrypted
 // push per subscription, which decrypts to the agent, the amount and the reason.
 func TestAgentRoutes_ApprovalsAreSignedWithAPasskeyAndPushedToTheOwner(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-agents", "app.talyvor.com", "https://app.talyvor.com"

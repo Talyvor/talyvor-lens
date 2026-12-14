@@ -16,6 +16,7 @@ import (
 // B41.185 — a listing labelled 18+ is hidden from a workspace that set the family filter, and no listing publishes
 // without a label: driven through the routes talyvor-suite's B41.85 uses.
 func TestMarketContent_AnAdultListingIsHiddenFromAFamilyWorkspaceAndNoneIsUnlabelled(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const seller, family, other = "ws-b41185-seller", "ws-b41185-family", "ws-b41185-other"
 	store := market.NewStore(pool)

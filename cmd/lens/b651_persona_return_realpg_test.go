@@ -23,6 +23,7 @@ import (
 // new one on a second start; the check's detail is in plain words, never Persona's; and a synthetic workspace never
 // calls Persona. Persona is a local mock of its published inquiry API.
 func TestVerificationRoutes_PersonaSendsThePersonBackAndStartsAgain(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	var mu sync.Mutex
 	statuses, calls := map[string]string{}, 0

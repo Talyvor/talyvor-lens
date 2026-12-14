@@ -18,6 +18,7 @@ import (
 // nothing shows both models, the tool its step uses and "keeps nothing", drawn from its own record; a listing that
 // keeps something says what; and a "keeps" that is not a list of names is refused at publish.
 func TestMarketListing_ItsPrivacyLabelShowsEveryModelEveryToolAndWhatItKeeps(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const seller, translatorCo, buyer = "ws-privacy-seller", "ws-privacy-translator", "ws-privacy-buyer"
 	store := market.NewStore(pool)

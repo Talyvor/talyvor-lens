@@ -37,6 +37,7 @@ func (m *roomWalletMeter) MeterMarketUse(_ context.Context, _, useID string, _ i
 // rooms_plan_limits; a member without may_spend is refused a spend on the room, and one with it spends from the room's
 // wallet with the room and the member on the use and in the postings' memo.
 func TestRooms_TheRoomsWalletItsBudgetAndWhoMaySpendIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, member = "ws-rw-owner", "ws-rw-member"

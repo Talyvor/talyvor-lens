@@ -30,6 +30,7 @@ import (
 // and never sent again, and every attempt is a row. After a rotation the old and the new secret both sign. Another
 // workspace can neither see nor remove the endpoints.
 func TestB28344_ATransferQueuesOneSignedEventWhoseAmountIsThePosting(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b28344", "ws-b28344-other"

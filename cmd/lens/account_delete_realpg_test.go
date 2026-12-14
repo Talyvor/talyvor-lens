@@ -115,6 +115,7 @@ func accountDeleteAuthed(h http.Handler, credential string) int {
 }
 
 func TestB5237_PersonDeletesAccount_RealPG(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	jwtKey, err := auth.GenerateECKey()
@@ -351,6 +352,7 @@ func (s accountDeleteSolana) Holdings(context.Context, string) ([]holdings.Held,
 // A person with an agent, its wallet, a mandate, an invoice, a card, a smart account, rooms and listings: what money
 // keeps is kept, what others share stays theirs, and what still holds or owes money stops the deletion first.
 func TestB5237_DeletionKeepsMoneyRecordsAndOthersRooms_RealPG(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	jwtKey, err := auth.GenerateECKey()
@@ -547,6 +549,7 @@ func TestB5237_DeletionKeepsMoneyRecordsAndOthersRooms_RealPG(t *testing.T) {
 // A deletion waits for money already moving in the workspace (its money lock) and then sees it: a balance written
 // while it waited is not orphaned.
 func TestB5237_DeletionWaitsForMoneyInFlight_RealPG(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	jwtKey, err := auth.GenerateECKey()
@@ -604,6 +607,7 @@ func accountDeleteProvision(t *testing.T, h http.Handler, identity, mode, accoun
 // A person who opened a second account (B61.7) deletes both: refused, with nothing deleted, while either holds money;
 // then both go and both sessions are refused; and signing up again holds neither, as its first account.
 func TestB5237_PersonDeletesEveryAccountTheyHold_RealPG(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	jwtKey, err := auth.GenerateECKey()
@@ -676,6 +680,7 @@ func TestB5237_PersonDeletesEveryAccountTheyHold_RealPG(t *testing.T) {
 // A person who is a member of someone else's workspace (B52.35) deletes their account: the membership ends with it, so
 // their member token for that workspace is refused and none is minted again, and the owner's workspace is untouched.
 func TestB5237_DeletionEndsMembershipsElsewhere_RealPG(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	jwtKey, err := auth.GenerateECKey()

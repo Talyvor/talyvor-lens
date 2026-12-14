@@ -13,6 +13,7 @@ import (
 // B68.94 — the Plan page's route says how many agent answers the plan includes this month and how many are used, and the
 // public plans route each plan's answers a month, so no app holds a figure.
 func TestB6894_ThePlanRoutesSayTheAgentAnswersIncluded(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	allowanceWorkspace(t, pool, "ws-6894-crew", "personal", "personal_crew")
 	if _, err := pool.Exec(context.Background(), `INSERT INTO plan_allowance_uses (workspace_id, allowance, ref, currency, amount, month)

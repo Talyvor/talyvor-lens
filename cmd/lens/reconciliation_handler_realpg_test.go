@@ -26,6 +26,7 @@ func (a *alertRecorder) NotifyAs(_ context.Context, kind, _, subject, body strin
 // B30.11 — a day whose ledger has a payment the partner's statement lacks alerts the operator once, and the break and
 // the shortfall it leaves are at /v1/admin/reconciliation and /v1/admin/safeguarding.
 func TestReconciliation_ABreakAlertsTheOperatorAndShowsOnTheRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	registry := partners.NewRegistry(nil)

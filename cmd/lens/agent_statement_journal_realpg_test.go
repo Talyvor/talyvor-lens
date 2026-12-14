@@ -21,6 +21,7 @@ import (
 // B28.329 — the owner exports a period as a double-entry journal with cost centres, for Xero or QuickBooks: its
 // debits equal its credits, and each of the statement's accounts is debited its in_ulxc and credited its out_ulxc.
 func TestAgentStatementRoutes_JournalBalancesToTheStatement(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28329-routes"

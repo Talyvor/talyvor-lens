@@ -27,6 +27,7 @@ import (
 // needs approval and a third payee is blocked; the same £90 asked for by voice needs approval; an unsigned or altered
 // mandate is refused, one altered after it was kept is blocked, and once revoked all three are blocked.
 func TestPermissionMandates_SignedEvaluatedAndRevoked(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b402-mandates", "app.talyvor.com", "https://app.talyvor.com"

@@ -28,6 +28,7 @@ import (
 // one Live Activity start, with expo-widgets' attributes and the app's props; the phone gives the activity's own push
 // token; approving the payment sends that token one end, showing approved.
 func TestB41136_AHeldPaymentStartsItsLiveActivityAndApprovingItEndsIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const rpID, origin = "app.talyvor.com", "https://app.talyvor.com"

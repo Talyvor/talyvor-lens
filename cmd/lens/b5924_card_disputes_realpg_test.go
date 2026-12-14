@@ -24,6 +24,7 @@ import (
 // credits nothing, each as its own ledger lines; and the CSV export holds the caller's workspace's card payments,
 // disputes and refunds only.
 func TestB5924_RefundsAndWonDisputesCreditOnceAndTheExportIsTheWorkspacesOwn(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5924"

@@ -80,6 +80,7 @@ func b6824Bytes(t *testing.T, n int) []byte {
 // message named it fetches exactly those bytes; a device that is no member of that group is 403 even with the id and
 // the token, a wrong token is 404, and a message names only media its sender's person uploaded.
 func TestB6824_AMemberDeviceFetchesWhatAMessageNamedANonMemberIs403EvenWithTheID(t *testing.T) {
+	t.Parallel()
 	c := newB6824Chat(t, "ws-b6824-fetch")
 	devs := c.adaDevices(3)
 	a, b, outsider := devs[0], devs[1], devs[2]
@@ -135,6 +136,7 @@ func TestB6824_AMemberDeviceFetchesWhatAMessageNamedANonMemberIs403EvenWithTheID
 // B68.24 — media are kept 30 days: past that a member device's fetch is 404, and the hourly sweep deletes the media
 // and its bytes.
 func TestB6824_ExpiryDeletesMediaAfter30Days(t *testing.T) {
+	t.Parallel()
 	c := newB6824Chat(t, "ws-b6824-expiry")
 	devs := c.adaDevices(2)
 	a, b := devs[0], devs[1]
@@ -166,6 +168,7 @@ func TestB6824_ExpiryDeletesMediaAfter30Days(t *testing.T) {
 // take the person past their storage, uploads under way included, is 409 and one that fits exactly is taken; a
 // device past its calls waits.
 func TestB6824_TheSizeAndStorageLimits(t *testing.T) {
+	t.Parallel()
 	c := newB6824Chat(t, "ws-b6824-limits")
 	a := c.adaDevices(1)[0]
 

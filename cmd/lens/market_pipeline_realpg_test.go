@@ -20,6 +20,7 @@ import (
 // output. The pipeline is one use at its price, covering its seller's own step; the step that is another
 // seller's listing is its own billed use, so that seller is paid too.
 func TestMarketUse_APipelineRunsItsStepsInOrderAndPaysEachSeller(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, translatorCo, buyer = "ws-pipe-seller", "ws-pipe-translator", "ws-pipe-buyer"

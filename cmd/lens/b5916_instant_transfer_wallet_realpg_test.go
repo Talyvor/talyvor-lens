@@ -24,6 +24,7 @@ import (
 // hooks' screening flags is refused with a field before any leg moves, and a failed on-chain leg reverses the
 // conversion and leaves the agent exactly as it was.
 func TestB5916_InstantTransferToAnOutsideWallet(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const sender = "ws-b5916-sender"

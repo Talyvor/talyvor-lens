@@ -20,6 +20,7 @@ import (
 // B41.150 (B41.50's DONE line, from Lens alone) — a contributor who has not signed the contributor agreement earns no
 // points; after signing, their next accepted contribution earns points and the signature is stored with its text version.
 func TestRooms_ContributorAgreementSignedBeforePointsCount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author = "ws-b41150-owner", "ws-b41150-author"

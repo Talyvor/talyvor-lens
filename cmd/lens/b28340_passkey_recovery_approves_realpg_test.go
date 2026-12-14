@@ -33,6 +33,7 @@ import (
 // lift she adds a new passkey with the recovery code, and that passkey approves the held payment, which the agent then
 // pays: one balanced pay entry on agent_postings, the approval used and kept as signed by the recovery passkey.
 func TestB28340_ARemovedPasskeyCannotApproveAndARecoveryPasskeyCan(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	unconfirmedAccounts(t, pool) // B61.52: the lift's identity check is the account's own
 	ctx := context.Background()

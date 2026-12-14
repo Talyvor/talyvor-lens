@@ -23,6 +23,7 @@ import (
 // it, nor an agent without a live credential, nor anyone by email; a verified agent's reply threads into the deal of
 // the message it answers, and no other workspace can answer it.
 func TestB5212_CounterReachesTheOtherSideHonestly(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const buyer, seller, other, rpID, origin = "ws-b5212-buyer", "ws-b5212-seller", "ws-b5212-other", "app.talyvor.com", "https://app.talyvor.com"

@@ -16,6 +16,7 @@ import (
 const b4856Sinbad = "bc1qq7p0es3dv5hcynjjf40f2xjjr6qp5py47d2f6n847vduuq9gvnyq7y9ecd" // Sinbad's, in mixers.csv
 
 func TestB4856_AMixersBech32AddressInUpperCaseIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4856"

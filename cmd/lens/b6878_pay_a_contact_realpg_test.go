@@ -33,6 +33,7 @@ import (
 // as nobody, with nothing posted. Each side's statement line names the other by their chat id while they are contacts,
 // and stops once one blocks the other.
 func TestB6878_PayAChatContactByTheirChatID(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6878-sender"

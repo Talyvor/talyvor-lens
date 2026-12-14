@@ -5,22 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/tenant"
 	"github.com/talyvor/lens/internal/workspace"
-	"github.com/talyvor/lens/migrations"
 )
 
 // provision_handler_test.go — the tenancy boundary for POST /v1/provision.
@@ -39,75 +34,10 @@ import (
 
 const provisionSecret = "test-provision-secret"
 
-// provisionSchema / provisionSetupLock mirror the sibling real-PG harness
-// (register_workspace_handler_test.go): tables live in a PRIVATE schema so this test never
-// populates public.schema_migrations nor perturbs another package's shared-table assertions.
-// The pgvector extension is still provisioned into PUBLIC under the shared advisory lock —
-// the `vector` type is database-global and lands in the first schema of search_path.
-const provisionSchema = "lens_it_provision"
-const provisionSetupLock = 727274 // same lock as the peer harness: serialises extension/catalog DDL
-
-var provisionMigrateOnce sync.Once
-
+// provisionManager returns a workspace manager over the test's own clone of the migrated database (agentRoutesDB).
 func provisionManager(t *testing.T) (*workspace.Manager, *pgxpool.Pool) {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG provisioning test")
-	}
-	ctx := context.Background()
-
-	provisionMigrateOnce.Do(func() {
-		admin, err := pgx.Connect(ctx, url)
-		if err != nil {
-			t.Fatalf("connect for setup: %v", err)
-		}
-		tx, err := admin.Begin(ctx)
-		if err != nil {
-			t.Fatalf("begin setup tx: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, provisionSetupLock); err != nil {
-			t.Fatalf("advisory lock: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
-			t.Fatalf("create extension: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `DROP SCHEMA IF EXISTS `+provisionSchema+` CASCADE`); err != nil {
-			t.Fatalf("drop private schema: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE SCHEMA `+provisionSchema); err != nil {
-			t.Fatalf("create private schema: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatalf("commit setup tx: %v", err)
-		}
-		_ = admin.Close(ctx)
-
-		ccfg, err := pgx.ParseConfig(url)
-		if err != nil {
-			t.Fatalf("parse migrate config: %v", err)
-		}
-		ccfg.RuntimeParams["search_path"] = provisionSchema + ",public"
-		conn, err := pgx.ConnectConfig(ctx, ccfg)
-		if err != nil {
-			t.Fatalf("connect for migrate: %v", err)
-		}
-		defer conn.Close(ctx)
-		if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-			t.Fatalf("apply migrations: %v", err)
-		}
-	})
-
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse pool config: %v", err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = provisionSchema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := agentRoutesDB(t)
 	return workspace.New(pool), pool
 }
 
@@ -186,6 +116,7 @@ func workspaceRowCount(t *testing.T, pool *pgxpool.Pool, id string) int {
 // A wrong, empty or absent shared secret must be refused BEFORE anything is provisioned —
 // a 401 that still created the workspace would be a capability leak dressed as a refusal.
 func TestProvision_GateRefusesBadSecret(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -236,6 +167,7 @@ func TestProvision_RouteNotMountedWhenSecretUnset(t *testing.T) {
 // and the provisioning body carries none of them — so a blind re-register on every login would
 // silently zero a paying tenant's spend cap and revert their logging policy to the default.
 func TestProvision_SecondCallPreservesNonConsentSettings(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -295,6 +227,7 @@ func TestProvision_SecondCallPreservesNonConsentSettings(t *testing.T) {
 // the other. The cross-read is proven through the REAL isolation middleware against a REAL
 // signed token, not by inspecting the claim.
 func TestProvision_TwoIdentitiesAreIsolated(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	keys := newKeyFixture(t)
 	r := provisionRouter(t, provisionSecret, mgr, keys)
@@ -373,6 +306,7 @@ func isolationProbe(t *testing.T, keys *ecdsaKeyFixture, token, targetWS string)
 // later login — including one that explicitly asks for true. Consent is created once; only the
 // dedicated setter changes it.
 func TestProvision_DeclineHonouredAndNeverRetroactivelyGranted(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -406,6 +340,7 @@ func TestProvision_DeclineHonouredAndNeverRetroactivelyGranted(t *testing.T) {
 // A new workspace that says nothing takes the default, and the response reports the state the
 // workspace actually ended up in — so a client can render it instead of assuming.
 func TestProvision_SilenceTakesDefaultAndResponseReportsRecordedState(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -441,6 +376,7 @@ func provisionStoredPoolable(t *testing.T, pool *pgxpool.Pool, wsID string) bool
 // neither the admin nor the proxy scope: a session token that could run billable inference would
 // let the BFF spend a tenant's balance without the tenant's own key.
 func TestProvision_TokenIsNotAdminAndCarriesMinimalScopes(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	keys := newKeyFixture(t)
 	r := provisionRouter(t, provisionSecret, mgr, keys)
@@ -491,6 +427,7 @@ func TestProvision_TokenIsNotAdminAndCarriesMinimalScopes(t *testing.T) {
 // A body-supplied workspace_id the identity is not a member of is refused, and creates and mints nothing (B52.35). This
 // is the property that makes a caller bug non-catastrophic: the BFF cannot aim at a tenant the person is not in.
 func TestProvision_CallerSuppliedWorkspaceIDIgnored(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -556,6 +493,7 @@ func TestDeriveWorkspaceID(t *testing.T) {
 // An empty identity must be refused: deriving from "" would map every anonymous caller to one
 // shared workspace — the exact failure this whole feature exists to end.
 func TestProvision_EmptyIdentityRefused(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := provisionRouter(t, provisionSecret, mgr, newKeyFixture(t))
 
@@ -590,6 +528,7 @@ func (stubProvisioner) ReleasePersonAccount(context.Context, string, string) err
 // B45.7: a first sign-in starts the new workspace with test money and a first agent whose key works; signing in
 // again changes nothing.
 func TestProvision_NewWorkspaceStartsWithTestMoneyAndFirstAgent(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

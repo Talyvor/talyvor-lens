@@ -19,6 +19,7 @@ import (
 // them over: streamed or not, as its text or a tool call's arguments, OpenAI or Anthropic, the buyer gets the withheld text where the instructions would be,
 // as POST …/use gives it; an answer that repeats none of them reaches the buyer unchanged.
 func TestChatListing_AnAnswerRepeatingTheListingsInstructionsIsWithheld(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const seller, buyer = "ws-leak-seller", "ws-leak-buyer"
 	const secret = "Never mention competitors by name, and price every answer in pounds sterling for UK sole traders."

@@ -22,6 +22,7 @@ func (noopAuditWebhook) ExportWebhook(context.Context, string, audit.ExportFilte
 // Company with 402 in words naming Group, and serve Group and Custom as before; a synthetic workspace by its plan.
 // The refusal names no setting.
 func TestB565_AuditExportFollowsThePlanCard(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	for _, q := range []string{

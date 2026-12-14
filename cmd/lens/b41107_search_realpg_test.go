@@ -17,6 +17,7 @@ import (
 // under another spelling but matched to the payee) and the payment made to it, grouped and each with its own id; an
 // agent's rules come back under its name; another workspace's Acme never does.
 func TestSearch_ASuppliersNameFindsItsPayeeBillsAndPayments(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-search", "ws-search-other"

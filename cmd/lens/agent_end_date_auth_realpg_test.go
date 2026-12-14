@@ -33,6 +33,7 @@ import (
 // loosens control as resuming does, so once the workspace has a key it takes the owner's signature over a challenge
 // naming exactly that date.
 func TestAgentEndDate_OnlyItsOwnerSetsItAndLoosensItSigned(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB = "ws-end-date-auth-a", "ws-end-date-auth-b"
@@ -150,6 +151,7 @@ func TestAgentEndDate_OnlyItsOwnerSetsItAndLoosensItSigned(t *testing.T) {
 // crypto wallet, which only the person's passkey sweeps — is left where it is, the agent is refused, and the owner
 // sees it listed on the agent as left at its end. A second pass moves nothing.
 func TestAgentEndDate_SweepsItsCurrencyAccountAndShowsTheWalletLeft(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-end-date-accounts"

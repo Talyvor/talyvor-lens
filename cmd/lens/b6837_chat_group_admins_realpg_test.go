@@ -100,6 +100,7 @@ func (c *b6837Group) people(user string, d *b6821Device) (int, map[string]string
 // person left, is made admin. Each add, remove, leave and role change is an event the members read, naming people only
 // by their chat profile's id; and someone who never was a member reads nothing.
 func TestB6837_AnAdminAddsAndRemovesAMembersAddIs403AMemberLeavesTheLastAdminLeavingPromotesOne(t *testing.T) {
+	t.Parallel()
 	c := newB6837Group(t, "ws-b6837-admins")
 	if code, roles := c.people(c.ada, c.adaDev); code != http.StatusOK || len(roles) != 1 || roles[c.adaID] != "admin" {
 		t.Fatalf("the new chat = %d %v; want Ada its one admin", code, roles)
@@ -200,6 +201,7 @@ func TestB6837_AnAdminAddsAndRemovesAMembersAddIs403AMemberLeavesTheLastAdminLea
 // B68.37 — a chat holds 250 people: Ada's 250th, Bob, is added; once he is removed and someone else joins in his place,
 // adding him as the 251st is refused (409) and the chat stays at its epoch.
 func TestB6837_The251stPersonIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newB6837Group(t, "ws-b6837-full")
 	seat := func(from, to int) {
 		t.Helper()

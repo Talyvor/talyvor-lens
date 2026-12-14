@@ -21,6 +21,7 @@ import (
 // agent reads sandbox in the agent book, and the same click again makes no second agent and moves nothing twice. A
 // member who is not owner or admin is 403, and a currency it cannot have is 400 and makes nothing.
 func TestSandboxAgent_OneClickTestMoneyMarkedSandboxRealBalanceUnchanged(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28345-sandbox"
@@ -141,6 +142,7 @@ func TestSandboxAgent_OneClickTestMoneyMarkedSandboxRealBalanceUnchanged(t *test
 // B28.345 review — the same idempotency_key sent with another currency or amount is 409 and moves nothing: no second
 // agent, no second account, no posting; the first click's agent still holds what it was given.
 func TestSandboxAgent_SameKeyOtherCurrencyOrAmountRefused409MovesNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28345-keyreuse"
@@ -202,6 +204,7 @@ func TestSandboxAgent_SameKeyOtherCurrencyOrAmountRefused409MovesNothing(t *test
 // B28.345 review — another workspace's owner with the same key gets their own new agent, cannot see or fund the first
 // workspace's, and nothing in the first workspace changes; an agent's own key (a workspace key, no person) is 403.
 func TestSandboxAgent_OtherWorkspaceSameKeyOwnAgentAndAgentKeyRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws1, ws2 = "ws-b28345-first", "ws-b28345-second"

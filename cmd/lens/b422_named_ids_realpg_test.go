@@ -22,6 +22,7 @@ import (
 // 404 and nothing of A's changes (last_seen_at, the Redis heartbeat, hit_count); B's own still works.
 
 func TestNodeHeartbeats_OtherWorkspacesNodeIs404AndStaysAsItWas(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	mr := miniredis.RunT(t)
@@ -81,6 +82,7 @@ func TestNodeHeartbeats_OtherWorkspacesNodeIs404AndStaysAsItWas(t *testing.T) {
 }
 
 func TestFeedback_PromptHashOfAnotherWorkspaceIs404AndHitCountUnchanged(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	for _, row := range [][2]string{{"hash-a", "ws-a"}, {"hash-b", "ws-b"}} {

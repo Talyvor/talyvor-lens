@@ -45,6 +45,7 @@ func verifyWithPublishedKeys(jwks []byte, token string) (jwt.MapClaims, error) {
 // B30.5 — the DONE line: a platform verifies an agent's credential using only the published JWKS; a frozen agent's
 // credential fails; after a rule change the credential shows the new limit summary, and the old one is revoked.
 func TestKYA_APlatformVerifiesAnAgentsCredentialWithOnlyThePublishedKeys(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	unconfirmedAccounts(t, pool) // B61.52: this test's own checks are the account's
 	ctx := context.Background()

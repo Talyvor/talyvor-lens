@@ -38,6 +38,7 @@ func (d oneKeyDirectory) Key(_ context.Context, origin, kid string) (ed25519.Pub
 // until the operator records the business behind its domain, then "Verified agent of"; the same nonce twice is 401;
 // unsigned is "Unverified agent"; the A2A card routes refuse a signature that does not hold.
 func TestAgentSignatures_TrustLevelsAndReplayOnRealPostgres(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	store := agentsig.Store{Pool: pool}
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)

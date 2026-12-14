@@ -25,6 +25,7 @@ import (
 // refused naming the balance; the operator's inbox sees both and the operator's answer is audited; the export is
 // released only once answered done and holds this workspace's rows alone.
 func TestB5927_RequestsFileAndListPerWorkspaceAndTheExportHoldsOnlyItsRows(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	stamp := time.Now().Format("150405.000000")

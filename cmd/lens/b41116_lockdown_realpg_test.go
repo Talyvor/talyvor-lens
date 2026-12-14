@@ -32,6 +32,7 @@ import (
 // agent. After it an approval signed with the lost phone's key is refused, every agent is paused, every card is frozen,
 // and nothing restarts — no resume, no unfreeze — until an identity check of the same person has passed since.
 func TestB41116_LostPhoneLockdown(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	unconfirmedAccounts(t, pool) // B61.52: this test's own checks are the account's
 	ctx := context.Background()
@@ -199,6 +200,7 @@ func TestB41116_LostPhoneLockdown(t *testing.T) {
 // the same person, returns a challenge one new passkey enrols over with no other key's signature, and that passkey
 // resumes the agents; before the lift, over any other challenge, or a second time, no key enrols that way.
 func TestB41116_FullLockdownReEnrolsOneKeyAfterTheLift(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41116-reenrol", "app.talyvor.com", "https://app.talyvor.com"
@@ -328,6 +330,7 @@ func TestB41116_FullLockdownReEnrolsOneKeyAfterTheLift(t *testing.T) {
 // B41.116 second review (1): a lockdown ends every session of the workspace but the one that ran it — the lost phone
 // is still signed in — and a sign-in after it works.
 func TestB41116_LockdownEndsEveryOtherSession(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b41116-sessions"
@@ -381,6 +384,7 @@ func TestB41116_LockdownEndsEveryOtherSession(t *testing.T) {
 // nothing; a re-check with Ada's name and country but another date of birth lifts nothing; Ada's own session lifts and
 // enrols exactly one key.
 func TestB41116_TheLiftGoesOnlyToTheSessionThatPassedTheCheck(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41116-lift-session", "app.talyvor.com", "https://app.talyvor.com"

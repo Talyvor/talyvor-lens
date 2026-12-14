@@ -28,6 +28,7 @@ import (
 // are listed with what each may do, when each was last used and when the mandate expires; revoking the mandate through
 // the route its row names shows it revoked, and the assistant's next payment request is no longer allowed under it.
 func TestConnectedAccess_ListsAndRevokesInOneTap(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b41115-access"

@@ -25,6 +25,7 @@ import (
 // owner's message; an answer is given once; an agent's own key gets 403 and another workspace's owner 404 — each
 // asserted on agent_thread_questions and agent_thread_messages.
 func TestB6944_TheOwnerAnswersTheAgentsQuestionsAndTheThreadKeepsTheChoice(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b6944", "ws-b6944-other"

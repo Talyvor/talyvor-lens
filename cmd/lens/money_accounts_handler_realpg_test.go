@@ -20,6 +20,7 @@ import (
 // B30.13 — on test money a company opens GBP and EUR accounts and an agent a GBP account, each at zero on the
 // ledger; a live open without a clearance is refused naming the class, and opens nothing.
 func TestMoneyAccountRoutes_ACompanyAndItsAgentOpenAccountsAtZero(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3013-accounts"
@@ -98,6 +99,7 @@ func TestMoneyAccountRoutes_ACompanyAndItsAgentOpenAccountsAtZero(t *testing.T) 
 // lands in the agent's account as one balanced entry from the partner account. Details still read after Lens
 // restarts, when the Test partner has forgotten the account.
 func TestMoneyAccountRoutes_DetailsReadTESTAndAnAgentsReferenceRoutesMoneyToIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3014-details"
@@ -190,6 +192,7 @@ func TestMoneyAccountRoutes_DetailsReadTESTAndAnAgentsReferenceRoutesMoneyToIt(t
 // B17.255 — the owner adds test money to the company's GBP account: one balanced payment in from the partner account,
 // funding test; the same key again posts nothing more; a key without the owner's scope is refused and moves nothing.
 func TestMoneyAccountRoutes_TheOwnerAddsTestMoneyToTheCompanyAccountOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b17255-test-money"
@@ -250,6 +253,7 @@ func TestMoneyAccountRoutes_TheOwnerAddsTestMoneyToTheCompanyAccountOnce(t *test
 // B56.14 — GET /v1/money/accounts/{id}/statement: the owner reads any of the workspace's accounts, as JSON or CSV, and an
 // agent's key only its own: another agent's account is not found, and its statement is never written to the key.
 func TestMoneyAccountRoutes_AStatementIsTheOwnersAndOnlyItsOwnAgentsKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5614-statement-route"

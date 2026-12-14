@@ -28,6 +28,7 @@ import (
 // subdomain proves nothing and confirms no deal for the business. And the agents that proved a workspace's domain are
 // its own: a confirmation signed with one of their keys, whatever domain publishes it, holds nothing.
 func TestB5416_ANegotiationDomainIsProvedByTheDomainsOwnAgent(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const wsS, wsB, rpID, origin = "ws-b5416-seller", "ws-b5416-buyer", "app.talyvor.com", "https://app.talyvor.com"
 	store := economy.NewDualTokenStore(nil, pool, nil)

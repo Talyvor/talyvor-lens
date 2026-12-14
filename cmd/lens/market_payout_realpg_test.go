@@ -74,6 +74,7 @@ func (f *connectFake) ChargeInvoice(_ context.Context, charge string) (string, i
 // recovered from future earnings, and the rest is taken as credits 1:1 — every step a ledger row matched
 // to a Stripe test object.
 func TestMarketPayouts_OnboardEarnPaidOutAfterHoldbackAndRefundsReverse(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer, secret = "ws-pay-seller", "ws-pay-buyer", "whsec_market_payouts"

@@ -31,6 +31,7 @@ import (
 // owner deciding several at once, and the owner approving with their passkey. A note over 200 characters is refused
 // 400 and decides nothing.
 func TestB28317_AnApprovalRecordsWhoDecidedAndTheirNote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28317"
@@ -130,6 +131,7 @@ func TestB28317_AnApprovalRecordsWhoDecidedAndTheirNote(t *testing.T) {
 
 // B28.317 — approving with the owner's passkey, which keeps the owner's closed mandate, keeps the decision record too.
 func TestB28317_ASignedApprovalRecordsWhoDecidedAndTheirNote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b28317-signed", "app.talyvor.com", "https://app.talyvor.com"
@@ -211,6 +213,7 @@ func TestB28317_ASignedApprovalRecordsWhoDecidedAndTheirNote(t *testing.T) {
 // CSV and the one approval without decided_by or decision_note, while the owner's read of the same approval shows both.
 // The decline's reason, which the agent is told (B55.18), still reaches it.
 func TestB28317_AnAgentsKeyNeverReadsTheDecisionRecord(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28317-agent"

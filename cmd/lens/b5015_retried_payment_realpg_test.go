@@ -23,6 +23,7 @@ import (
 // the payer's marketplace bill, and the key with another amount is refused (409) and records nothing; a fund or a
 // withdraw sent again with its key and another amount answers 409 and moves nothing.
 func TestB5015_RetriedCompanyPaymentAndMovesLandOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const payerCo, payeeCo = "ws-b5015-payer", "ws-b5015-payee"
@@ -107,6 +108,7 @@ func TestB5015_RetriedCompanyPaymentAndMovesLandOnce(t *testing.T) {
 // of the 20 is answered. It is screened before PostMoney takes its locks: screening takes a connection of its own, and
 // one held under the locks while the 19 others wait on them with theirs could leave it none.
 func TestB5015_TwentyIdenticalPaymentsInAtOnceLandOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b5015-in"
 	ada := economy.OutsidePayee{Name: "Ada Lovelace", Country: "GB", SortCode: "200000", AccountNumber: "55779911"}

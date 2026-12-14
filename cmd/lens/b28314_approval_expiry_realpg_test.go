@@ -20,6 +20,7 @@ import (
 // lasts 24 hours from the tap, the approvals list shows when it ends and then shows it expired, and the agent's retry
 // after that is held for a fresh approval with no posting; a retry inside the 24 hours pays once.
 func TestB28314_ARetryAfterTheApprovalExpiresWritesNoPosting(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28314"

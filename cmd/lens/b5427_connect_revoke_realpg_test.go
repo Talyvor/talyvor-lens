@@ -20,6 +20,7 @@ import (
 // B54.27 — signing out everywhere stops every assistant's token for that person and nobody else's, and ending a
 // connection expires the approvals its assistant left waiting.
 func TestConnectRevoke_SignOutEverywhereAndApprovals(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, mintKey = "ws-connect-revoke", "test-connect-mint-key-long-enough"

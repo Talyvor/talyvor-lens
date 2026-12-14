@@ -24,6 +24,7 @@ import (
 // unchanged. The Test screening provider holds names containing TESTSANCTION; the lists themselves are proven in
 // internal/screening's B30.149 tests.
 func TestB30149_AnAccountOpenedUnderAListedNameIsHeldOnEveryMoneyRoute(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	screener := screening.NewScreener(pool, partners.NewRegistry(nil))
 	r := chi.NewRouter()

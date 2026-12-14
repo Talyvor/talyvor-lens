@@ -19,6 +19,7 @@ import (
 // colour had; a new agent keeps the kind of work and the picture it was made with, and its colour follows the picture;
 // the owner changes either with PATCH; an unknown kind or picture is refused in words.
 func TestAgentRoutes_AnAgentKeepsItsKindAndItsPicture(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-pictures"
@@ -116,6 +117,7 @@ func TestAgentRoutes_AnAgentKeepsItsKindAndItsPicture(t *testing.T) {
 
 // B61.101 — an agent made with one of the twenty new pictures, whose colour is not its id, reads back as it was made.
 func TestAgentRoutes_AnAgentWearsANewPicture(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-new-pictures"
 	r := chi.NewRouter()

@@ -34,6 +34,7 @@ func (b b5042Bank) AgentOfKey(_ context.Context, key string) (string, string, er
 // company by its workspace's name, an outside business by the owner's saved payee its pulls are paid out to. The
 // owner's own grant keeps the name the owner typed.
 func TestB5042_AgentMandateRequestIsNamedByItsPayeeNotTheAgent(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payeeWS = "ws-b5042-payer", "ws-b5042-payee"

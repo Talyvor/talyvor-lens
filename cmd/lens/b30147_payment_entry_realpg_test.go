@@ -21,6 +21,7 @@ import (
 // zero in GBP and in EUR, its revenue posting Talyvor's fee and its EUR what arrives. The figures are checked against
 // the ledger's own rows, not the answer's word for them. An agent's key reads only its own payment's entry.
 func TestB30147_PaymentEntryReadsEveryPostingAndTheFee(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b30147-entry"

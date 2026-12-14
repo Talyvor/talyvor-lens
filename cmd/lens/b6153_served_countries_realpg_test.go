@@ -20,6 +20,7 @@ import (
 // the apps read and one sentence; a listed country still opens an account. An account that already exists still signs
 // in, whatever country the call names. The list is served on GET /v1/public/countries.
 func TestB6153_SignUpRefusesACountryTalyvorDoesNotServe(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := chi.NewRouter()
 	mountProvisionRoute(r, provisionSecret, mgr, nil, newKeyFixture(t).mint, nil)
@@ -65,6 +66,7 @@ func TestB6153_SignUpRefusesACountryTalyvorDoesNotServe(t *testing.T) {
 
 // The identity check route answers a country Talyvor does not serve with the same code and sentence, recording nothing.
 func TestB6153_TheIdentityCheckRouteRefusesACountryTalyvorDoesNotServe(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

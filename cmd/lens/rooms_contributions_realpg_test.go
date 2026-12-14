@@ -19,6 +19,7 @@ import (
 // records a room_fork edge at the room's remix share; a member's second vote replaces the first and the tally is the
 // sum of the latest votes.
 func TestRooms_ContributionsProposeForkWithLineageAndVote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, member, outsider = "ws-b3231-owner", "ws-b3231-member", "ws-b3231-outsider"

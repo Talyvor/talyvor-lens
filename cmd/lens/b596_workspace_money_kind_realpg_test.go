@@ -44,6 +44,7 @@ func b596Bank(t *testing.T, pool *pgxpool.Pool, secret string) (*economy.DualTok
 // A new workspace is the type and kind it was made with, and its first agent follows the kind: a fiat workspace's
 // first agent owns no crypto wallet. A later sign-in changes neither, and a type or kind outside the lists is refused.
 func TestB596_NewWorkspaceIsItsTypeAndKindAndItsFirstAgentFollowsIt(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	bank, _ := b596Bank(t, pool, "whsec_b596_start")
@@ -103,6 +104,7 @@ func TestB596_NewWorkspaceIsItsTypeAndKindAndItsFirstAgentFollowsIt(t *testing.T
 // again. An agent of a kind the workspace does not allow is refused, made or changed. Each change is the operator's
 // (B61.6) and is audited, naming the operator.
 func TestB596_TheKindChangesOnlyAsTheSpecSays(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b596", "whsec_b596"

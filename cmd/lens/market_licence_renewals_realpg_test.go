@@ -26,6 +26,7 @@ import (
 // again nothing changes; once Stripe gives up (invoice.payment_failed with no next attempt) the subscription is
 // unpaid, still covers a use until its ends_at, and the tick at its end renews nothing.
 func TestMarketLicences_CancelOverHTTPAndAGivenUpBillEndsTheSubscriptionUnpaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, canceller, defaulter, secret = "ws-renew-seller", "ws-renew-cancel", "ws-renew-default", "whsec_renewals"

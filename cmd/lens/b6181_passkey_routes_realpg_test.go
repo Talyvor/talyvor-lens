@@ -54,6 +54,7 @@ func b6181Person(t *testing.T, pool *pgxpool.Pool, id, phone string) {
 
 // A session alone removes no key: it takes a ticket from one of the person's keys (the one going included).
 func TestB6181RemovingAKeyNeedsProof(t *testing.T) {
+	t.Parallel()
 	pool, _, call := b6181Routes(t)
 	ctx := context.Background()
 	b6181Person(t, pool, "per_rm", "+447700908131")
@@ -84,6 +85,7 @@ func TestB6181RemovingAKeyNeedsProof(t *testing.T) {
 
 // With workspace_id set, the register challenge is issued only in one of the person's accounts.
 func TestB6181RegisterChallengeOnlyInThePersonsAccount(t *testing.T) {
+	t.Parallel()
 	pool, approval, call := b6181Routes(t)
 	ctx := context.Background()
 	b6181Person(t, pool, "per_ws", "+447700908141")

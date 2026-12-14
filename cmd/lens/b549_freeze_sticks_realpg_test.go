@@ -25,6 +25,7 @@ import (
 // (the build failure is reported on the freeze); an audit failure rolls the freeze back, so the retry is a fresh freeze
 // and writes agent.frozen; and a lockdown whose client hung up still freezes every agent.
 func TestB549_AFreezeSticksEvenWhenItsRevokeCallsCannotBeBuilt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b549", "app.talyvor.com", "https://app.talyvor.com"

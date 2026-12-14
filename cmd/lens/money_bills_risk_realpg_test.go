@@ -28,6 +28,7 @@ import (
 // one batch), a changed bank detail and an amount far above the payee's usual each show their own flag; a duplicate is
 // approved only with a passkey and a reason, which the person signs with the statement; and then it is paid.
 func TestMoneyBillsRisk_FlagsOnTheCardAndADuplicateNeedsAReason(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41103-bill-risk", "app.talyvor.com", "https://app.talyvor.com"

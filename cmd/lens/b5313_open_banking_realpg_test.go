@@ -22,6 +22,7 @@ import (
 // what is new; a consent near its end says so until renewed; and disconnecting deletes everything read. A workspace
 // that is not a tester's cannot connect while no real partner is configured.
 func TestB5313_OpenBankingImportsCategoriseCountAndGoOnDisconnect(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5313"

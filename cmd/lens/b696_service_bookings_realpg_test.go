@@ -39,6 +39,7 @@ func (d b696Door) PackageProtection() bool { return d.protected }
 // workspace book nothing. The package guard refuses travel or a stay mixed with anything else, unless the service
 // carries package protection.
 func TestB696_BookOneItemInSandbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newB621World(t, "ws-b696")
 	store, ws, juno := w.b.store, w.ws, w.payer

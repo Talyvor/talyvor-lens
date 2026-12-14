@@ -23,6 +23,7 @@ import (
 // never on the payee's side; key-shaped strings cut; one over 200 characters refused in words, with nothing filed or
 // paid; and a payment with any task judged exactly as the same payment without one.
 func TestB622_TheAgentsTaskIsKeptWithItsPaymentAndItsApproval(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agent-task"

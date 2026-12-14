@@ -20,6 +20,7 @@ import (
 // with all four; a second active commercial rent is refused and changes nothing; replacing the per_use price bills
 // the next use at the new price while the past use's row keeps its own; a listing sold only by licence is not used.
 func TestMarketOffers_PublishFourReadThemBackAndReplaceThePrice(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-offer-seller", "ws-offer-buyer"
