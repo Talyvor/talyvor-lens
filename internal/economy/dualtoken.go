@@ -429,6 +429,8 @@ type DualTokenStore struct {
 	webhookRing *envelope.Keyring
 	// B68.39: the keyring agents' chat keys are sealed under (LENS_PROVIDER_SECRET_KEK); nil, no agent joins a chat.
 	chatAgentRing *envelope.Keyring
+	// B68.88: the agent's own MCP tools a chat turn may call (internal/mcp); nil, a chat turn has none.
+	chatAgentTools ChatAgentTools
 	// B69.7: the keyring travellers' details are sealed under (LENS_PROVIDER_SECRET_KEK); nil, none can be kept.
 	travellerRing *envelope.Keyring
 }

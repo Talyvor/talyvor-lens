@@ -61,6 +61,8 @@ var (
 	ErrSignInBusinessOnly = errors.New("economy: only a business account registers a site for Sign in with Talyvor")
 	// ErrSignInSiteNotFound is no such site of the caller's.
 	ErrSignInSiteNotFound = errors.New("economy: no such site")
+	// ErrSignInBusy is a site with as many sign-ins waiting as it may have at once (B68.93): never redirected to.
+	ErrSignInBusy = errors.New("economy: this site has as many sign-ins waiting as it may have at once; try again in a few minutes")
 	// ErrSignInClient is an unknown or removed site, or an address it did not register: never redirected to.
 	ErrSignInClient = errors.New("economy: unknown site, or an address it did not register")
 	// ErrSignInRequestNotFound is no such sign-in request.
@@ -95,6 +97,9 @@ type SignInSiteRequest struct {
 type SignInBegin struct {
 	ClientID, RedirectURI, State, Nonce, CodeChallenge string
 	Device, Where                                      string
+	// LivePerSite is how many of a site's sign-ins may wait at once, unexpired and undecided (B68.93,
+	// LENS_SIGN_IN_LIVE_PER_SITE): one more is refused with ErrSignInBusy, and none at all when it is 0.
+	LivePerSite int
 }
 
 // SignInAsk is a sign-in request as the person's phone reads it after scanning: the site, the asking browser, and
@@ -325,10 +330,16 @@ func (s *DualTokenStore) BeginSignIn(ctx context.Context, in SignInBegin, realSi
 	if len(in.State) > signInParamMax || len(in.Nonce) > signInParamMax {
 		return "", "", fmt.Errorf("%w: state and nonce are at most %d characters", ErrSignInSiteInvalid, signInParamMax)
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("economy: sign-in: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var workspaceID string
 	var test, registered bool
-	err = s.pool.QueryRow(ctx, `SELECT workspace_id, test, $2 = ANY (redirect_uris) FROM sign_in_sites WHERE id = $1 AND removed_at IS NULL`,
-		in.ClientID, in.RedirectURI).Scan(&workspaceID, &test, &registered)
+	// The site's row is held until the new request is in, so two at once can't both take the last place (B68.93).
+	err = tx.QueryRow(ctx, `SELECT workspace_id, test, $2 = ANY (redirect_uris) FROM sign_in_sites WHERE id = $1 AND removed_at IS NULL
+		FOR NO KEY UPDATE`, in.ClientID, in.RedirectURI).Scan(&workspaceID, &test, &registered)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !registered {
 		return "", "", ErrSignInClient
 	}
@@ -345,18 +356,29 @@ func (s *DualTokenStore) BeginSignIn(ctx context.Context, in SignInBegin, realSi
 		return "", "", err
 	}
 	// The site's requests that can no longer be approved or swapped are dropped as a new one opens.
-	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_requests WHERE site_id = $1 AND expires_at < now() - interval '1 hour'`, in.ClientID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_requests WHERE site_id = $1 AND expires_at < now() - interval '1 hour'`, in.ClientID); err != nil {
 		return "", "", fmt.Errorf("economy: sign-in: %w", err)
+	}
+	var waiting int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM sign_in_requests WHERE site_id = $1 AND expires_at > now() AND decided_at IS NULL`,
+		in.ClientID).Scan(&waiting); err != nil {
+		return "", "", fmt.Errorf("economy: sign-in: %w", err)
+	}
+	if waiting >= in.LivePerSite {
+		return "", "", ErrSignInBusy
 	}
 	where := cleanDeviceName(in.Where)
 	if len([]rune(where)) > chatWebWhereMax {
 		where = string([]rune(where)[:chatWebWhereMax])
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO sign_in_requests (id, site_id, workspace_id, redirect_uri, state, nonce, code_challenge, wait_hash,
+	_, err = tx.Exec(ctx, `INSERT INTO sign_in_requests (id, site_id, workspace_id, redirect_uri, state, nonce, code_challenge, wait_hash,
 		device, asked_from, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(secs => $11))`,
 		requestID, in.ClientID, workspaceID, in.RedirectURI, in.State, in.Nonce, in.CodeChallenge, signInHash(waitToken),
 		cleanDeviceName(in.Device), where, SignInRequestTTL.Seconds())
 	if err != nil {
+		return "", "", fmt.Errorf("economy: sign-in: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return "", "", fmt.Errorf("economy: sign-in: %w", err)
 	}
 	return requestID, waitToken, nil

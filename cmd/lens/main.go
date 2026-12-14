@@ -2893,7 +2893,8 @@ func run() error {
 		// B41.178: the Talyvor connector — discovery, registration, authorize and token for Claude, ChatGPT and Cursor.
 		mountConnectorPublicRoutes(pub, connectorGrantStore, dualToken, tenantStore, cfg.PublicURL)
 		// B68.58: Sign in with Talyvor — an OpenID Connect provider for other sites; real sites off until the privacy text covers it.
-		mountSignInPublicRoutes(pub, dualToken, signInKeys{derive: kyaKey.Derive, now: time.Now}, cfg.PublicURL, cfg.SignInRealSites)
+		mountSignInPublicRoutes(pub, dualToken, signInKeys{derive: kyaKey.Derive, now: time.Now},
+			signInOpening{limiter: rateLimiter, livePerSite: cfg.SignInLivePerSite}, cfg.PublicURL, cfg.SignInRealSites)
 		// B45.23: Agent Cards — Talyvor's own, each agent's, their keys, and verify.
 		// B45.24: every A2A request is checked against Web Bot Auth; a bad signature is 401.
 		pub.Group(func(a2a chi.Router) {
@@ -5269,6 +5270,7 @@ func run() error {
 		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
 		// B68.76: after a person's message to an encrypted chat, each agent in it reads it and answers once, billed to it.
 		chatAgentPass := newChatAgentPasser(dualToken, tenantStore, chatAgentAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
+		dualToken.SetChatAgentTools(mcpServer)                                          // B68.88: and does what it was asked with its own tools, by who asked it
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatWebPairingRoutes(authed, dualToken)                                    // B68.55: the web as a linked device, added by scanning with the phone
