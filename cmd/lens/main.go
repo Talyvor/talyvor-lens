@@ -3377,8 +3377,6 @@ func run() error {
 		dkim:     syntheticDKIM,
 		roles:    wsManager,
 		roleMint: roleMint,
-		// B54.50 — a test workspace's member, by its invite.
-		members: workspaceMembers,
 	})
 	mountProvisionRoute(limited, cfg.ProvisionSecret, screenedSignups{wsManager, screener},
 		newWorkspaceStarter(dualToken, cfg.StarterTestMoneyULXC),
@@ -3388,6 +3386,11 @@ func run() error {
 	// B30.149 — above, screenedSignups: an account opened by POST /v1/provision, on the web or the phone, is screened by
 	// the name it is opened with.
 	mountMemberProvisionRoutes(limited, cfg.ProvisionSecret, workspaceMembers)
+	// B54.50 — a test workspace's member, by its invite, on the synthetic key.
+	mountSyntheticMemberSessionRoute(limited, cfg.SyntheticKey, syntheticDeps{audit: pool, plans: pool, members: workspaceMembers,
+		mint: func(workspaceID, userID string, scopes []string, ttl time.Duration) (string, error) {
+			return auth.GenerateToken(workspaceID, userID, scopes, authManager.PrivateKey(), ttl)
+		}})
 	// B28.342 — a person signs in to a workspace they hold a role in, with a session that does what the role may.
 	mountRoleSessionRoute(limited, cfg.ProvisionSecret, wsManager, roleMint)
 	// B61.22 — a person joins and signs in with a phone number and a texted code, for the suite BFF on the same secret.

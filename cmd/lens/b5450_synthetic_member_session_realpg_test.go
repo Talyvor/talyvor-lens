@@ -52,7 +52,7 @@ func TestSyntheticMemberSession_AnInviteToATestWorkspaceGivesAReadOnlyTokenAndNo
 		authed.Get("/v1/workspaces/{wsID}/agents", probe)
 		authed.Post("/v1/workspaces/{wsID}/agents", probe)
 	})
-	mountSyntheticRoutes(r, syntheticKey, syntheticDeps{workspaces: wsm, audit: pool, plans: pool, members: store,
+	mountSyntheticMemberSessionRoute(r, syntheticKey, syntheticDeps{audit: pool, plans: pool, members: store,
 		mint: func(workspaceID, userID string, scopes []string, ttl time.Duration) (string, error) {
 			return auth.GenerateToken(workspaceID, userID, scopes, key, ttl)
 		}})

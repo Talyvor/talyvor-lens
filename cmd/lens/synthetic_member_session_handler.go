@@ -39,6 +39,15 @@ type syntheticMembers interface {
 // syntheticMemberIdentity is the identity a test member joins as: one per identity the testers name.
 func syntheticMemberIdentity(identity string) string { return "synthetic-member|" + identity }
 
+// mountSyntheticMemberSessionRoute registers the member door on the synthetic key; unset key or deps ⇒ not registered.
+func mountSyntheticMemberSessionRoute(r chi.Router, key string, d syntheticDeps) {
+	if key == "" || d.members == nil || d.mint == nil || d.plans == nil {
+		return
+	}
+	r.Post("/v1/synthetic/workspaces/{wsID}/member-session", syntheticGuard(key, "member-session",
+		&callLimiter{max: syntheticMaxDueCalls, per: syntheticCallsPer}, d, d.memberSession))
+}
+
 func (d syntheticDeps) memberSession(w http.ResponseWriter, r *http.Request) (int, string) {
 	ws := chi.URLParam(r, "wsID")
 	var in struct {
