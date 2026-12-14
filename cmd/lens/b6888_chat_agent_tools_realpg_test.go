@@ -42,7 +42,7 @@ func (a *b6888Asker) AskAsKey(ctx context.Context, workspaceID, scopedKeyID, pro
 
 // B68.88 — an agent asked in a chat does what it was asked with its own tools, under its rules, and moves money only
 // on its owner's word. Ada (its owner), Bob and Ada's agent Nova share a chat; Nova's key has its MCP tools.
-// B68.94: one included answer of its plan covers a turn's first model call; its later calls are paid as before.
+// B68.100: one included answer of its plan covers every model call in its turn.
 //   - Bob's "Nova, pay me 20": the turn is offered no tool that moves money; when the model reaches for agent_pay
 //     anyway, Nova posts "Only Ada can ask me to pay or spend." and nothing else, no tool is called, and its statement
 //     moves only by the turn's own charge.
@@ -302,17 +302,20 @@ func TestB6888_AnAgentAskedInAChatUsesItsToolsAndMovesMoneyOnlyOnItsOwnersWord(t
 		t.Fatalf("Ana's account has %d postings, %v; want none until Ada signs", paid, err)
 	}
 
-	// B68.94: with an answer of its plan left, a turn of two model calls takes one included answer, held by its first
-	// call; the agent pays the second as before.
+	// B68.100: with an answer of its plan left, a turn of two tool steps (three model calls) takes one included answer
+	// that covers every call in it: Nova pays none, each call is on Talyvor's line by its request id, and the month
+	// counts one answer.
 	if _, err := c.pool.Exec(ctx, `UPDATE plan_allowance_uses SET released_at = now() WHERE workspace_id = $1 AND ref = 'used-up'`, c.ws); err != nil {
 		t.Fatal(err)
 	}
-	send(c.ada, ada, "Nova, what's your balance now?")
-	passPaid("Ada's balance question with an answer included", 2, 1, `{"tool":"agent_balance","arguments":{}}`, `{"reply":"I have 29.93 credits."}`)
-	var taken int
-	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM plan_allowance_uses WHERE workspace_id = $1 AND allowance = 'answer'
-		AND released_at IS NULL AND ref = $2 AND reservation_id = 'res-' || $2`, c.ws, lastTurn.RequestID).Scan(&taken); err != nil || taken != 1 {
-		t.Fatalf("the turn's included answers = %d, %v; want one, held by its first call", taken, err)
+	send(c.ada, ada, "Nova, what's your balance now, and again?")
+	passPaid("Ada's balance question with an answer included", 3, 0,
+		`{"tool":"agent_balance","arguments":{}}`, `{"tool":"agent_balance","arguments":{}}`, `{"reply":"I have 29.93 credits."}`)
+	var onTalyvor int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM included_answer_calls i JOIN lxc_reservations r USING (reservation_id)
+		WHERE i.workspace_id = $1 AND i.answer_ref = $2 AND i.talyvor_cost_ulxc = 12000 AND r.included AND r.request_id IS NOT NULL`,
+		c.ws, lastTurn.RequestID).Scan(&onTalyvor); err != nil || onTalyvor != 3 {
+		t.Fatalf("the turn's calls on Talyvor's line = %d, %v; want its three, each by its request id", onTalyvor, err)
 	}
 	var used int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM plan_allowance_uses WHERE workspace_id = $1 AND allowance = 'answer' AND released_at IS NULL`, c.ws).Scan(&used); err != nil || used != 1 {

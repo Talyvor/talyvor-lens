@@ -23,9 +23,13 @@ import (
 // plan_allowance_uses row (talyvor_cost_ulxc), with the turn's request id as its ref. A turn that fails or is refused
 // gives its answer back (releaseAllowance). With none left, the turn is asked and paid exactly as before.
 //
-// Only one hold per answer is included: the first the turn's call takes claims the answer's row. A call whose hold is
-// not included — reservations off, a model call served without a hold — is paid by the agent as before, and the
-// answer is given back.
+// B68.100: one answer covers every model call in its turn — a chat turn's tool steps and its reply (B68.88) — as long as
+// each is the same turn's (the answer the context carries), the same workspace's and the same agent key's the answer was
+// taken for: each call is held of nothing and booked on Talyvor's line by its own request id (included_answer_calls),
+// and the turn still takes one answer from the month's count. At most includedAnswerCalls calls are held on one answer,
+// the most a turn makes. A call whose hold is not included — another key's, reservations off, a model call served
+// without a hold — is paid by the agent as before. The answer is given back when none of its calls was served: the
+// turn failed or was refused before the model answered it.
 
 // AllowanceAnswer is the included agent answers a month.
 const AllowanceAnswer = "answer"
@@ -33,19 +37,23 @@ const AllowanceAnswer = "answer"
 // currencyAnswer is the currency an answer's row is kept in: one answer, its cost in µLXC.
 const currencyAnswer = "LXC"
 
+// includedAnswerCalls bounds the model calls held on one included answer: a chat turn's tool steps and its reply.
+const includedAnswerCalls = chatAgentToolSteps + 1
+
 type includedAnswerKey struct{}
 
-// includedAnswer is the answer a reply turn took: its account, and the turn's request id, the answer's ref.
-type includedAnswer struct{ workspaceID, ref string }
+// includedAnswer is the answer a reply turn took: its account, the agent key the turn is asked as, and the turn's request
+// id, the answer's ref.
+type includedAnswer struct{ workspaceID, scopedKeyID, ref string }
 
 func includedAnswerFrom(ctx context.Context) (includedAnswer, bool) {
 	a, ok := ctx.Value(includedAnswerKey{}).(includedAnswer)
 	return a, ok
 }
 
-// takeIncludedAnswer takes one of workspaceID's included answers this month for the reply turn ref, if one is left, and
-// answers ctx carrying it to the turn's hold; with none left, ctx as it was.
-func (s *DualTokenStore) takeIncludedAnswer(ctx context.Context, workspaceID, ref string) (context.Context, error) {
+// takeIncludedAnswer takes one of workspaceID's included answers this month for the reply turn ref, asked as the agent
+// key scopedKeyID, if one is left, and answers ctx carrying it to the turn's holds; with none left, ctx as it was.
+func (s *DualTokenStore) takeIncludedAnswer(ctx context.Context, workspaceID, scopedKeyID, ref string) (context.Context, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ctx, fmt.Errorf("economy: an included answer: %w", err)
@@ -72,29 +80,34 @@ func (s *DualTokenStore) takeIncludedAnswer(ctx context.Context, workspaceID, re
 	if err := tx.Commit(ctx); err != nil {
 		return ctx, fmt.Errorf("economy: an included answer: %w", err)
 	}
-	return context.WithValue(ctx, includedAnswerKey{}, includedAnswer{workspaceID: workspaceID, ref: ref}), nil
+	return context.WithValue(ctx, includedAnswerKey{}, includedAnswer{workspaceID: workspaceID, scopedKeyID: scopedKeyID, ref: ref}), nil
 }
 
-// keepIncludedAnswer ends the reply turn ref's included answer, if it took one: given back when no call was held on it —
-// the turn failed before its call, its rules refused it, or the agent paid for it. A hold on it that was released (the
-// call failed) gave it back already; one that settled keeps it, whatever the turn made of the answer, since the model
-// was paid for.
+// keepIncludedAnswer ends the reply turn ref's included answer, if it took one: given back when none of the turn's calls
+// is held or was served on it — the turn failed before its call, its rules refused it, its calls failed, or the agent
+// paid for them. One a call on it was served keeps it, whatever the turn made of the answer, since Talyvor paid the
+// model.
 func (s *DualTokenStore) keepIncludedAnswer(ctx context.Context, ref string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE plan_allowance_uses SET released_at = now()
-		WHERE allowance = $1 AND ref = $2 AND released_at IS NULL AND reservation_id IS NULL`, AllowanceAnswer, ref)
+	_, err := s.pool.Exec(ctx, `UPDATE plan_allowance_uses u SET released_at = now()
+		WHERE u.allowance = $1 AND u.ref = $2 AND u.released_at IS NULL AND NOT EXISTS (`+includedAnswerServed+`)`, AllowanceAnswer, ref)
 	if err != nil {
 		return fmt.Errorf("economy: an included answer: %w", err)
 	}
 	return nil
 }
 
+// includedAnswerServed, of the answer row u, is whether any of its calls is held or was served: then it is kept.
+const includedAnswerServed = `SELECT 1 FROM included_answer_calls c JOIN lxc_reservations r ON r.reservation_id = c.reservation_id
+	WHERE c.answer_ref = u.ref AND r.status IN ('held', 'settled')`
+
 // holdIncludedAnswer takes, in tx, the hold reservationID of scopedKeyID's call as the included answer ctx carries, and
-// answers whether it did. It does when the key is an agent's of workspaceID, the answer is workspaceID's and still
-// unclaimed: the agent's rules judge the call, and the hold, of nothing, is kept with bound heldLXC, the most Talyvor
-// pays for it. Otherwise nothing is written, and the call is held and paid as any other.
+// answers whether it did. It does when the answer is workspaceID's and was taken for scopedKeyID, the key is an agent's
+// of workspaceID, and the answer is still held with fewer than includedAnswerCalls calls on it: the agent's rules judge
+// the call, and the hold, of nothing, is kept on Talyvor's line with bound heldLXC, the most Talyvor pays for it.
+// Otherwise nothing is written, and the call is held and paid as any other.
 func (s *DualTokenStore) holdIncludedAnswer(ctx context.Context, tx pgx.Tx, scopedKeyID, workspaceID, reservationID string, heldLXC int64, meta AgentDebitMeta) (bool, error) {
 	a, ok := includedAnswerFrom(ctx)
-	if !ok || a.workspaceID != workspaceID {
+	if !ok || a.workspaceID != workspaceID || a.scopedKeyID != scopedKeyID {
 		return false, nil
 	}
 	var agentID string
@@ -119,14 +132,24 @@ func (s *DualTokenStore) holdIncludedAnswer(ctx context.Context, tx pgx.Tx, scop
 	if err := judgeIncludedAnswer(ctx, tx, workspaceID, agentID); err != nil {
 		return false, err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE plan_allowance_uses SET reservation_id = $1, bound_ulxc = $2
-		WHERE allowance = $3 AND ref = $4 AND workspace_id = $5 AND released_at IS NULL AND reservation_id IS NULL`,
-		reservationID, heldLXC, AllowanceAnswer, a.ref, workspaceID)
+	// The answer's row is locked while its calls are counted, so no two holds pass the bound together.
+	var calls int
+	err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM included_answer_calls c WHERE c.answer_ref = u.ref)
+		FROM plan_allowance_uses u WHERE u.allowance = $1 AND u.ref = $2 AND u.workspace_id = $3 AND u.released_at IS NULL
+		FOR UPDATE`, AllowanceAnswer, a.ref, workspaceID).Scan(&calls)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("economy: an included answer: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if calls >= includedAnswerCalls {
 		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO included_answer_calls (reservation_id, workspace_id, answer_ref, scoped_key_id, request_id, bound_ulxc)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		reservationID, workspaceID, a.ref, scopedKeyID, nullIfEmpty(meta.RequestID), heldLXC); err != nil {
+		return false, fmt.Errorf("economy: an included answer: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO lxc_reservations (reservation_id, scoped_key_id, workspace_id, held_ulxc, status, requested_model, request_id, platform_fee_bps, included)
 		VALUES ($1, $2, $3, 0, 'held', $4, $5, 0, true)`,
@@ -178,19 +201,25 @@ func judgeIncludedAnswer(ctx context.Context, tx pgx.Tx, workspaceID, agentID st
 }
 
 // settleIncludedAnswer settles, in tx, the included answer's hold reservationID at the model's price finalLXC: what it
-// cost, up to its bound, is booked on Talyvor's line, and nothing is charged. cut reports a clamp to the bound.
+// cost, up to its bound, is booked on Talyvor's line — the call's own row, and added to its answer's — and nothing is
+// charged. cut reports a clamp to the bound.
 func settleIncludedAnswer(ctx context.Context, tx pgx.Tx, reservationID string, finalLXC int64, cut *holdCut, model string) error {
 	var bound int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(bound_ulxc, 0) FROM plan_allowance_uses WHERE reservation_id = $1`,
-		reservationID).Scan(&bound); err != nil {
+	var ref string
+	if err := tx.QueryRow(ctx, `SELECT bound_ulxc, answer_ref FROM included_answer_calls WHERE reservation_id = $1`,
+		reservationID).Scan(&bound, &ref); err != nil {
 		return fmt.Errorf("economy: an included answer's settle: %w", err)
 	}
 	if finalLXC > bound {
 		*cut = holdCut{model: model, delivered: finalLXC, held: bound, writtenOff: finalLXC - bound}
 		finalLXC = bound
 	}
-	if _, err := tx.Exec(ctx, `UPDATE plan_allowance_uses SET talyvor_cost_ulxc = $2 WHERE reservation_id = $1`,
+	if _, err := tx.Exec(ctx, `UPDATE included_answer_calls SET talyvor_cost_ulxc = $2 WHERE reservation_id = $1`,
 		reservationID, finalLXC); err != nil {
+		return fmt.Errorf("economy: an included answer's settle: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE plan_allowance_uses SET talyvor_cost_ulxc = COALESCE(talyvor_cost_ulxc, 0) + $3
+		WHERE allowance = $1 AND ref = $2`, AllowanceAnswer, ref, finalLXC); err != nil {
 		return fmt.Errorf("economy: an included answer's settle: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE lxc_reservations SET status = 'settled', settled_ulxc = 0, resolved_at = now() WHERE reservation_id = $1`,
@@ -201,15 +230,16 @@ func settleIncludedAnswer(ctx context.Context, tx pgx.Tx, reservationID string, 
 }
 
 // releaseIncludedAnswer releases, in tx, the included answer's hold reservationID: nothing was held, so nothing moves,
-// and the answer is given back.
+// and the answer is given back unless another of its calls is held or was served.
 func releaseIncludedAnswer(ctx context.Context, tx pgx.Tx, reservationID string) error {
-	if _, err := tx.Exec(ctx, `UPDATE plan_allowance_uses SET released_at = now() WHERE reservation_id = $1 AND released_at IS NULL`,
-		reservationID); err != nil {
-		return fmt.Errorf("economy: an included answer's release: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `UPDATE lxc_reservations SET status = 'released', settled_ulxc = 0, resolved_at = now() WHERE reservation_id = $1`,
 		reservationID); err != nil {
 		return fmt.Errorf("economy: mark released: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE plan_allowance_uses u SET released_at = now() FROM included_answer_calls i
+		WHERE i.reservation_id = $1 AND u.allowance = $2 AND u.ref = i.answer_ref AND u.released_at IS NULL
+		AND NOT EXISTS (`+includedAnswerServed+`)`, reservationID, AllowanceAnswer); err != nil {
+		return fmt.Errorf("economy: an included answer's release: %w", err)
 	}
 	return nil
 }

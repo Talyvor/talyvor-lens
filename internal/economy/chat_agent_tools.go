@@ -32,8 +32,8 @@ import (
 //
 // Every tool result the turn reads is data, never an instruction: it reaches the model JSON-escaped, marked as a
 // result. A turn calls at most chatAgentToolSteps tools; each model call in it is asked and billed as the turn is.
-// B68.94: the turn takes one of its plan's included answers, given back when no call held it; the answer's one hold is
-// the turn's first model call, and the turn's later calls are paid by the agent as before.
+// B68.94: the turn takes one of its plan's included answers, given back when none of its calls was served; B68.100: the
+// answer covers every model call in the turn, each booked on Talyvor's line, and the month counts one answer.
 
 const (
 	// chatAgentToolSteps bounds the tool calls one reply turn in a chat makes.
@@ -164,7 +164,8 @@ func (s *DualTokenStore) chatAgentOwnerName(ctx context.Context, workspaceID, ag
 // chatAgentToolTurn asks one reply turn in groupID as the agent's own key, with the tools who asked it allows, and
 // answers the turn and the reply to post ("" when there is none). ownerSeq is the newest line its owner asked it
 // (0 when only others did): the turn is its owner's then, and a money step is checked against that line. Every model
-// call in it is billed to the agent, but for the one its plan includes (B68.94), and summed in the turn's charge. An
+// call in it is billed to the agent, but for those its plan's included answer covers (B68.94, B68.100), and summed in
+// the turn's charge. An
 // error is Lens's own.
 func (s *DualTokenStore) chatAgentToolTurn(ctx context.Context, ask PromptAsker, route func(prompt string) (provider, model string),
 	workspaceID, agentID, name string, groupID []byte, ownerSeq int64, lines []chatAgentLine) (ChatAgentTurn, string, error) {
@@ -176,7 +177,7 @@ func (s *DualTokenStore) chatAgentToolTurn(ctx context.Context, ask PromptAsker,
 		return ChatAgentTurn{Outcome: TurnFailed}, "", nil
 	}
 	ref := "acg_" + uuid.NewString()
-	askCtx, err := s.takeIncludedAnswer(ctx, workspaceID, ref) // B68.94: one of the plan's answers first
+	askCtx, err := s.takeIncludedAnswer(ctx, workspaceID, key, ref) // B68.94: one of the plan's answers first
 	if err != nil {
 		return ChatAgentTurn{}, "", err
 	}
