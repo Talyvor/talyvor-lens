@@ -419,6 +419,11 @@ func (s *DualTokenStore) resolvePerson(ctx context.Context, chatUser, to string)
 		}
 		value = user // the account their chat id is theirs on: their first, or one they opened after it
 	}
+	return s.foundBy(ctx, kind, value)
+}
+
+// foundBy is the verified person a query of kind finds by value: for "contact", the person whose account value is.
+func (s *DualTokenStore) foundBy(ctx context.Context, kind, value string) (foundPerson, bool, error) {
 	if kind == "" || value == "" {
 		return foundPerson{}, false, nil
 	}
