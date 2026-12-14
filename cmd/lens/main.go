@@ -5292,6 +5292,7 @@ func run() error {
 		mountAgentServiceRoutes(authed, dualToken)                                      // B69.1: services an agent can hold
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
 		mountPlanShareRoutes(authed, dualToken)                                         // B69.4: share a plan by link
+		mountPlanGroupRoutes(authed, dualToken)                                         // B69.10: a plan in a group, locked by the owner
 		mountPlanBookingRoutes(authed, dualToken)                                       // B69.8: booking codes and tickets, owner only
 		mountTravellerRoutes(authed, dualToken)                                         // B69.7: traveller details, locked
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
