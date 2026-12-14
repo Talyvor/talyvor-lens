@@ -311,6 +311,7 @@ var Manifest = map[string]Entry{
 	"plans":                        {Delete, "B69.3: the plans the workspace's agents made"},
 	"plan_items":                   {Delete, "B69.3: each plan's items, as their service quoted them"},
 	"plan_shares":                  {Delete, "B69.4: each plan's live link, its token and what the owner chose its page shows"},
+	"agent_connects":               {Delete, "B68.60: each agent connected by scanning its code: who built it, what runs it, what it asked for and its builder's public key"},
 	"sign_in_access_tokens":        {Delete, "B68.58: hashes of the access tokens a site was given when a person signed in to it with Talyvor"},
 	"sign_in_consents":             {Delete, "B68.58: the sites a person signed in to with Talyvor, and whether they removed them"},
 	"sign_in_requests":             {Delete, "B68.58: each Sign in with Talyvor a site asked for: the browser and address it asked from, and who approved it"},
