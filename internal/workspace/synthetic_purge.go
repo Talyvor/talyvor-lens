@@ -153,6 +153,18 @@ func (m *Manager) PurgeStaleSynthetic(ctx context.Context, cutoff time.Time) (Pu
 	for _, t := range pending {
 		res.Unreached = append(res.Unreached, t.name)
 	}
+	// B68.81: a tester made a person goes with its workspace; people has no workspace column to find it by. A row a
+	// foreign key still holds stays, as an unreached table's do.
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return res, fmt.Errorf("workspace: savepoint: %w", err)
+	}
+	if _, err := sp.Exec(ctx, `DELETE FROM people WHERE identity IN (SELECT 'synthetic|' || w FROM unnest($1::text[]) w)`, doomed); err != nil {
+		_ = sp.Rollback(ctx)
+		res.Unreached = append(res.Unreached, "people")
+	} else if err := sp.Commit(ctx); err != nil {
+		return res, fmt.Errorf("workspace: release savepoint: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM workspaces WHERE id = ANY($1::text[]) AND synthetic`, doomed); err != nil {
 		return res, fmt.Errorf("workspace: delete synthetic: %w", err)
 	}

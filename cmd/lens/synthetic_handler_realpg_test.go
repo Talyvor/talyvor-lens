@@ -398,8 +398,20 @@ func TestSynthetic_PurgeDeletesWeekOldTestUsers_KeepsOneThatCrossedToARealWorksp
 		('mreq-test', 's-old', 'agent-a', 's-young', 'agent-b', 1000000),
 		('mreq-crossed', 's-old-crossed', 'agent-c', 'u-real', 'agent-d', 1000000)`)
 
+	// B68.81: a test user made a person goes with it; the young one's person stays.
+	for _, id := range []string{"s-old", "s-young"} {
+		if err := ws.MakeSyntheticPerson(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := purgeStaleSynthetic(ctx, ws, storedanswers.New(pool, rdb), time.Now()); err != nil {
 		t.Fatalf("purge: %v", err)
+	}
+	for id, want := range map[string]int64{"s-old": 0, "s-young": 1} {
+		if n := one(`SELECT count(*) FROM people WHERE identity = $1`, workspace.SyntheticPersonIdentity(id)); n != want {
+			t.Errorf("%s's person rows after the purge = %d, want %d", id, n, want)
+		}
 	}
 
 	if n := one(`SELECT count(*) FROM workspaces WHERE id = 's-old'`); n != 0 {
