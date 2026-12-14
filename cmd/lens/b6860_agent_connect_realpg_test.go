@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -139,10 +140,11 @@ func TestB6860_AnAgentConnectsByItsSignedCodeOnceWithExactlyTheRulesItAskedFor(t
 			"signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer, economy.AgentConnectKeyMessage(id, at)))})
 	}
 
-	// The phone reads exactly what it asks for, and what it never gets.
+	// The phone reads exactly what it asks for, what it never gets, and what its builder will learn of the owner.
 	c, view := call(ws, http.MethodPost, base+"/read", map[string]string{"code": good})
 	if c != http.StatusOK || view["name"] != "Scout" || view["label"] != "AI agent" || view["built_by"] != "Acme Labs" || view["runs_on"] != "Claude" ||
-		len(view["asks"].([]any)) != 4 || len(view["never_gets"].([]any)) != 3 || view["challenge"] == "" {
+		len(view["asks"].([]any)) != 4 || len(view["never_gets"].([]any)) != 3 || view["challenge"] == "" ||
+		fmt.Sprint(view["builder_sees"]) != "[account_name]" {
 		t.Fatalf("read = %d %v", c, view)
 	}
 	id = view["request"].(string)

@@ -61,6 +61,10 @@ const (
 // AgentNeverGets is what a connected agent never gets, as the sheet lists it.
 var AgentNeverGets = []string{"balance", "other_agents", "face_id"}
 
+// AgentBuilderSees is what the agent's builder learns of the owner when they take its key (TakeAgentConnectKey), as
+// the sheet lists it before the owner signs.
+var AgentBuilderSees = []string{"account_name"}
+
 var (
 	// ErrAgentConnectInvalid is a code that is not a connect request its builder signed.
 	ErrAgentConnectInvalid = errors.New("economy: this is not an agent's code, or its builder did not sign it")
@@ -107,6 +111,7 @@ type AgentConnectView struct {
 	RunsOn           string     `json:"runs_on"`
 	Asks             []AgentAsk `json:"asks"`
 	NeverGets        []string   `json:"never_gets"`
+	BuilderSees      []string   `json:"builder_sees"`
 	ExpiresAt        time.Time  `json:"expires_at"`
 	Challenge        string     `json:"challenge"`
 	AllowCredentials []string   `json:"allow_credentials"`
@@ -275,7 +280,7 @@ func (s *DualTokenStore) ReadAgentConnect(ctx context.Context, workspaceID, code
 		return AgentConnectView{}, fmt.Errorf("economy: agent connect: %w", err)
 	}
 	v := AgentConnectView{Request: id, Name: r.Name, Label: ChatAgentLabel, BuiltBy: r.BuiltBy, RunsOn: r.RunsOn, Asks: r.Asks,
-		NeverGets: AgentNeverGets, ExpiresAt: r.IssuedAt.Add(agentConnectTTL), AllowCredentials: []string{}}
+		NeverGets: AgentNeverGets, BuilderSees: AgentBuilderSees, ExpiresAt: r.IssuedAt.Add(agentConnectTTL), AllowCredentials: []string{}}
 	for _, k := range keys {
 		if k.RevokedAt == nil {
 			v.AllowCredentials = append(v.AllowCredentials, k.CredentialID)
@@ -374,7 +379,8 @@ func (s *DualTokenStore) ConnectAgent(ctx context.Context, workspaceID, ownerUse
 // TakeAgentConnectKey is the builder of request's agent taking its key, once, with a signature by the key that signed
 // the request over AgentConnectKeyMessage(request, at), at within agentConnectSkew of now. It answers the agent's
 // workspace, the account's name, and the agent's id and name; the caller mints the key. The code is a bearer until it
-// connects — whoever scans it first connects it — so the builder is told whose account it joined, to check before use.
+// connects — whoever scans it first connects it — so the builder is told whose account it joined, to check before use;
+// the owner was shown that (AgentBuilderSees) before they signed.
 func (s *DualTokenStore) TakeAgentConnectKey(ctx context.Context, request, at, signature string) (workspaceID, account, agentID, name string, err error) {
 	when, err := time.Parse(time.RFC3339, at)
 	sig, sigErr := base64.RawURLEncoding.DecodeString(signature)
