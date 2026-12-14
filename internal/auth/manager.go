@@ -78,7 +78,7 @@ const (
 	ScopeKeys = "keys"
 
 	// ScopeMember marks a token for another person's workspace (B52.35): its UserID is the membership's id, and
-	// Authenticate refuses it on any request but GET or HEAD, and once the membership has ended. It is not in
+	// Authenticate refuses it on any request but a GET or HEAD of MemberRoutes (B54.15), and once the membership has ended. It is not in
 	// tenant.ValidScopes: only POST /v1/provision mints one.
 	ScopeMember = "member"
 
@@ -568,6 +568,10 @@ func (m *Manager) Authenticate(r *http.Request) (*AuthContext, error) {
 			// Checked on every request, never cached: removing the member ends the token at once.
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				return nil, ErrMemberReadOnly
+			}
+			// B54.15: and reads only what MemberRoutes name. An escaped path (RawPath set) is refused: chi routes on it.
+			if r.URL.RawPath != "" || !MemberAllows(r.Method, r.URL.Path) {
+				return nil, ErrMemberRoute
 			}
 			if m.liveMember == nil {
 				return nil, ErrInvalidAuth
