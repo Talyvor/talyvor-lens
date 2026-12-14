@@ -54,7 +54,7 @@ func accountDeleteLens(t *testing.T, pool *pgxpool.Pool, jwtKey *ecdsa.PrivateKe
 	}, wsMembers.MemberID)
 	d.accounts, d.keys = wsm, keys.EvictWorkspace
 	mountAccountDeleteRoute(r, accountDeleteSecret, d)
-	r.With(auth.AuthMiddleware(keys, am)).Get("/whoami", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	r.With(auth.AuthMiddleware(keys, am)).Get("/v1/auth/me", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	r.With(auth.AuthMiddleware(keys, am)).Post("/v1/workspaces/{ws}/agents/{agent}/pay", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -107,7 +107,7 @@ func accountDeletePost(t *testing.T, h http.Handler, path, identity string) *htt
 }
 
 func accountDeleteAuthed(h http.Handler, credential string) int {
-	req := httptest.NewRequest(http.MethodGet, "/whoami", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
 	req.Header.Set("Authorization", "Bearer "+credential)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
