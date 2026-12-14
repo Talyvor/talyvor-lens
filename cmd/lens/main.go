@@ -5377,6 +5377,7 @@ func run() error {
 		roomStore.SetReviewPoints(cfg.RoomReviewPoints)           // B41.144: a reviewer's points when its score agreed
 		mountRoomRoutes(authed, roomStore)
 		mountRoomPotRoutes(authed, roomStore, dualToken)       // B68.41: a group's pot on its Room's wallet
+		mountGiftDropRoutes(authed, dualToken)                 // B68.42: gift drops in a group, equal shares claimed once each
 		mountMoneyEarningsRoutes(authed, dualToken, roomStore) // B46.11: payouts of earnings on the money layer
 		// B32.52: the operator's queue of reported rooms, and keeping, locking, unlocking or closing one (operator audit).
 		r.Get("/v1/admin/rooms/reports", requireAdminOrModerator(authManager, moderatorKeys, newRoomReportQueueHandler(roomStore)))

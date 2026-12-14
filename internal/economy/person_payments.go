@@ -73,7 +73,8 @@ type PersonPayment struct {
 
 	signed    bool
 	assertion *passkey.Assertion
-	pot       *potTo // B68.41: an add to a group's pot, paid to its owner into the room's wallet
+	pot       *potTo     // B68.41: an add to a group's pot, paid to its owner into the room's wallet
+	gift      *giftClaim // B68.42: a share of a gift drop, paid to its claimer under the sender's signed drop
 }
 
 func (p *PersonPayment) normalise() error {
@@ -109,6 +110,9 @@ func (p *PersonPayment) normalise() error {
 func (p PersonPayment) entryKey() string {
 	if p.pot != nil { // B68.41: the room, the payer, the amount and the client's key
 		return "pot_add:" + p.pot.RoomID + ":" + p.pot.payerWS + ":" + strconv.FormatInt(p.AmountMinor, 10) + ":" + p.IdempotencyKey
+	}
+	if p.gift != nil { // B68.42: the drop, the claimer and the share
+		return "gift_claim:" + p.gift.dropID + ":" + p.gift.claimerUser + ":" + strconv.Itoa(p.gift.share)
 	}
 	return "person_pay:" + cmp.Or(p.AgentID, "owner") + ":" + p.IdempotencyKey
 }
@@ -190,14 +194,18 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 	if err != nil {
 		return PersonPayment{}, err
 	}
-	if p.AgentID == "" && keys > 0 && p.assertion == nil { // B54.33: refused before anything is looked up or screened
+	// B54.33: refused before anything is looked up or screened. B68.42: a gift's share was signed for with its drop.
+	if p.AgentID == "" && keys > 0 && p.assertion == nil && p.gift == nil {
 		return PersonPayment{}, ErrPaymentUnsigned
 	}
 	var to foundPerson
 	var toWorkspaceID, toAccountID string
-	if p.pot != nil {
+	switch {
+	case p.pot != nil:
 		to, toWorkspaceID, toAccountID, err = s.potRecipient(ctx, *p.pot, p.Currency)
-	} else {
+	case p.gift != nil:
+		to, toWorkspaceID, toAccountID, err = s.giftRecipient(ctx, *p.gift, p.Currency)
+	default:
 		to, toWorkspaceID, toAccountID, err = s.personRecipient(ctx, workspaceID, p)
 	}
 	if err != nil {
@@ -207,6 +215,9 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 	if toWorkspaceID == workspaceID {
 		if p.pot != nil {
 			return PersonPayment{}, ErrPotOwnAdd
+		}
+		if p.gift != nil {
+			return PersonPayment{}, ErrGiftOwnClaim
 		}
 		return PersonPayment{}, ErrPayYourself
 	}
@@ -296,7 +307,11 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 		if err := liveKeyFirst(ctx, tx, workspaceID, p.Funding); err != nil {
 			return PersonPayment{}, err
 		}
-		if err := s.authorizeSignedTx(ctx, tx, workspaceID, personPaymentPurpose(p), p.assertion, ErrPaymentUnsigned); err != nil {
+		if p.gift != nil { // B68.42: under the sender's signed drop, while it still has this share for this claimer
+			if err := giftStillClaimable(ctx, tx, *p.gift); err != nil {
+				return PersonPayment{}, err
+			}
+		} else if err := s.authorizeSignedTx(ctx, tx, workspaceID, personPaymentPurpose(p), p.assertion, ErrPaymentUnsigned); err != nil {
 			return PersonPayment{}, err
 		}
 	}
@@ -336,6 +351,11 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 			return PersonPayment{}, err
 		}
 	}
+	if p.gift != nil { // B68.42: the same transaction records the claim
+		if err := recordGiftClaim(ctx, tx, *p.gift, toWorkspaceID, e.ID, p.AmountMinor); err != nil {
+			return PersonPayment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
@@ -364,20 +384,27 @@ func (s *DualTokenStore) personRecipient(ctx context.Context, workspaceID string
 	if p.Funding == FundingLive && to.byPhone && to.phoneSandbox {
 		return foundPerson{}, "", "", ErrPersonPhoneSandbox
 	}
+	toWorkspaceID, toAccountID, err := s.receivingAccount(ctx, to, p.Currency)
+	return to, toWorkspaceID, toAccountID, err
+}
+
+// receivingAccount is the account a payment to the person to in currency arrives in: the account they named to receive
+// into, else their first Personal account, else their first, among those holding currency.
+func (s *DualTokenStore) receivingAccount(ctx context.Context, to foundPerson, currency string) (string, string, error) {
 	var toWorkspaceID, toAccountID string
-	err = s.pool.QueryRow(ctx, `SELECT w.id, a.id FROM workspaces w
+	err := s.pool.QueryRow(ctx, `SELECT w.id, a.id FROM workspaces w
 		JOIN money_accounts a ON a.workspace_id = w.id AND a.purpose = 'company' AND a.currency = $4 AND a.status = 'open'
 		WHERE w.id = $1 OR w.id IN (SELECT workspace_id FROM person_accounts WHERE person_key = $2)
 		ORDER BY (w.id = $3) DESC, (w.account_type = 'personal') DESC, (w.id = $1) DESC, w.created_at, w.id, a.created_at
-		LIMIT 1`, to.firstID, to.personKey, to.receiveID, p.Currency).Scan(&toWorkspaceID, &toAccountID)
+		LIMIT 1`, to.firstID, to.personKey, to.receiveID, currency).Scan(&toWorkspaceID, &toAccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return foundPerson{}, "", "", fmt.Errorf("%w: %s has no %s account, so they cannot be paid in %s. Pay them in a currency they hold",
-			ErrPersonCurrency, to.ShownName, p.Currency, p.Currency)
+		return "", "", fmt.Errorf("%w: %s has no %s account, so they cannot be paid in %s. Pay them in a currency they hold",
+			ErrPersonCurrency, to.ShownName, currency, currency)
 	}
 	if err != nil {
-		return foundPerson{}, "", "", fmt.Errorf("economy: pay a person: %w", err)
+		return "", "", fmt.Errorf("economy: pay a person: %w", err)
 	}
-	return to, toWorkspaceID, toAccountID, nil
+	return toWorkspaceID, toAccountID, nil
 }
 
 // personPayeeID is the person as an agent's rules and approvals name them: a hash, so the owner reads no id of theirs.
