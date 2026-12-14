@@ -2893,7 +2893,8 @@ func run() error {
 		// B41.178: the Talyvor connector — discovery, registration, authorize and token for Claude, ChatGPT and Cursor.
 		mountConnectorPublicRoutes(pub, connectorGrantStore, dualToken, tenantStore, cfg.PublicURL)
 		// B68.58: Sign in with Talyvor — an OpenID Connect provider for other sites; real sites off until the privacy text covers it.
-		mountSignInPublicRoutes(pub, dualToken, signInKeys{derive: kyaKey.Derive, now: time.Now}, cfg.PublicURL, cfg.SignInRealSites)
+		mountSignInPublicRoutes(pub, dualToken, signInKeys{derive: kyaKey.Derive, now: time.Now},
+			signInOpening{limiter: rateLimiter, livePerSite: cfg.SignInLivePerSite}, cfg.PublicURL, cfg.SignInRealSites)
 		// B45.23: Agent Cards — Talyvor's own, each agent's, their keys, and verify.
 		// B45.24: every A2A request is checked against Web Bot Auth; a bad signature is 401.
 		pub.Group(func(a2a chi.Router) {

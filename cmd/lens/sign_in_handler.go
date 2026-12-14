@@ -22,6 +22,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/ratelimit"
 )
 
 // sign_in_handler.go — B68.58: SIGN IN WITH TALYVOR FOR OTHER SITES (internal/economy/sign_in.go).
@@ -34,7 +35,9 @@ import (
 //	GET  /signin/jwks                              the keys ID tokens are signed with
 //	GET  /signin/authorize                         a site's authorization request: opens a sign-in and sends the
 //	                                               browser to the page that shows its code; an error is answered here,
-//	                                               never by a redirect before the person approved (B67.1)
+//	                                               never by a redirect before the person approved (B67.1); 429 over
+//	                                               the public limiter for the caller's address, or while the site has
+//	                                               as many sign-ins waiting as it may (B68.93)
 //	POST /signin/requests/{requestID}/wait         the asking browser: {"wait"} — waiting, refused or expired, or
 //	                                               approved with redirect_to carrying the code, once
 //	POST /signin/token                             the site: the code, its client_id and redirect_uri and the PKCE
@@ -177,7 +180,14 @@ func signInRedirect(redirectURI string, params url.Values) string {
 	return u.String()
 }
 
-func mountSignInPublicRoutes(r chi.Router, bank signInBank, keys signInKeys, publicURL string, realSites bool) {
+// signInOpening limits how sign-ins are opened (B68.93): each /signin/authorize counts against the public limiter in a
+// bucket of its own for the caller's address, and a site has at most livePerSite waiting at once.
+type signInOpening struct {
+	limiter     *ratelimit.Limiter
+	livePerSite int
+}
+
+func mountSignInPublicRoutes(r chi.Router, bank signInBank, keys signInKeys, open signInOpening, publicURL string, realSites bool) {
 	issuer := strings.TrimRight(publicURL, "/") + "/signin"
 	r.Get("/signin/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
@@ -210,6 +220,10 @@ func mountSignInPublicRoutes(r chi.Router, bank signInBank, keys signInKeys, pub
 	})
 
 	r.Get("/signin/authorize", func(w http.ResponseWriter, req *http.Request) {
+		if res := open.limiter.Check(req.Context(), "", "signin-authorize:ip:"+ratelimit.ClientIP(req)); !res.Allowed {
+			ratelimit.WriteRejected(w, "", res) // never a redirect
+			return
+		}
 		q := req.URL.Query()
 		scopes := strings.Fields(q.Get("scope"))
 		switch {
@@ -231,10 +245,14 @@ func mountSignInPublicRoutes(r chi.Router, bank signInBank, keys signInKeys, pub
 		}
 		id, wait, err := bank.BeginSignIn(req.Context(), economy.SignInBegin{ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"),
 			State: q.Get("state"), Nonce: q.Get("nonce"), CodeChallenge: q.Get("code_challenge"), Device: browserDevice(req.UserAgent()),
-			Where: clientIP(req)}, realSites)
+			Where: clientIP(req), LivePerSite: open.livePerSite}, realSites)
 		switch {
 		case errors.Is(err, economy.ErrSignInClient):
 			oauthErr(w, http.StatusBadRequest, "invalid_client", err.Error()) // never redirect to an address the site did not register
+			return
+		case errors.Is(err, economy.ErrSignInBusy):
+			w.Header().Set("Retry-After", strconv.Itoa(int(economy.SignInRequestTTL.Seconds())))
+			oauthErr(w, http.StatusTooManyRequests, "temporarily_unavailable", err.Error())
 			return
 		case errors.Is(err, economy.ErrSignInRealSitesOff):
 			oauthErr(w, http.StatusForbidden, "access_denied", err.Error())

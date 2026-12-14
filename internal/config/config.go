@@ -659,6 +659,10 @@ type Config struct {
 	// B68.58). Off by default, and off until the privacy text covers giving a site a person's name and adult status,
 	// and until "checked adult" rests on the date of birth read off the identity document, not the one the person gave.
 	SignInRealSites bool
+	// SignInLivePerSite is how many of a site's sign-ins may wait at once, unexpired and undecided (env:
+	// LENS_SIGN_IN_LIVE_PER_SITE, B68.93, default 100, at least 1): one more is answered 429, so no caller fills the
+	// table with sign-ins nobody will approve.
+	SignInLivePerSite int
 	// PersonaAPIKey and PersonaTemplateID are Persona's API key and the inquiry template of its "KYC" solution (env:
 	// LENS_PERSONA_API_KEY, LENS_PERSONA_TEMPLATE_ID, B30.112): with both set a person's identity check (L2) goes to
 	// Persona, and otherwise to the Test provider.
@@ -2230,6 +2234,14 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid LENS_PUBLIC_URL (must be an absolute http(s) URL): %s", c.PublicURL)
 	}
 	c.SignInRealSites = parseBoolEnv("LENS_SIGN_IN_REAL_SITES")
+	c.SignInLivePerSite = 100
+	if v := os.Getenv("LENS_SIGN_IN_LIVE_PER_SITE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("invalid LENS_SIGN_IN_LIVE_PER_SITE (a whole number, at least 1): %s", v)
+		}
+		c.SignInLivePerSite = n
+	}
 	c.PersonaAPIKey, c.PersonaTemplateID = os.Getenv("LENS_PERSONA_API_KEY"), os.Getenv("LENS_PERSONA_TEMPLATE_ID")
 	c.CompaniesHouseAPIKey = os.Getenv("LENS_COMPANIES_HOUSE_API_KEY")
 	c.TwilioAccountSID, c.TwilioAPIKeySID = os.Getenv("LENS_TWILIO_ACCOUNT_SID"), os.Getenv("LENS_TWILIO_API_KEY_SID")
