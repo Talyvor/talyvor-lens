@@ -1,6 +1,7 @@
 package economy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -91,6 +92,7 @@ type ServiceBooking struct {
 	UpdatedAt   time.Time       `json:"updated_at"`
 
 	workspaceID, agentID, ref, key, funding, holdAccountID, paidFrom, code string
+	paidFromPot                                                            string // B69.11: the plan's account its pot moved to, when the hold came from it
 	attempt                                                                int
 	paid                                                                   bool
 	travellerIDs                                                           []string // B69.7: who it is for; opened only in bookHeld
@@ -98,7 +100,7 @@ type ServiceBooking struct {
 
 const serviceBookingCols = `id, workspace_id, agent_id, plan_id, plan_item_id, provider_id, service_name, ref, kind, title, amount_minor, currency,
 	funding, idempotency_key, status, attempt, approval_id, hold_account_id, paid_from, booking_code, paid, detail, created_at, updated_at,
-	traveller_ids`
+	traveller_ids, paid_from_pot`
 
 func scanServiceBooking(row pgx.Row) (ServiceBooking, error) {
 	var b ServiceBooking
@@ -106,7 +108,7 @@ func scanServiceBooking(row pgx.Row) (ServiceBooking, error) {
 	var currency string
 	err := row.Scan(&b.ID, &b.workspaceID, &b.agentID, &b.PlanID, &item, &b.Service, &b.ServiceName, &b.ref, &b.Kind, &b.Title, &minor, &currency,
 		&b.funding, &b.key, &b.Status, &b.attempt, &b.ApprovalID, &b.holdAccountID, &b.paidFrom, &b.code, &b.paid, &b.Detail, &b.CreatedAt, &b.UpdatedAt,
-		&b.travellerIDs)
+		&b.travellerIDs, &b.paidFromPot)
 	b.ItemID, b.Test = strconv.FormatInt(item, 10), b.funding == FundingTest
 	if minor > 0 {
 		b.Price = &partners.Money{Minor: minor, Currency: currency}
@@ -248,7 +250,14 @@ func (s *DualTokenStore) BookPlanItemFor(ctx context.Context, workspaceID, agent
 			return b, err
 		}
 	}
-	return s.bookHeld(context.WithoutCancel(ctx), workspaceID, key)
+	b, err = s.bookHeld(context.WithoutCancel(ctx), workspaceID, key)
+	if err == nil && b.Status == BookingBooked {
+		// B69.11: once the plan is booked, what its pot did not use goes back; the pots' sweep tries again if not now.
+		if serr := s.settlePlanPot(context.WithoutCancel(ctx), workspaceID, planID); serr != nil {
+			slog.Warn("economy: a booked plan's pot was not settled; the next sweep tries again", "plan_id", planID, "err", serr)
+		}
+	}
+	return b, err
 }
 
 // holdServiceBooking lets the agent's rules judge b, checks the package guard under the plan's lock, and holds its
@@ -305,7 +314,7 @@ func (s *DualTokenStore) holdServiceBooking(ctx context.Context, b ServiceBookin
 	if err := s.packageGuard(ctx, tx, b); err != nil {
 		return err
 	}
-	var hold, planApproval string
+	var hold, planApproval, pot string
 	if minor > 0 {
 		// B69.9: the owner's signed plan approval covers it, under the plan's lock, so the sum booked under it is read once.
 		cover, err := s.planCover(ctx, tx, cur)
@@ -316,13 +325,18 @@ func (s *DualTokenStore) holdServiceBooking(ctx context.Context, b ServiceBookin
 			req := agentRequestFrom(ctx)
 			req.Approved, req.AboveServiceLimit, req.plan = true, false, cover
 			ctx, planApproval = WithAgentRequest(ctx, req), cover.shown.ApprovalID
+			// B69.11: the owner's yes moves the plan's pot, every share once, and the plan's bookings pay from it.
+			if pot, err = s.movePlanPotTx(ctx, tx, b.workspaceID, b.agentID, b.PlanID, currency); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM money_accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []string{from.companyID, from.id}); err != nil {
+		payFrom := cmp.Or(pot, from.id)
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM money_accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []string{from.companyID, from.id, payFrom}); err != nil {
 			return fmt.Errorf("economy: service booking: %w", err)
 		}
 		var held int64
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(balance_minor), 0)::bigint FROM money_account_balances WHERE account_id = $1 AND funding = $2`,
-			from.id, b.funding).Scan(&held); err != nil {
+			payFrom, b.funding).Scan(&held); err != nil {
 			return fmt.Errorf("economy: service booking: %w", err)
 		}
 		if held < minor {
@@ -345,12 +359,12 @@ func (s *DualTokenStore) holdServiceBooking(ctx context.Context, b ServiceBookin
 		}
 		if _, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: b.workspaceID, Capability: CapabilityPaymentsOut, Kind: "service_booking_hold",
 			IdempotencyKey: "service_hold:" + b.ID + ":" + strconv.Itoa(attempt), Funding: b.funding, Memo: b.Title + " at " + b.ServiceName,
-			Postings: []MoneyPosting{{AccountID: from.id, AmountMinor: -minor}, {AccountID: hold, AmountMinor: minor}}}, noPartnerPostings); err != nil {
+			Postings: []MoneyPosting{{AccountID: payFrom, AmountMinor: -minor}, {AccountID: hold, AmountMinor: minor}}}, noPartnerPostings); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE service_bookings SET status = $2, attempt = $3, hold_account_id = $4, paid_from = $5, detail = '', updated_at = now(),
-		plan_approval_id = $6 WHERE id = $1`, b.ID, BookingBooking, attempt, hold, from.id, planApproval); err != nil {
+		plan_approval_id = $6, paid_from_pot = $7 WHERE id = $1`, b.ID, BookingBooking, attempt, hold, from.id, planApproval, pot); err != nil {
 		return fmt.Errorf("economy: service booking: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -470,7 +484,7 @@ func (s *DualTokenStore) releaseServiceBooking(ctx context.Context, b ServiceBoo
 	if minor, _ := b.amount(); tag.RowsAffected() > 0 && minor > 0 {
 		if _, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: b.workspaceID, Capability: CapabilityPaymentsOut, Kind: "service_booking_release",
 			IdempotencyKey: "service_release:" + b.ID + ":" + strconv.Itoa(b.attempt), Funding: b.funding, Memo: b.Title + " at " + b.ServiceName,
-			Postings: []MoneyPosting{{AccountID: b.holdAccountID, AmountMinor: -minor}, {AccountID: b.paidFrom, AmountMinor: minor}}}, noPartnerPostings); err != nil {
+			Postings: []MoneyPosting{{AccountID: b.holdAccountID, AmountMinor: -minor}, {AccountID: cmp.Or(b.paidFromPot, b.paidFrom), AmountMinor: minor}}}, noPartnerPostings); err != nil {
 			return b, err
 		}
 	}

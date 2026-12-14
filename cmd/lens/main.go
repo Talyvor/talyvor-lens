@@ -2172,6 +2172,24 @@ func run() error {
 	go haComps.leader.Run(ctx, "revoke-calls", 30*time.Second, func(lctx context.Context) {
 		retryRevokeCalls(lctx, dualToken, sanctionsAlert.sink)
 	})
+	// B69.11 — plans' pots: a pot whose plan was not booked by the time its prices hold gives every hold back, and
+	// one whose plan is booked or cancelled gives back what it did not use; swept each minute.
+	go haComps.leader.Run(ctx, "plan-pots", 30*time.Second, func(lctx context.Context) {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			if n, err := dualToken.ReleaseLapsedPlanPots(lctx); err != nil {
+				slog.Warn("plans: pots sweep", slog.String("err", err.Error()))
+			} else if n > 0 {
+				slog.Info("plans: pots given back", slog.Int("pots", n))
+			}
+			select {
+			case <-lctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
 	// B68.22 — encrypted chats' messages and Welcomes no device fetched go after 30 days, swept each hour; and media
 	// after 30 days (B68.24).
 	go haComps.leader.Run(ctx, "chat-delivery-retention", 30*time.Second, func(lctx context.Context) {
@@ -5293,6 +5311,7 @@ func run() error {
 		mountAgentPlanRoutes(authed, dualToken)                                         // B69.3: plans and their items
 		mountPlanShareRoutes(authed, dualToken)                                         // B69.4: share a plan by link
 		mountPlanGroupRoutes(authed, dualToken)                                         // B69.10: a plan in a group, locked by the owner
+		mountPlanPotRoutes(authed, dualToken)                                           // B69.11: the plan's pot, held until the owner's yes
 		mountPlanBookingRoutes(authed, dualToken)                                       // B69.8: booking codes and tickets, owner only
 		mountTravellerRoutes(authed, dualToken)                                         // B69.7: traveller details, locked
 		mountAgentFundRequestRoutes(authed, dualToken)                                  // B28.73: the owner's SDK asks to fund an agent; a person funds it
