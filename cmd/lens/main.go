@@ -3377,6 +3377,8 @@ func run() error {
 		dkim:     syntheticDKIM,
 		roles:    wsManager,
 		roleMint: roleMint,
+		// B54.50 — a test workspace's member, by its invite.
+		members: workspaceMembers,
 	})
 	mountProvisionRoute(limited, cfg.ProvisionSecret, screenedSignups{wsManager, screener},
 		newWorkspaceStarter(dualToken, cfg.StarterTestMoneyULXC),

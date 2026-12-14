@@ -115,6 +115,7 @@ type syntheticDeps struct {
 	dkim       *syntheticDKIMKeys // B54.45; unset, its route is not registered
 	roles      roleSessions       // B17.584: a test role person's session; unset, its route is not registered
 	roleMint   roleTokenMinter
+	members    syntheticMembers   // B54.50: a test member's token; unset, its route is not registered
 	chatPosts  syntheticChatPosts // B68.77: mounted by mountSyntheticApprovalChatRoute
 }
 
@@ -154,6 +155,10 @@ func mountSyntheticRoutes(r chi.Router, key string, d syntheticDeps) {
 	if d.roles != nil && d.roleMint != nil && d.plans != nil {
 		r.Post("/v1/synthetic/workspaces/{wsID}/role-session", syntheticGuard(key, "role-session",
 			&callLimiter{max: syntheticMaxDueCalls, per: syntheticCallsPer}, d, d.roleSession))
+	}
+	if d.members != nil && d.mint != nil && d.plans != nil {
+		r.Post("/v1/synthetic/workspaces/{wsID}/member-session", syntheticGuard(key, "member-session",
+			&callLimiter{max: syntheticMaxDueCalls, per: syntheticCallsPer}, d, d.memberSession))
 	}
 	mountSyntheticDueRoutes(r, key, d)
 	if d.dkim != nil {
