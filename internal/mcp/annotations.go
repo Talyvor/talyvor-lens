@@ -105,6 +105,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"market_use":      {"Use a listing", moves},
 	"market_licences": {"Your licences", reads},
 	"market_cancel":   {"Stop a licence renewing", moves},
+	"market_share":    {"Share a listing in a chat", writes},
 
 	"instant_transfer_quote": {"Price an Instant transfer", writes},
 	"instant_transfer_send":  {"Prepare an Instant transfer for approval", moves},

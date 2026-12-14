@@ -369,6 +369,7 @@ var Manifest = map[string]Entry{
 	"market_collections":           {Delete, "B32.50: the collections of listings a workspace curated, public or not; their items cascade"},
 	"market_use_outcomes":          {Delete, "B41.173: keys `buyer_workspace_id`: how each use a workspace made of a listing went; rows cascade with the listing"},
 	"market_reviews":               {Delete, "B32.49: keys `buyer_workspace_id`: the reviews a workspace wrote of listings it paid for; reviews of its own listings cascade with them"},
+	"market_chat_shares":           {Delete, "B68.62: each reference the workspace was given to share a listing in a chat, and who in it shared it"},
 	"buyer_tax_profiles":           {Delete, "B32.38: the workspace's declared legal name, address, country and tax id as a buyer; the tax lines of its sales keep their own evidence"},
 	"seller_tax_profiles":          {Delete, "B32.41: the workspace's tax details as a seller — names, address, TINs, date of birth and payout account, the sealed ones under the envelope key — and its reminders and payout hold"},
 	"market_licence_idle_alerts":   {Delete, "B41.176: keys `buyer_workspace_id`: when the workspace was told each renewing licence had gone unused for 30 days"},
