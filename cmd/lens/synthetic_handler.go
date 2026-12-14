@@ -38,7 +38,9 @@ import (
 //	                                     ladder, business_custom included; Studio or Solo is the default)
 //	                                     puts each on that plan (B35.1, B61.57), and one of the other
 //	                                     ladder is refused 400; a 5 Oct name (free, team, business,
-//	                                     enterprise) is taken as its successor.
+//	                                     enterprise) is taken as its successor. "person": true makes each a
+//	                                     person too (B68.81), found as an accepted contact's chat id and paid
+//	                                     as a person once its identity check passes.
 //	POST /v1/synthetic/workspaces/{wsID}/plan  {"plan":"business_company"} — moves a synthetic workspace to another
 //	                                     plan of its own ladder, to test an upgrade or a downgrade; any other
 //	                                     workspace is refused 403.
@@ -86,6 +88,7 @@ var syntheticScopes = []string{auth.ScopeProxy, auth.ScopeAnalytics, auth.ScopeK
 type syntheticWorkspaces interface {
 	CreateSynthetic(ctx context.Context, id, name, accountType string) error
 	ResolveSynthetic(ctx context.Context, named []string) (ids, notSynthetic []string, err error)
+	MakeSyntheticPerson(ctx context.Context, id string) error
 }
 
 type syntheticCredits interface {
@@ -213,6 +216,7 @@ func (d syntheticDeps) create(w http.ResponseWriter, r *http.Request) (int, stri
 		Count       int    `json:"count"`
 		AccountType string `json:"account_type"`
 		Plan        string `json:"plan"`
+		Person      bool   `json:"person"`
 	}{Count: 100, AccountType: plans.AccountBusiness}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -253,6 +257,9 @@ func (d syntheticDeps) create(w http.ResponseWriter, r *http.Request) (int, stri
 		if err == nil && named {
 			err = d.putOnPlan(r.Context(), id, in.Plan)
 		}
+		if err == nil && in.Person {
+			err = d.workspaces.MakeSyntheticPerson(r.Context(), id)
+		}
 		if err == nil {
 			_, err = d.credits.GrantLXC(r.Context(), id, syntheticCreditULXC, "synthetic test credits",
 				map[string]interface{}{"synthetic": true})
@@ -267,9 +274,9 @@ func (d syntheticDeps) create(w http.ResponseWriter, r *http.Request) (int, stri
 		}
 		users = append(users, syntheticUser{WorkspaceID: id, Token: tok, ExpiresAt: expires})
 	}
-	slog.Info("synthetic: workspaces created", "count", len(users), "account_type", in.AccountType, "plan", in.Plan)
+	slog.Info("synthetic: workspaces created", "count", len(users), "account_type", in.AccountType, "plan", in.Plan, "person", in.Person)
 	writeJSONOK(w, http.StatusCreated, map[string]any{"created": len(users), "account_type": in.AccountType, "plan": in.Plan,
-		"workspaces": users})
+		"person": in.Person, "workspaces": users})
 	return len(users), "ok"
 }
 

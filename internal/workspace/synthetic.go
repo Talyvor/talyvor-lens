@@ -2,8 +2,13 @@ package workspace
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // B17.1 — SYNTHETIC WORKSPACES: TEST ACCOUNTS THAT CAN NEVER TOUCH REAL MONEY OR REAL USERS.
@@ -109,4 +114,44 @@ func (m *Manager) ListSynthetic(ctx context.Context) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// ErrNotSyntheticPerson: a person asked for a workspace that is not an active synthetic one.
+var ErrNotSyntheticPerson = errors.New("workspace: only an active synthetic workspace is made a person here")
+
+// SyntheticPersonIdentity is the identity people.identity holds for synthetic workspace id made a person.
+func SyntheticPersonIdentity(id string) string { return "synthetic|" + id }
+
+// MakeSyntheticPerson makes active synthetic workspace id a person (B68.81): a people row and a people_found row whose
+// first account is id, every way of being found switched off. A tester is then found as an accepted contact's chat id
+// (economy/people_found.go), and paid only once their own identity check passes, like anyone else. Its number is in
+// +999, a country code no one is given, so it is never a number a real person signs up with. Any other workspace is
+// ErrNotSyntheticPerson, and nothing is written.
+func (m *Manager) MakeSyntheticPerson(ctx context.Context, id string) error {
+	if m.pool == nil {
+		return errors.New("workspace: synthetic people need the database")
+	}
+	identity := SyntheticPersonIdentity(id)
+	for try := 0; ; try++ {
+		n, err := rand.Int(rand.Reader, big.NewInt(1_000_000_000_000))
+		if err != nil {
+			return err
+		}
+		var personID string
+		err = m.pool.QueryRow(ctx, `WITH ws AS (SELECT id FROM workspaces WHERE id = $1 AND synthetic AND active),
+			pe AS (INSERT INTO people (id, phone, identity, phone_sandbox, phone_confirmed_at)
+				SELECT 'synthetic_' || id, $2, $3, true, now() FROM ws RETURNING id)
+			INSERT INTO people_found (person_id, person_key, first_workspace_id) SELECT id, $4, $1 FROM pe RETURNING person_id`,
+			id, fmt.Sprintf("+999%012d", n), StoredIdentity(identity), PersonKey(identity)).Scan(&personID)
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotSyntheticPerson
+		case errors.As(err, &pgErr) && pgErr.ConstraintName == "people_phone_key" && try < 3:
+			continue // another tester drew the same number
+		case err != nil:
+			return fmt.Errorf("workspace: make %s a person: %w", id, err)
+		}
+		return nil
+	}
 }
