@@ -32,6 +32,7 @@ import (
 // row. A tester not asked to be a person still finds nobody, with nothing posted, and a real workspace is never made a
 // person this way.
 func TestB6881_ASyntheticTesterAskedToBeAPersonIsPaidAsOne(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
