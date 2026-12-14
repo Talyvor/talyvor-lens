@@ -18,6 +18,7 @@ import (
 // and the right recovery code, it is refused and adds no key; the same re-mint without signed_in_at (a real sign-in)
 // recovers.
 func TestB5061_AReMintedTokenKeepsTheSessionsSignInTime(t *testing.T) {
+	t.Parallel()
 	mgr, _ := provisionManager(t)
 	keys := newKeyFixture(t)
 	pr := chi.NewRouter()

@@ -18,6 +18,7 @@ import (
 // B52.45 — before B joins, the BFF reads what A's invite is to: A's workspace and its name, as often as it asks, with
 // nobody added and nothing used; a revoked invite and one that never existed are 404, as accept answers them.
 func TestB5245_InvitePreviewNamesTheWorkspaceAndUsesNothing(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	keys := newKeyFixture(t)

@@ -44,6 +44,7 @@ func b596Bank(t *testing.T, pool *pgxpool.Pool, secret string) (*economy.DualTok
 // A new workspace is the type and kind it was made with, and its first agent follows the kind: a fiat workspace's
 // first agent owns no crypto wallet. A later sign-in changes neither, and a type or kind outside the lists is refused.
 func TestB596_NewWorkspaceIsItsTypeAndKindAndItsFirstAgentFollowsIt(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	bank, _ := b596Bank(t, pool, "whsec_b596_start")

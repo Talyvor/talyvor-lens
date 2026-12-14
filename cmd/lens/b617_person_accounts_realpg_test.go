@@ -52,6 +52,7 @@ func b617List(t *testing.T, r chi.Router, identity string) personAccountsBody {
 // An identity with one account opens a second of another type and kind; both are listed, and the call without a mode
 // still answers the first.
 func TestB617_SecondAccountOfAnotherTypeIsOpenedAndListed(t *testing.T) {
+	t.Parallel()
 	r, keys, _ := b617Router(t)
 	const who = "b617-person-one"
 
@@ -117,6 +118,7 @@ func TestB617_SecondAccountOfAnotherTypeIsOpenedAndListed(t *testing.T) {
 
 // A session for an account the identity does not own is 404, whether it belongs to another person or does not exist.
 func TestB617_SessionForAnotherIdentitysAccountIs404(t *testing.T) {
+	t.Parallel()
 	r, _, _ := b617Router(t)
 	const alice, bob = "b617-alice", "b617-bob"
 
@@ -139,6 +141,7 @@ func TestB617_SessionForAnotherIdentitysAccountIs404(t *testing.T) {
 
 // A person holds at most ten accounts; the eleventh is refused in words and nothing is made.
 func TestB617_EleventhAccountIsRefused(t *testing.T) {
+	t.Parallel()
 	r, _, pool := b617Router(t)
 	const who = "b617-ten-accounts"
 

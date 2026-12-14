@@ -18,6 +18,7 @@ import (
 // B52.35 — owner A invites B by link; B accepts once, lists A's workspace beside its own, and gets a token that reads A
 // and writes nothing; B gets nothing for C, whose member B is not, nor for A once A removes B, whose token then ends.
 func TestB5235_JoinByInviteListAndTokenForAWorkspace(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	keys := newKeyFixture(t)

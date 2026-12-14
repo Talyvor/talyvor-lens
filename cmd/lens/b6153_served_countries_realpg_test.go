@@ -20,6 +20,7 @@ import (
 // the apps read and one sentence; a listed country still opens an account. An account that already exists still signs
 // in, whatever country the call names. The list is served on GET /v1/public/countries.
 func TestB6153_SignUpRefusesACountryTalyvorDoesNotServe(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	r := chi.NewRouter()
 	mountProvisionRoute(r, provisionSecret, mgr, nil, newKeyFixture(t).mint, nil)
