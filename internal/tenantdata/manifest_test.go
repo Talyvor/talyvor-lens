@@ -341,6 +341,7 @@ var w626PopulationDelta = []string{
 	"people_found",    // B61.32: keyed first_/receive_workspace_id, classified in the manifest
 	"person_payments", // B61.32: keyed from_/to_workspace_id, classified in the manifest
 	"pool_royalty_mints",
+	"pot_shares",         // B68.41: keyed payer_workspace_id, classified in the manifest
 	"room_contributions", // B32.31: keyed author_workspace_id, classified in the manifest
 	"room_messages",      // B32.30: keyed author_workspace_id, classified in the manifest
 	"room_objections",    // B41.147: keyed objector_/holder_workspace_id, classified in the manifest
