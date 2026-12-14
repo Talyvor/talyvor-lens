@@ -17,14 +17,16 @@ import (
 // its own thread (B68.3), each call made as that key, so its rules, limits, balance and pace judge it exactly as they
 // judge a call the agent makes itself. Which tools a turn is offered is decided here, from who asked, never by the model:
 //
-//   - Asked by its owner (a line Lens marks from_owner): the member tools, and the tools that move money only by
-//     asking its owner to sign a fresh approval that shows the payee and the amount (chatAgentAskTools). A step that
+//   - Asked by its owner (a line Lens marks from_owner): the member tools, the reads of its own money its owner may
+//     have shown to the chat (chatAgentOwnerReadTools), and the tools that move money only by asking its owner to sign
+//     a fresh approval that shows the payee and the amount (chatAgentAskTools). A step that
 //     moves money is checked by ChatAgentMoneyInstruction on its owner's message first, and then waits for its
 //     owner's signed approval, unchanged: the agent says in the chat what it asked its owner to approve, and nothing
 //     moves until its owner signs. A tool that pays at once, or that a permission signed earlier pays (prepare_*), is
 //     never offered in a chat, nor one that reads its owner's own things: the reply goes to everyone in the chat, and
 //     the chat's other lines are in the turn too, so a member's line can never steer a payment or a private read.
-//   - Asked by anyone else: only the tools that read or answer and show nothing of its owner's (chatAgentMemberTools).
+//   - Asked by anyone else: only the tools that read or answer and show nothing of its owner's (chatAgentMemberTools):
+//     never its balance, spend, rules or wallets, which are its owner's to know.
 //     When such a turn asks to pay, spend, change its rules or act for its owner, the agent posts one plain line
 //     (ChatAgentOwnerOnlyLine) written here, and does nothing else.
 //
@@ -69,19 +71,24 @@ type ChatAgentTools interface {
 // SetChatAgentTools gives a chat's reply turn the agent's own tools; nil, a chat turn has none.
 func (s *DualTokenStore) SetChatAgentTools(t ChatAgentTools) { s.chatAgentTools = t }
 
-// chatAgentMemberTools are the tools a turn asked by someone other than the agent's owner is offered. Each reads
-// only the agent's own wallet and identity, or searches offers outside, and changes nothing: agent_balance (its own
-// balance, spend, rules and pause), wallet_list and wallet_balance (its own wallets), wallet_credential (its Know
-// Your Agent credential, made to be shown) and service_search (offers at a service its owner connected). Left out on
-// purpose though they only read: its owner's thread and attachments, travellers' details, account and receiving
-// details, payees, receipts and history, mandates, plans, the workspace's search and briefing — its owner's, not the
-// chat's.
+// chatAgentMemberTools are the tools a turn asked by someone other than the agent's owner is offered. Each changes
+// nothing and shows nothing of its owner's: wallet_credential (its Know Your Agent credential, made to be shown) and
+// service_search (offers at a service its owner connected). Left out on purpose though they only read: its balance,
+// spend, rules and wallets (chatAgentOwnerReadTools), its owner's thread and attachments, travellers' details,
+// account and receiving details, payees, receipts and history, mandates, plans, the workspace's search and briefing —
+// its owner's, not the chat's.
 var chatAgentMemberTools = map[string]bool{
-	"agent_balance":     true,
-	"wallet_list":       true,
-	"wallet_balance":    true,
 	"wallet_credential": true,
 	"service_search":    true,
+}
+
+// chatAgentOwnerReadTools are the reads of the agent's own money offered only to a turn its owner asked:
+// agent_balance (its balance, spend, rules and pause), wallet_list and wallet_balance (its wallets). The reply goes
+// to everyone in the chat, so only its owner decides to show them there.
+var chatAgentOwnerReadTools = map[string]bool{
+	"agent_balance":  true,
+	"wallet_list":    true,
+	"wallet_balance": true,
 }
 
 // chatAgentAskTools are the tools offered to a turn its owner asked, beside the member tools, that move money only by
@@ -94,11 +101,13 @@ var chatAgentAskTools = map[string]bool{
 	"agent_request_limit":    true,
 }
 
-// chatAgentOffered is what of tools a turn is offered: the member tools that read, and by its owner the asking tools.
+// chatAgentOffered is what of tools a turn is offered: the member tools that read, and by its owner the reads of its
+// own money and the asking tools.
 func chatAgentOffered(tools []ChatAgentTool, byOwner bool) []ChatAgentTool {
 	var out []ChatAgentTool
 	for _, t := range tools {
-		if (chatAgentMemberTools[t.Name] && t.Kind == ToolReads) || (byOwner && chatAgentAskTools[t.Name]) {
+		reads := t.Kind == ToolReads && (chatAgentMemberTools[t.Name] || (byOwner && chatAgentOwnerReadTools[t.Name]))
+		if reads || (byOwner && chatAgentAskTools[t.Name]) {
 			out = append(out, t)
 		}
 	}
