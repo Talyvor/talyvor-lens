@@ -115,6 +115,7 @@ type syntheticDeps struct {
 	dkim       *syntheticDKIMKeys // B54.45; unset, its route is not registered
 	roles      roleSessions       // B17.584: a test role person's session; unset, its route is not registered
 	roleMint   roleTokenMinter
+	members    syntheticMembers   // B54.50: mounted by mountSyntheticMemberSessionRoute
 	chatPosts  syntheticChatPosts // B68.77: mounted by mountSyntheticApprovalChatRoute
 }
 
