@@ -5270,6 +5270,7 @@ func run() error {
 		threadReply := newThreadReplier(dualToken, tenantStore, threadAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
 		// B68.76: after a person's message to an encrypted chat, each agent in it reads it and answers once, billed to it.
 		chatAgentPass := newChatAgentPasser(dualToken, tenantStore, chatAgentAsker{p}, modelRouter.Route, cfg.AgentThreadProvider)
+		dualToken.SetChatAgentTools(mcpServer)                                          // B68.88: and does what it was asked with its own tools, by who asked it
 		mountAgentThreadRoutes(authed, dualToken, threadReply)                          // B68.2: a thread per agent, kept on the server
 		mountChatDeviceRoutes(authed, dualToken)                                        // B68.21: devices and the key directory for encrypted chats
 		mountChatWebPairingRoutes(authed, dualToken)                                    // B68.55: the web as a linked device, added by scanning with the phone
