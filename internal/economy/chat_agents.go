@@ -56,6 +56,8 @@ var (
 	ErrChatAgentNotOwner = errors.New("economy: only the agent's owner can add it to a chat or tell it to move money")
 	// ErrChatAgentKey is an agent's own device committing an add or a remove.
 	ErrChatAgentKey = errors.New("economy: an agent's key cannot add or remove anyone in a chat")
+	// ErrChatAgentNoChats is adding to a chat an agent connected by a code that did not ask to read chats (B68.60).
+	ErrChatAgentNoChats = errors.New("economy: this agent did not ask to read chats when it was connected, so it cannot be added to one")
 	// ErrChatAgentNoCustody: an agent's chat keys are sealed under LENS_PROVIDER_SECRET_KEK, and it is not set.
 	ErrChatAgentNoCustody = errors.New("economy: agents cannot join encrypted chats here yet: LENS_PROVIDER_SECRET_KEK is not set")
 	// ErrChatAgentInChat is an agent added to a chat it is in.
@@ -150,6 +152,9 @@ func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, 
 	}
 	if owner == "" || owner != userID {
 		return ChatAgentAdd{}, ErrChatAgentNotOwner
+	}
+	if err := agentReadsChats(ctx, tx, agentID); err != nil {
+		return ChatAgentAdd{}, err
 	}
 	out := ChatAgentAdd{Agent: ChatGroupAgent{ID: agentID, Name: name, Label: ChatAgentLabel}}
 	if err := tx.QueryRow(ctx, `SELECT id, name FROM chat_profiles WHERE user_id = $1`, userID).Scan(&out.Agent.Owner, &out.Agent.OwnerName); err != nil &&
