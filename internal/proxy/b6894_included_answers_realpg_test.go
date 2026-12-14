@@ -20,7 +20,7 @@ import (
 )
 
 // B68.94 — a Crew account's agent answers are included up to 200 a month (UTC): a failed turn and a paused agent's turn
-// take none; the 200th answer debits the agent nothing, charges no fee and puts its model price on Talyvor's line; the
+// take none, and a served call whose reply is empty keeps its answer, since Talyvor paid the model; the 200th answer debits the agent nothing, charges no fee and puts its model price on Talyvor's line; the
 // 201st is paid by the agent at the model's price plus Crew's 3%; last month's answers count for nothing.
 func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 	pool := agentBankDB(t)
@@ -35,16 +35,20 @@ func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 	p.router = nil
 	p.SetAgentSpender(store, func() bool { return true })
 	p.SetReservation(func() bool { return true }, func() int { return 4096 })
-	var failing atomic.Bool
+	var failing, empty atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
 		if failing.Load() {
 			http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"refused"}}`, http.StatusBadRequest)
 			return
 		}
+		text := "Booked for Tuesday."
+		if empty.Load() {
+			text = " "
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"msg_b6894","type":"message","role":"assistant",`+
-			`"content":[{"type":"text","text":"Booked for Tuesday."}],"stop_reason":"end_turn",`+
+			`"content":[{"type":"text","text":"`+text+`"}],"stop_reason":"end_turn",`+
 			`"usage":{"input_tokens":10000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}`)
 	}))
 	t.Cleanup(upstream.Close)
@@ -71,9 +75,9 @@ func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 	if _, err := store.FundAgent(ctx, ws, agent.ID, 10_000_000); err != nil {
 		t.Fatal(err)
 	}
-	// 199 of this month's answers used; last month's 200 count for nothing.
+	// 198 of this month's answers used; last month's 200 count for nothing.
 	if _, err := pool.Exec(ctx, `INSERT INTO plan_allowance_uses (workspace_id, allowance, ref, currency, amount, month)
-		SELECT $1, 'answer', 'used-' || g, 'LXC', 1, date_trunc('month', now() AT TIME ZONE 'UTC')::date FROM generate_series(1, 199) g
+		SELECT $1, 'answer', 'used-' || g, 'LXC', 1, date_trunc('month', now() AT TIME ZONE 'UTC')::date FROM generate_series(1, 198) g
 		UNION ALL SELECT $1, 'answer', 'last-' || g, 'LXC', 1, (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date
 		FROM generate_series(1, 200) g`, ws); err != nil {
 		t.Fatal(err)
@@ -85,7 +89,7 @@ func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 			t.Fatalf("answers this month = %d of %d (%v), want %d of 200", n, included, err, want)
 		}
 	}
-	used(199)
+	used(198)
 	// The agent's statement less its funding: what its turns cost it.
 	spent := func() (net int64) {
 		t.Helper()
@@ -120,7 +124,7 @@ func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 		t.Fatalf("the turn on a failing model = %+v, want failed", turn)
 	}
 	failing.Store(false)
-	used(199)
+	used(198)
 	// A paused agent answers nothing, and takes no answer.
 	if err := store.PauseAgent(ctx, ws, agent.ID, "owner's pause"); err != nil {
 		t.Fatal(err)
@@ -128,13 +132,21 @@ func TestB6894_ACrewAccountsAgentAnswersAreIncludedUpTo200AMonth(t *testing.T) {
 	if turn := ask(); turn.Outcome != economy.TurnStopped {
 		t.Fatalf("the paused agent's turn = %+v, want stopped by its rules", turn)
 	}
-	used(199)
+	used(198)
 	if err := store.ResumeAgent(ctx, ws, agent.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := spent(); got != 0 {
 		t.Fatalf("the failed and paused turns cost the agent %d µLXC, want 0", got)
 	}
+
+	// The 199th: the model is asked, on Talyvor, and answers nothing the thread can post. The answer stays used.
+	empty.Store(true)
+	if turn := ask(); turn.Outcome != economy.TurnFailed || turn.ChargedULXC != 0 {
+		t.Fatalf("the turn with an empty reply = %+v, want failed and charged nothing", turn)
+	}
+	empty.Store(false)
+	used(199)
 
 	usd, _ := alerts.CostUSDResolved(model, catalog.PurposeCharge, 10000, 0, 0, 100)
 	price := economy.ChargeULXC(usd)

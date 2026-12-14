@@ -75,11 +75,13 @@ func (s *DualTokenStore) takeIncludedAnswer(ctx context.Context, workspaceID, re
 	return context.WithValue(ctx, includedAnswerKey{}, includedAnswer{workspaceID: workspaceID, ref: ref}), nil
 }
 
-// keepIncludedAnswer ends the reply turn ref's included answer, if it took one: kept when the turn answered on an
-// included hold, else given back — the turn failed or was refused, or the agent paid for its call.
-func (s *DualTokenStore) keepIncludedAnswer(ctx context.Context, ref string, answered bool) error {
+// keepIncludedAnswer ends the reply turn ref's included answer, if it took one: given back when no call was held on it —
+// the turn failed before its call, its rules refused it, or the agent paid for it. A hold on it that was released (the
+// call failed) gave it back already; one that settled keeps it, whatever the turn made of the answer, since the model
+// was paid for.
+func (s *DualTokenStore) keepIncludedAnswer(ctx context.Context, ref string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE plan_allowance_uses SET released_at = now()
-		WHERE allowance = $1 AND ref = $2 AND released_at IS NULL AND (NOT $3 OR reservation_id IS NULL)`, AllowanceAnswer, ref, answered)
+		WHERE allowance = $1 AND ref = $2 AND released_at IS NULL AND reservation_id IS NULL`, AllowanceAnswer, ref)
 	if err != nil {
 		return fmt.Errorf("economy: an included answer: %w", err)
 	}

@@ -233,11 +233,7 @@ func (s *DualTokenStore) AnswerInThread(ctx context.Context, ask PromptAsker, ro
 	actx, cancel := context.WithTimeout(actx, promptAskTimeout)
 	answer, aerr := ask.AskAsKey(actx, workspaceID, key, provider, model, prompt, turn.RequestID)
 	cancel()
-	if r := []rune(strings.TrimSpace(answer)); len(r) > ThreadBodyMax {
-		answer = string(r[:ThreadBodyMax])
-	}
-	body, berr := CleanThreadBody(answer)
-	if err := s.keepIncludedAnswer(ctx, turn.RequestID, aerr == nil && berr == nil); err != nil {
+	if err := s.keepIncludedAnswer(ctx, turn.RequestID); err != nil {
 		return turn, err
 	}
 	if aerr != nil {
@@ -250,7 +246,11 @@ func (s *DualTokenStore) AnswerInThread(ctx context.Context, ask PromptAsker, ro
 	if turn.ChargedULXC, turn.EntryID, err = s.requestCharge(ctx, workspaceID, turn.RequestID, key); err != nil {
 		return turn, fmt.Errorf("economy: reply turn's charge: %w", err)
 	}
-	if berr != nil {
+	if r := []rune(strings.TrimSpace(answer)); len(r) > ThreadBodyMax {
+		answer = string(r[:ThreadBodyMax])
+	}
+	body, err := CleanThreadBody(answer)
+	if err != nil {
 		turn.Outcome = TurnFailed
 		return stop(turn)
 	}
