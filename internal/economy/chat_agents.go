@@ -90,6 +90,8 @@ type ChatGroupAgent struct {
 	Label     string  `json:"label"`
 	Owner     *string `json:"owner"`      // the owner's chat profile's id
 	OwnerName string  `json:"owner_name"` // the name the owner shows in chat
+	// WhoMayAsk is who may ask it in this chat (B68.102): everyone, owner or pending. Only where a chat's agents are read.
+	WhoMayAsk string `json:"who_may_ask,omitempty"`
 }
 
 // chatAgentCredentialIdentity is what an agent's credential names: that it is an AI agent, which, and whose.
@@ -131,11 +133,16 @@ func (s *DualTokenStore) sealChatAgentKey(plain, aad []byte) (string, error) {
 // AddChatAgent makes ready agentID, of workspaceID, to be added to groupID by its owner userID's device deviceID, a
 // live member of it: the agent's chat device (made the first time, its signature key sealed) and a fresh key package,
 // claimed by the owner, whose private halves are sealed. The owner's device then commits the Add with its Welcome.
-func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, deviceID string, groupID []byte, agentID string) (ChatAgentAdd, error) {
+// B68.102: it joins pending, unless its owner is an admin of the chat and picks whoMayAsk (everyone or owner) here;
+// whoMayAsk from an owner who is not an admin is ErrChatNotAdmin.
+func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, deviceID string, groupID []byte, agentID, whoMayAsk string) (ChatAgentAdd, error) {
 	if s.chatAgentRing == nil {
 		return ChatAgentAdd{}, ErrChatAgentNoCustody
 	}
-	tx, _, _, _, err := s.liveChatGroupMember(ctx, userID, deviceID, groupID, true)
+	if whoMayAsk != "" && !validChatAgentAsk(whoMayAsk) {
+		return ChatAgentAdd{}, fmt.Errorf("%w: who may ask an agent is everyone, owner or pending", ErrChatDeliveryInvalid)
+	}
+	tx, _, lastSeq, _, err := s.liveChatGroupMember(ctx, userID, deviceID, groupID, true)
 	if err != nil {
 		return ChatAgentAdd{}, err
 	}
@@ -168,6 +175,22 @@ func (s *DualTokenStore) AddChatAgent(ctx context.Context, workspaceID, userID, 
 	}
 	if in {
 		return ChatAgentAdd{}, ErrChatAgentInChat
+	}
+	// B68.102: an agent added (again) starts pending; an admin who owns it approves it in this same step.
+	if _, err := tx.Exec(ctx, `DELETE FROM chat_group_agent_askers WHERE group_id = $1 AND agent_id = $2`, groupID, agentID); err != nil {
+		return ChatAgentAdd{}, fmt.Errorf("economy: chat agents: %w", err)
+	}
+	out.Agent.WhoMayAsk = ChatAgentAskPending
+	if whoMayAsk != "" && whoMayAsk != ChatAgentAskPending {
+		if mine, err := chatGroupRole(ctx, tx, groupID, userID); err != nil {
+			return ChatAgentAdd{}, err
+		} else if mine != chatRoleAdmin {
+			return ChatAgentAdd{}, ErrChatNotAdmin
+		}
+		if err := setChatGroupAgentAsk(ctx, tx, groupID, workspaceID, agentID, whoMayAsk, userID, lastSeq); err != nil {
+			return ChatAgentAdd{}, err
+		}
+		out.Agent.WhoMayAsk = whoMayAsk
 	}
 
 	want, err := chatAgentCredential(out.Agent)

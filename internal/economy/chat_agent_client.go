@@ -40,6 +40,8 @@ import (
 //     (chatAgentAddressed), or, in a chat of only its owner and itself, when its owner wrote; people chatting with each
 //     other ask nothing and are charged nothing. Decided here, never by the model. The addressing lines are marked as
 //     what it was asked; the rest are there for the details. After its first line it says so, once (ChatAgentNameLine).
+//   - B68.102: a line by anyone but its owner asks it only once an admin of the chat let everyone there ask it
+//     (chat_agent_askers.go); until then the asker is told, in one plain line, that only its owner can ask it here.
 //   - Its group, its cursor and the chat's latest lines are kept sealed per agent and per chat, as its keys are
 //     (LENS_PROVIDER_SECRET_KEK, bound to the workspace, the device and the chat), and saved before anything is sent.
 //   - Removed from a chat, it reads nothing of it again, and what it kept of it is deleted.
@@ -75,12 +77,16 @@ type chatAgentLine struct {
 	Seq int64 `json:"seq,omitempty"`
 	// Asked marks a line of this pass that addresses the agent; it is never kept, so a line is asked of one turn only.
 	Asked bool `json:"-"`
+	// asker is who wrote a line of this pass, as a chat's person (B68.102); never kept.
+	asker string
 }
 
 // chatAgentState is what the agent keeps of one chat, sealed: its MLS group and the chat's latest lines.
 type chatAgentState struct {
 	MLS    []byte          `json:"mls"`
 	Recent []chatAgentLine `json:"recent"`
+	// Told is when each person it refused to be asked by was last told so, per setting (B68.102), kept an hour.
+	Told map[string]time.Time `json:"told,omitempty"`
 }
 
 // ChatAgentRun is what one pass of the agent service over a chat did.
@@ -207,7 +213,7 @@ func (s *DualTokenStore) runChatAgent(ctx context.Context, ask PromptAsker, rout
 		for _, m := range page.Messages {
 			seqs = append(seqs, m.Seq)
 		}
-		names, err := s.chatAgentSenders(ctx, groupID, seqs)
+		names, persons, err := s.chatAgentSenders(ctx, groupID, seqs)
 		if err != nil {
 			return err
 		}
@@ -236,14 +242,18 @@ func (s *DualTokenStore) runChatAgent(ctx context.Context, ask PromptAsker, rout
 			}
 			if p.Kind == mls.KindApplication {
 				run.Read++
-				fresh = append(fresh, chatAgentLine{Who: names[m.Seq], FromOwner: m.FromOwner, Text: chatAgentText(p.Data), At: m.SentAt, Seq: m.Seq})
+				fresh = append(fresh, chatAgentLine{Who: names[m.Seq], FromOwner: m.FromOwner, Text: chatAgentText(p.Data), At: m.SentAt, Seq: m.Seq, asker: persons[m.Seq]})
 			}
 		}
 		if !page.More || len(page.Messages) == 0 {
 			break
 		}
 	}
-	asked, err := s.chatAgentAsked(ctx, agentID, name, device, groupID, fresh)
+	if _, err := s.chatAgentAsked(ctx, agentID, name, device, groupID, fresh); err != nil {
+		return err
+	}
+	// B68.102: a line by anyone but its owner asks it only once an admin let everyone here ask it.
+	refused, asked, err := s.chatAgentAskGate(ctx, agentID, name, groupID, fresh, &st)
 	if err != nil {
 		return err
 	}
@@ -259,6 +269,14 @@ func (s *DualTokenStore) runChatAgent(ctx context.Context, ask PromptAsker, rout
 			outgoing = append(outgoing, msg)
 			st.Recent = append(st.Recent, chatAgentLine{Who: name, Own: true, Text: line, At: time.Now().UTC()})
 		}
+	}
+	for _, line := range refused {
+		msg, err := group.CreateApplicationMessage([]byte(line))
+		if err != nil {
+			return fmt.Errorf("economy: chat agents: %w", err)
+		}
+		outgoing = append(outgoing, msg)
+		st.Recent = append(st.Recent, chatAgentLine{Who: name, Own: true, Text: line, At: time.Now().UTC()})
 	}
 	if asked && !run.Removed {
 		// B68.88: the turn is its owner's when its owner is among those who asked it; decided here, never by the model.
@@ -433,34 +451,34 @@ func chatAgentRecent(lines []chatAgentLine) []chatAgentLine {
 }
 
 // chatAgentSenders names who sent each of groupID's messages seqs: a person by the name they show in chat, an agent by
-// its name and its label.
-func (s *DualTokenStore) chatAgentSenders(ctx context.Context, groupID []byte, seqs []int64) (map[int64]string, error) {
-	out := map[int64]string{}
+// its name and its label; and answers each one's chat person (B68.102).
+func (s *DualTokenStore) chatAgentSenders(ctx context.Context, groupID []byte, seqs []int64) (map[int64]string, map[int64]string, error) {
+	out, persons := map[int64]string{}, map[int64]string{}
 	if len(seqs) == 0 {
-		return out, nil
+		return out, persons, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT m.seq, COALESCE(aa.name || ' (' || $3 || ')', p.name, '') FROM chat_messages m
+	rows, err := s.pool.Query(ctx, `SELECT m.seq, COALESCE(aa.name || ' (' || $3 || ')', p.name, ''), d.user_id FROM chat_messages m
 		JOIN chat_devices d ON d.id = m.sender_device
 		LEFT JOIN chat_profiles p ON p.user_id = d.user_id
 		LEFT JOIN chat_agent_devices ad ON ad.device_id = d.id
 		LEFT JOIN agent_accounts aa ON aa.id = ad.agent_id
 		WHERE m.group_id = $1 AND m.seq = ANY($2)`, groupID, seqs, ChatAgentLabel)
 	if err != nil {
-		return nil, fmt.Errorf("economy: chat agents: %w", err)
+		return nil, nil, fmt.Errorf("economy: chat agents: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var seq int64
-		var who string
-		if err := rows.Scan(&seq, &who); err != nil {
-			return nil, err
+		var who, person string
+		if err := rows.Scan(&seq, &who, &person); err != nil {
+			return nil, nil, err
 		}
 		if who == "" {
 			who = "Someone"
 		}
-		out[seq] = who
+		out[seq], persons[seq] = who, person
 	}
-	return out, rows.Err()
+	return out, persons, rows.Err()
 }
 
 // chatAgentTurnPrompt is what the model reads for a reply turn in a chat: who it is, the chat's latest lines, oldest

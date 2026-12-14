@@ -71,7 +71,7 @@ func TestB6887_AnAgentInAGroupAnswersOnlyWhenSomeoneWritesItsName(t *testing.T) 
 		if code, out := c.call(c.ada, http.MethodPost, "/v1/chat/groups", `{"device_id":"`+adaDev.id+`","group_id":"`+b6821b64(c.group)+`"}`); code != http.StatusCreated {
 			t.Fatalf("Ada makes the chat = %d %v", code, out)
 		}
-		code, body := c.raw(c.ada, http.MethodPost, "/v1/chat/groups/"+b6821b64(c.group)+"/agents", `{"device_id":"`+adaDev.id+`","agent_id":"`+nova.ID+`"}`)
+		code, body := c.raw(c.ada, http.MethodPost, "/v1/chat/groups/"+b6821b64(c.group)+"/agents", `{"device_id":"`+adaDev.id+`","agent_id":"`+nova.ID+`","who_may_ask":"everyone"}`)
 		if code != http.StatusCreated {
 			t.Fatalf("Ada makes Nova ready to add = %d %s", code, body)
 		}

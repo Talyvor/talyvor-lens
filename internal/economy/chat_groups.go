@@ -66,7 +66,8 @@ type ChatGroup struct {
 	People  []ChatGroupPerson `json:"people"`
 }
 
-// ChatGroupEvent is one membership event: kind added, removed, left, made_admin or made_member.
+// ChatGroupEvent is one membership event: kind added, removed, left, made_admin or made_member; or B68.102's
+// agent_ask_everyone, agent_ask_owner or agent_ask_pending, an admin (By) setting who may ask an agent.
 type ChatGroupEvent struct {
 	ID      int64           `json:"id"`
 	Seq     int64           `json:"seq"` // the message it came with
@@ -356,10 +357,12 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 		p := b64url.EncodeToString(picture)
 		g.Picture = &p
 	}
-	rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.handle, r.role, r.user_id = $2, r.joined_at, `+chatGroupAgentColumns+` FROM chat_group_roles r
+	rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.handle, r.role, r.user_id = $2, r.joined_at, `+chatGroupAgentColumns+`,
+		COALESCE(ask.who_may_ask, $3) FROM chat_group_roles r
 		LEFT JOIN chat_profiles p ON p.user_id = r.user_id
 		`+chatGroupAgentJoinRoles+`
-		WHERE r.group_id = $1 ORDER BY r.joined_at, r.user_id`, groupID, userID)
+		LEFT JOIN chat_group_agent_askers ask ON ask.group_id = r.group_id AND ask.agent_id = ag.id
+		WHERE r.group_id = $1 ORDER BY r.joined_at, r.user_id`, groupID, userID, ChatAgentAskPending)
 	if err != nil {
 		return ChatGroup{}, fmt.Errorf("economy: chat groups: %w", err)
 	}
@@ -367,10 +370,13 @@ func (s *DualTokenStore) ReadChatGroup(ctx context.Context, userID, deviceID str
 	for rows.Next() {
 		var p ChatGroupPerson
 		var a chatGroupAgentRow
-		if err := rows.Scan(&p.Person, &p.Name, &p.Handle, &p.Role, &p.You, &p.Since, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
+		var whoMayAsk string
+		if err := rows.Scan(&p.Person, &p.Name, &p.Handle, &p.Role, &p.You, &p.Since, &a.id, &a.name, &a.owner, &a.ownerName, &whoMayAsk); err != nil {
 			return ChatGroup{}, err
 		}
-		p.Agent = a.agent()
+		if p.Agent = a.agent(); p.Agent != nil {
+			p.Agent.WhoMayAsk = whoMayAsk // B68.102
+		}
 		g.People = append(g.People, p)
 	}
 	return g, rows.Err()
