@@ -30,6 +30,7 @@ import (
 // with a passkey — a confirmation with no assertion, or one signed over another payee's challenge, changes nothing.
 // A sanctioned name is refused and nothing is saved.
 func TestMoneyPayeeRoutes_ANoMatchIsPaidOnlyOnceConfirmedWithAPasskey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b3016-payees", "app.talyvor.com", "https://app.talyvor.com"

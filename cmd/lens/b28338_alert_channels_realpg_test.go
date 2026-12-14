@@ -23,6 +23,7 @@ import (
 // queue is read — and each is sent: a push to the owner's phone, a webhook POST signed with the channel's secret, and a
 // Slack message.
 func TestB28338_ATriggeredAlertQueuesOneDeliveryPerChannel(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28338"

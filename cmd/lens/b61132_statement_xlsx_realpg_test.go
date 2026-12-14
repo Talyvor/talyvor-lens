@@ -22,6 +22,7 @@ import (
 // B61.132 — a month on a company's GBP account, asked for as format=xlsx, is an Excel workbook named for the month
 // whose Money in, Money out and Closing balance are the JSON statement's to the cent, with one row per line.
 func TestMoneyAccountRoutes_TheExcelStatementIsTheJSONStatement(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b61132-statement-xlsx"

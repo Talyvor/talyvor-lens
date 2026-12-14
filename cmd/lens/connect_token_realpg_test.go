@@ -18,6 +18,7 @@ import (
 // mints: inside the agent's rules the payment executes once, above its approval amount it waits for the owner, and
 // every route that approves, changes rules, issues keys or cards refuses the token.
 func TestConnectToken_PaysInsideTheAgentsRulesAndNothingElse(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, mintKey, plainMintKey = "ws-connect", "test-connect-mint-key-long-enough", "test-mint-key-long-enough-for-docs"

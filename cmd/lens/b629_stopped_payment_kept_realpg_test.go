@@ -20,6 +20,7 @@ import (
 // read of one approval at all. The payment approved then goes out, and its proof is read by the approval's id, which
 // on main is 404. Another workspace's owner gets 404 from both reads.
 func TestB629_AStoppedPaymentIsKeptAndAProofIsReadByItsApproval(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b629-stopped")
 	ctx := context.Background()
 	go func() {

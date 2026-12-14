@@ -4,59 +4,24 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/ratelimit"
-	"github.com/talyvor/lens/migrations"
 )
 
 // B39.9 — an operator raises one workspace to 5,000 a minute through the admin route; its 1,001st request in the
 // minute is served while another workspace's is refused 429.
 func TestRateLimits_ARaisedWorkspaceIsServedPastTheDefault(t *testing.T) {
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG rate limits test")
-	}
-	const schema = "cmd_rate_limits_realpg"
+	t.Parallel()
+	pool := agentRoutesDB(t)
 	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema, `SET search_path = ` + schema + `,public`} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 
 	mr := miniredis.RunT(t)
 	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})

@@ -30,6 +30,7 @@ import (
 // each under its own key. Changing an amount or a payee after the statement was signed invalidates the approval; a
 // bill in a live request cannot be put in another; and a paid bill is never paid again.
 func TestMoneyBillsPay_ThreeDueBillsOneApprovalEachPaidOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41102-pay-due", "app.talyvor.com", "https://app.talyvor.com"

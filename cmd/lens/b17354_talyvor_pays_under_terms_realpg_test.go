@@ -17,6 +17,7 @@ import (
 // sellers from Talyvor's own workspace: the terms are what a customer accepts, and Talyvor accepts none of its own. A
 // seller with verified details is paid its sale under market:<week>; one whose details are pending is held, never sent.
 func TestB17354_TalyvorPaysSellersOnceTheTermsArePublished(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, pending = "ws-b17354-seller", "ws-b17354-pending"

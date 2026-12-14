@@ -25,6 +25,7 @@ import (
 // paid out of it to the business's saved payee through the partner: a completed one leaves the hold account at zero,
 // with the partner's reference on the entry; one that fails (an amount ending 13) goes back to the agent's account.
 func TestMandateRoutes_APayeePullsWithinTheMandateAndNotAfterIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payeeWS = "ws-b3019-payer", "ws-b3019-payee"

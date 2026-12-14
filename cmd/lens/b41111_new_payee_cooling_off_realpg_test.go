@@ -29,6 +29,7 @@ import (
 // have passed (the minute's run then pays it) or the owner confirms with a passkey that they called the payee (which
 // pays it at once). A payment of £1,000 or less is not held.
 func TestNewPayeeCoolingOff_HeldUntil24HoursOrAPasskeyCall(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41111-cooling-off", "app.talyvor.com", "https://app.talyvor.com"

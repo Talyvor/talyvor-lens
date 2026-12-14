@@ -24,6 +24,7 @@ import (
 // consumer data in it. The object's signature covers it, so one changed after signing is refused. Read and sent as
 // raw JSON, the way a merchant sees it.
 func TestB712_TheConsumerObjectCarriesContextualDataEmptyAndSigned(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b712"

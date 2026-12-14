@@ -22,6 +22,7 @@ import (
 // refundable, A's is not. B gives it back: the refund is one entry of two postings — −30 on B's agent, +30 on
 // A's — both balances move by it, and B's list then names the refund and offers no second one.
 func TestB28299_GiveBackAReceivedTransferFromTheScreen(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

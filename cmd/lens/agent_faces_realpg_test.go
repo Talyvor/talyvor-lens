@@ -19,6 +19,7 @@ import (
 // or the one Lens picks; GET /agents, the forecast and safe to spend carry it; the owner changes it with PATCH; a
 // value off the list is refused with a sentence; and a credential that is not the owner's changes nothing.
 func TestAgentRoutes_EachAgentCarriesAColourAndAFace(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-faces"

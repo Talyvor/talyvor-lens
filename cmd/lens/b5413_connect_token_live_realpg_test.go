@@ -19,6 +19,7 @@ import (
 // B54.13 — a Connect token stops paying the moment the person disconnects the assistant or the agent changes owner,
 // pays only with an Idempotency-Key, and leaves at most economy.ConnectApprovalsWaiting approvals waiting.
 func TestConnectToken_StopsWhenTheConnectionOrOwnerChanges(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, mintKey, plainMintKey = "ws-connect-live", "test-connect-mint-key-long-enough", "test-mint-key-long-enough-for-docs"

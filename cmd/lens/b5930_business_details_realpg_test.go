@@ -50,6 +50,7 @@ const b5930Details = `{"company_name":" Acme Robotics Ltd ","registration_number
 // workspace's owner can neither read nor change them; a Personal workspace has no such record and cannot make one;
 // the change is in the audit trail without the people's names.
 func TestB5930_OnlyTheOwnerReadsAndChangesBusinessDetails(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	stamp := time.Now().Format("150405.000000")
@@ -148,6 +149,7 @@ func TestB5930_OnlyTheOwnerReadsAndChangesBusinessDetails(t *testing.T) {
 // The company check (L3) takes what it is not given from the saved details: the company's name, number and country,
 // its directors, and its people with control.
 func TestB5930_TheCompanyCheckTakesTheBusinessDetails(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	ws := "ws-b5930-kyc-" + time.Now().Format("150405.000000")

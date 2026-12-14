@@ -48,6 +48,7 @@ func (f *fakeCardIssuer) CancelCard(_ context.Context, _, cardID string) error {
 // authorisation is a ledger row: through the real routes and Stripe's signed real-time request, on the
 // migrated schema, priced at the ECB reference rate of the day.
 func TestAgentCards_ApprovedWithinRulesDeclinedOutsideEveryAuthorisationALedgerRow(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-cards"
@@ -216,6 +217,7 @@ func TestAgentCards_ApprovedWithinRulesDeclinedOutsideEveryAuthorisationALedgerR
 // B17.111 — a frozen card declines a purchase and nothing leaves the agent; unfrozen, the next purchase is approved
 // and is one ledger row of what it cost.
 func TestAgentCards_FrozenDeclinesUnfrozenApprovesOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-cards-freeze"

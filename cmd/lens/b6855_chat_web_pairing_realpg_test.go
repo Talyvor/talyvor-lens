@@ -61,6 +61,7 @@ func (c *b6855Chat) live(user string) []string {
 // B68.55 — the web asks for a pairing, the phone reads it and approves it with its device's signature over the pairing
 // and the web's key: the web is linked as a device of kind web, listed on the phone, once. The same pairing again is 410.
 func TestB6855_AScanAndTheSignedApprovalLinkTheWebOnce(t *testing.T) {
+	t.Parallel()
 	c := newB6855Chat(t, "ws-b6855-link")
 	phone, web := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	c.firstDevice(b6822Ada, phone)
@@ -98,6 +99,7 @@ func TestB6855_AScanAndTheSignedApprovalLinkTheWebOnce(t *testing.T) {
 
 // B68.55 — a pairing whose 2 minutes are over links never.
 func TestB6855_AnExpiredPairingIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newB6855Chat(t, "ws-b6855-expired")
 	phone, web := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	c.firstDevice(b6822Ada, phone)
@@ -119,6 +121,7 @@ func TestB6855_AnExpiredPairingIsRefused(t *testing.T) {
 // B68.55 — the web never links without the person's own phone signing over that pairing and the web's key: unsigned, a
 // signature over another key, another person's phone, and a linked computer are each refused.
 func TestB6855_TheWebNeverLinksWithoutThePhonesSignature(t *testing.T) {
+	t.Parallel()
 	c := newB6855Chat(t, "ws-b6855-signed")
 	const bob = "user-bob"
 	phone, web, other := newB6821Device(b6822Ada), newB6821Device(b6822Ada), newB6821Device(b6822Ada)
@@ -161,6 +164,7 @@ func TestB6855_TheWebNeverLinksWithoutThePhonesSignature(t *testing.T) {
 
 // B68.55 — removing the web on the phone takes it out at once; a linked computer never restores the key backup.
 func TestB6855_RemovingTheWebOnThePhoneTakesItOutAndItNeverRestoresTheBackup(t *testing.T) {
+	t.Parallel()
 	c := newB6855Chat(t, "ws-b6855-remove")
 	phone, web := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	c.firstDevice(b6822Ada, phone)
@@ -188,6 +192,7 @@ func TestB6855_RemovingTheWebOnThePhoneTakesItOutAndItNeverRestoresTheBackup(t *
 // B68.55 — the web is never the person's only device: no pairing without a phone, and removing the last phone removes
 // the linked computer with it.
 func TestB6855_TheWebCantBeTheOnlyDevice(t *testing.T) {
+	t.Parallel()
 	c := newB6855Chat(t, "ws-b6855-only")
 	phone, web := newB6821Device(b6822Ada), newB6821Device(b6822Ada)
 	code, out := c.call(b6822Ada, http.MethodPost, "/v1/chat/web-pairings",

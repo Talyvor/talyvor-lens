@@ -20,6 +20,7 @@ import (
 // B30.30 — an agent card set to draw on the agent's USD account: a $25.00 authorisation holds $25.00 on the account,
 // and its capture at $24.00 pays the merchant $24.00 and releases $1.00 back to it, on the money ledger; no credits move.
 func TestB3030_ACardOnTheUSDAccountHolds25AndCaptureAt24Releases1(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3030"

@@ -20,6 +20,7 @@ import (
 // for the live money it would use and the capability's class, not asked for a passkey first: a key added for it would
 // sign a payment that still could not be made. Nothing is posted and no payment row is written.
 func TestLivePayment_UnclearedIsRefusedBeforeTheKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b17500-uncleared-live"
 	confirmedAccounts(t, pool, ws) // B61.52

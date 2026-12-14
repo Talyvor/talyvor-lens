@@ -25,6 +25,7 @@ import (
 // Marketplace area, and work as before once the operator switches it on. A room payout is Rooms' since B68.69 signed it
 // (b6869_room_payout_signed_realpg_test.go).
 func TestB6868_RoomsReachTheMarketplaceOnlyWithIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author, runner = "ws-b6868-owner", "ws-b6868-author", "ws-b6868-runner"

@@ -29,6 +29,7 @@ import (
 // who Talyvor takes the asker to be (agent_trust), and is never paid without the owner. Verified, signed but not
 // checked, and unsigned each land with their level; a signature that does not hold is refused and stores nothing.
 func TestOutsideAgentPaymentRequests_LandInApprovalsWithTrustOnRealPostgres(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4529"

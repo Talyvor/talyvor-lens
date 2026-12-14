@@ -24,6 +24,7 @@ func b28246Router(store *budgets.Store) chi.Router {
 // B28.246 — a budget id that is not a UUID is the caller's mistake: 400, before
 // the database ever sees it (it used to come back as a Postgres cast error, 500).
 func TestB28246_BudgetIDThatIsNotAUUIDAnswers400(t *testing.T) {
+	t.Parallel()
 	r := b28246Router(budgets.NewStore(b2613DB(t)))
 	for _, method := range []string{http.MethodGet, http.MethodPatch, http.MethodDelete} {
 		rec := httptest.NewRecorder()
@@ -37,6 +38,7 @@ func TestB28246_BudgetIDThatIsNotAUUIDAnswers400(t *testing.T) {
 // B28.246 — deleting a budget that does not exist (or is another workspace's)
 // answers 404, not 200, and leaves the other workspace's budget in place.
 func TestB28246_DeletingAMissingBudgetAnswers404(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := budgets.NewStore(b2613DB(t))
 	theirs, err := store.Create(ctx, budgets.Budget{WorkspaceID: "ws-b28246-other", Scope: budgets.ScopeWorkspace, LimitUSD: 5})

@@ -51,6 +51,7 @@ func invoicePDF(lines ...string) []byte {
 // the saved payee whose bank details it prints; a supplier with no saved payee is flagged new_payee. The same invoice
 // uploaded twice, or photographed after it was uploaded, is still one bill.
 func TestMoneyBillRoutes_AnUploadedInvoiceBecomesOneBillLinkedToItsPayee(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b41101-bills"

@@ -26,6 +26,7 @@ import (
 // Use clientIPMiddleware / clientIP instead; see client_ip.go for the
 // topology argument.
 func TestNoRealIPAnywhere(t *testing.T) {
+	t.Parallel()
 	const root = "../.."
 
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

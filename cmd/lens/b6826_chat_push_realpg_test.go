@@ -58,6 +58,7 @@ var (
 // sender, no chat, no words. A device that fetched is pushed again for the next message; Ada's own device, a device
 // that muted the chat and one that turned chat pushes off get none, and a Commit pushes nobody.
 func TestB6826_OnePushPerBurstNoContentNoneWhenMutedOrTurnedOff(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6826-push")
 	pusher := &b6826Pusher{}
 	c.store.SetNativePush(pusher)

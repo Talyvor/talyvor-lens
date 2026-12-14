@@ -34,6 +34,7 @@ import (
 // share is claimed the next claim is refused, and the claims never add up to more than the total. Anyone not in the
 // chat is not told the drop exists.
 func TestB6842_GiftDropsInAGroup(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const sender = "ws-b6842-ada"

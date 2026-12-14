@@ -40,6 +40,7 @@ func (*b4842Ramp) Name() string { return "b4842-ramp" }
 // confirmed unsigned, as before; and the ramp's delivery of it is the deposit whose transaction the ramp reported, not
 // another deposit of the same amount.
 func TestB4842_WalletCashOutAndConvertAreSignedAndADeliveryIsMatchedByItsTransaction(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b4842", "whsec_b4842"

@@ -29,6 +29,7 @@ var restrictedName = regexp.MustCompile(`(?i)agent[\s_-]*banks?\b|banking`)
 var sdkBank = regexp.MustCompile(`(?i)bank`)
 
 func TestNoBankNameReachesAUser(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"Agent Bank", "the agent bank", "AgentBank", "agent_bank", "banking"} {
 		if !restrictedName.MatchString(s) {
 			t.Fatalf("restrictedName misses %q — the guard is blind", s)

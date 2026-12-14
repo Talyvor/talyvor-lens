@@ -29,6 +29,7 @@ import (
 // Change and cancel can be neither granted nor used until they open (search and, since B69.6, book can); a service with no door yet connects to nothing and keeps one
 // "Tell me when" row per workspace. An agent's suggestion is a card in its thread drawn from Lens's list.
 func TestB691_ServicesAnAgentCanHold(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB = "ws-b691-a", "ws-b691-b"

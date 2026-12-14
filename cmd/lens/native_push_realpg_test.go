@@ -30,6 +30,7 @@ import (
 // payment is pushed once to each, naming the payee and the amount; once the iPhone's key is revoked it gets none; and
 // a request prepared for approval is pushed with the payee and the total, and never the payee's account number.
 func TestNativePush_ApprovalsReachEachPhoneUntilRevoked(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4015-native-push"

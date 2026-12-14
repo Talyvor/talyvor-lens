@@ -7,23 +7,19 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/operatoraudit"
 	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/phonesignin"
 	"github.com/talyvor/lens/internal/stepup"
 	"github.com/talyvor/lens/internal/workspace"
-	"github.com/talyvor/lens/migrations"
 )
 
 // B61.30 — the operator's number move, mounted as main.go mounts it, on a migrated schema: refused without step-up,
@@ -32,41 +28,7 @@ import (
 
 func b6130DB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG number move test")
-	}
-	const schema = "cmd_b6130_realpg"
-	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.RuntimeParams["search_path"] = schema + ",public"
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return agentRoutesDB(t)
 }
 
 // b6130FailingKYC is a provider that fails every check.

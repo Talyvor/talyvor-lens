@@ -15,6 +15,7 @@ import (
 // second run changes nothing), and a payment from that wallet to a vendor no rule lets through goes to approval with
 // nothing paid.
 func TestN1CO_WalletOnceAndNewVendorGoesToApproval(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

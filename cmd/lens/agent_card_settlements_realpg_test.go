@@ -25,6 +25,7 @@ import (
 // reversal credits the agent back exactly, a capture above or below the authorisation adjusts it by the
 // difference, and a refund credits it — each a ledger row, on the migrated schema.
 func TestAgentCardSettlements_ReversalCaptureAndRefundSettleTheAgentsBalance(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-card-settle"

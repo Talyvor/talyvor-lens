@@ -31,6 +31,7 @@ import (
 // both agents and the open mandate it ran under; the owner's is an AP2 v0.2 closed Payment Mandate. Both verify with
 // the published key.
 func TestAgentApprovers_ApproveWithinTheirLimitsAndAboveThemTheOwnerSignsAMandate(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4528-approvers"

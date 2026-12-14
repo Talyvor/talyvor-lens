@@ -49,6 +49,7 @@ func b30155Lists(t *testing.T, pool *pgxpool.Pool) *screening.Store {
 // is still refused, and one close to a longer listed name as well held; the same names screened as a payee or a payment's payee are held, and as an account holder flagged
 // for review, as before.
 func TestB30155_ShortMerchantNamesOnACardBatchAreIssuedOnAnOpenCase(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b30155"

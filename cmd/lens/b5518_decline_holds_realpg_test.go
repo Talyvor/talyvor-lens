@@ -34,6 +34,7 @@ func (p *b5518Pusher) PublicKey() string  { return "" }
 // B55.18 — once the owner declines, the agent's identical request is refused naming the owner's reason, with no fresh
 // approval and no push, on the agent's pay route (403) and on its MCP agent_request_approval tool alike.
 func TestB5518_ADeclinedRequestIsNotAskedAgain(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5518"
@@ -141,6 +142,7 @@ func TestB5518_ADeclinedRequestIsNotAskedAgain(t *testing.T) {
 // B55.18 — a decline keeps its reason (up to 200 characters, from the single or the batch route) and holds for the
 // approval life only; a different request asks at once, and a retry racing the owner's decline sees the decline.
 func TestB5518_ADeclineSaysWhyAndHoldsForTheApprovalLife(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5518-life"

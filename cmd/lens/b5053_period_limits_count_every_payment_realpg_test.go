@@ -24,6 +24,7 @@ import (
 // currency and its card spends. Each kind is paid twice under a daily limit the two together pass, each payment within
 // the limit alone; the second is refused by the daily limit and the ledger holds one.
 func TestB5053_DailyLimitCountsEveryKindOfPayment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	refusedByDay := func(t *testing.T, err error) {
 		t.Helper()

@@ -24,6 +24,7 @@ import (
 // more. Bob, removed from the room, reads and sends nothing, and Ada's device is told to remove him; made an editor,
 // Carol is an admin of the group, whose roles and links follow the room (409); muted, she sends nothing.
 func TestB6840_ARoomsMessagesMoveOntoItsEncryptedGroupAndItsPeopleFollowTheRoom(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6840-room")
 	ctx := context.Background()
 	mountChatGroupRoutes(c.r, c.store)

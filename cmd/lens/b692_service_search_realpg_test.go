@@ -19,6 +19,7 @@ import (
 // searches the Sandbox test service and gets its sample options as data; an agent's key searches only a service it was
 // given the search ability at (403 before, 200 after); a service whose door's key is not set answers "Not yet".
 func TestB692_SearchThroughOpenDoors(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b692"

@@ -25,6 +25,7 @@ import (
 // approval the owner confirms and in the transfer; a failed payout reverses the move and the conversion and leaves the
 // agent exactly as it was; and pounds into a UK account at a direct quote are paid straight, in one leg.
 func TestB5917_InstantTransferToAnOutsideBankAccount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const sender = "ws-b5917-sender"

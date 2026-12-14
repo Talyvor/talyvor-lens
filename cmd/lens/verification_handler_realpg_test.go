@@ -19,6 +19,7 @@ import (
 // phone are confirmed is 409; the email and phone check makes the workspace L1; the identity check makes it L2 —
 // on the Test provider, so live money still reads L0; the record lists both checks; an agent's key is 403.
 func TestVerificationRoutes_TheOwnerReachesL2OnTheTestProvider(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	kyc := &partners.TestKYCProvider{}
@@ -69,6 +70,7 @@ func TestVerificationRoutes_TheOwnerReachesL2OnTheTestProvider(t *testing.T) {
 // Companies House register and makes the workspace L3, a pass that counts live. Both providers
 // are local mocks of their published APIs.
 func TestVerificationRoutes_PersonaAndCompaniesHouseCheckTheOwner(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	status := "created"
 	persona := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

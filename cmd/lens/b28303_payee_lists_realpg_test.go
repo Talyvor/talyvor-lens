@@ -20,6 +20,7 @@ import (
 // lists keep them, an empty list clears one, a payee both allowed and blocked is refused 400, and a company
 // named on a list names its agents.
 func TestB28303_NoPayPostingToABlockedPayee_OneToAnAllowedPayee(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-payees"

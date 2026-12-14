@@ -19,6 +19,7 @@ import (
 // linked to its author, and its author cannot pick the reviewers; reviewers whose scores agreed with the decision earn
 // points, and a review ring's scores count as 1.0, both ways, and earn nothing.
 func TestRooms_TwoRandomUnlinkedReviewersScoreAContributionsQuality(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author, sameKey, sameCard, sameUser = "ws-b41144-owner", "ws-b41144-author", "ws-b41144-samekey", "ws-b41144-samecard", "ws-b41144-sameuser"

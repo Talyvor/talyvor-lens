@@ -43,6 +43,7 @@ func usdcNode(t *testing.T) string {
 // live check confirmed — and is answered as one naming an unknown address is. (Matching deposits to requests is
 // TestB4810_RequestsToBePaidAreMatchedToTheirDeposits in internal/economy.)
 func TestB4810_AnAgentAsksToBePaidThroughTheRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payerWS = "ws-b4810-routes", "ws-b4810-routes-payer"

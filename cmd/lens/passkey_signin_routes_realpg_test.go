@@ -40,6 +40,7 @@ func (s *sharedApprovalChallenge) DeviceRegistrationChallenge(context.Context, s
 }
 
 func TestKeySignInRoutes(t *testing.T) {
+	t.Parallel()
 	const (
 		secret = "provision-secret"
 		rpID   = "app.talyvor.test"

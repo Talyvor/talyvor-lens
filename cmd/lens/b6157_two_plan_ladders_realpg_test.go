@@ -27,6 +27,7 @@ import (
 // charged; a paid plan is refused while the Stripe key is live; a move down is refused while the account has more
 // agents or people than the plan allows, saying how many; and each plan is quoted its own exchange fee.
 func TestB6157_TwoLaddersByTheAccountsType(t *testing.T) {
+	t.Parallel()
 	pool := syntheticDB(t)
 	ctx := context.Background()
 	wsm := workspace.New(pool)
@@ -149,6 +150,7 @@ func TestB6157_TwoLaddersByTheAccountsType(t *testing.T) {
 // a business on a contract keeps Custom while it lasts and returns to its own plan after. A paying subscription's plan
 // is never stored: when the subscription ends the account falls to its first step, keeping no paid plan unpaid.
 func TestB6157_TheMigrationMovesEveryOldPlan(t *testing.T) {
+	t.Parallel()
 	pool := syntheticDB(t)
 	ctx := context.Background()
 	sql, err := os.ReadFile("../../migrations/0398_two_plan_ladders.sql")

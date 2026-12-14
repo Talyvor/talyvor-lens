@@ -27,6 +27,7 @@ import (
 // through POST /v1/provision/roles, and Lens enforces the role on wallet actions: B28.70's DONE line, "a Viewer's
 // attempt to fund writes no posting", asserted on agent_postings, through the real auth middleware.
 func TestWorkspaceRoles_AViewersFundWritesNoPostingAndFinancesDoes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-roles", "b28342-provision-secret"
@@ -205,6 +206,7 @@ func TestWorkspaceRoles_WhatEachRoleMayDo(t *testing.T) {
 // exercised: Authenticate's (auth.RoleAllows) and the handler's (storedanswers.OwnerOrAdmin refuses every role
 // session; a handler admits one only where it names the role). Finance and Approver still do what their lists name.
 func TestWorkspaceRoles_NoRoleReachesTheOwnersExportVerificationOrRequests(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-roles-owner", "b28342-provision-secret"

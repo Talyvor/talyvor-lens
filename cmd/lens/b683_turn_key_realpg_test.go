@@ -12,6 +12,7 @@ import (
 // only, which is revoked when the turn ends, so the agent is left with no standing key and a key its owner revoked is
 // never put back. The agent's own key is never revoked by a turn.
 func TestB683_AReplyTurnsKeyLastsOnlyForTheTurn(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b683-key"

@@ -20,6 +20,7 @@ import (
 // a 30 LXC payment waiting for approval has 50 LXC safe to spend; the company's £30 bill due this month comes off the
 // company's pounds, and a schedule next month comes off nothing yet.
 func TestSafeToSpend_AnAgentsBalanceLessWhatIsPromisedThisMonth(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-safe"
@@ -102,6 +103,7 @@ func TestSafeToSpend_AnAgentsBalanceLessWhatIsPromisedThisMonth(t *testing.T) {
 // B50.23 — an agent's own key reads only its own safe to spend: never another agent's, nor the company's figures and
 // bills. The owner still reads everything.
 func TestSafeToSpend_AnAgentsKeySeesOnlyItsOwnEntry(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-safe-own"

@@ -24,6 +24,7 @@ import (
 // the £180.00 left — not the agent's whole £230.00 — from the agent's account to the company's, and its postings sum to
 // zero. Before the hour nothing moves, and running it again, or the owner ending it after, moves nothing more.
 func TestMoneyTaskBudgets_AtExpiryOneBalancedReturnOfTheUnspentAmount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28310-task-budgets"
@@ -184,6 +185,7 @@ func taskBudgetCaller(t *testing.T, store *economy.DualTokenStore) func(who *aut
 // B28.310 review (1): an idempotency key already used for one budget, sent with another agent, task, currency, amount,
 // end or funding, is refused with 409 and pays nothing; it is never answered with the budget the key first set.
 func TestMoneyTaskBudgets_ReusedKeyWithAnotherBudgetIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28310-key-reused"
@@ -232,6 +234,7 @@ func TestMoneyTaskBudgets_ReusedKeyWithAnotherBudgetIsRefused(t *testing.T) {
 // B28.310 review (2): a second workspace's owner never reaches the first's budgets: 404 reading or ending one, an empty
 // list, and 409 setting a budget for the first workspace's agent, with nothing paid.
 func TestMoneyTaskBudgets_AnotherWorkspaceIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, ws2 = "ws-b28310-first", "ws-b28310-second"
@@ -274,6 +277,7 @@ func TestMoneyTaskBudgets_AnotherWorkspaceIsRefused(t *testing.T) {
 
 // B28.310 review (3): an agent's own key is not its owner: 403 on every task-budget route.
 func TestMoneyTaskBudgets_AnAgentsOwnKeyIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b28310-agent-key"
 	store := taskBudgetStore(pool)

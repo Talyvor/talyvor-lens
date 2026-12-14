@@ -14,6 +14,7 @@ import (
 // Someone who may pay out pays payee B £1.00 under the key a waiting request's item is paid under; the owner then
 // approves the request. The £1.00 is refused, and the approved £50.00 is paid to payee A.
 func TestB5048_ACallerCannotTakeAnApprovedRequestsKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const rpID, origin = "app.talyvor.com", "https://app.talyvor.com"
@@ -66,6 +67,7 @@ func TestB5048_ACallerCannotTakeAnApprovedRequestsKey(t *testing.T) {
 // A caller's key that starts like one of Lens's own — a standing order's tick, a payout batch's row, a mandate's pull,
 // a request's item and the rest — is refused before anything is held, and no payment is made under it.
 func TestB5048_ACallerCannotTakeLensKeys(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b5048-keys")

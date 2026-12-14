@@ -22,6 +22,7 @@ import (
 // key, and a run message naming it; a run past the room wallet's monthly limit is refused naming the rule and writes no
 // row; pay self bills the member's own workspace; the room's AI answers a question with the room's messages before it.
 func TestRooms_RunsInARoom_OnTheRoomOrOnYourself(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, author, runner = "ws-b3233-owner", "ws-b3233-author", "ws-b3233-runner"

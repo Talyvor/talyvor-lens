@@ -6,17 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/workspace"
-	"github.com/talyvor/lens/migrations"
 )
 
 // register_workspace_handler_test.go — the POST /v1/workspaces cross-tenant IDOR.
@@ -34,91 +30,11 @@ const wsVictim = "ws-victim-idor"
 // and blind the victim's audit logging.
 const attackBody = `{"id":"ws-victim-idor","name":"x","spend_limit_usd":0,"cache_poolable":true,"logging_policy":"none"}`
 
-// wsRegisterSchema isolates this test's TABLES in a private schema (the real `workspaces` row shape
-// is built across 0005 + later ALTERs, so the test applies the SAME embedded migrations the server
-// runs — drift-free — rather than hand-rolling it). Isolation matters two ways: (1) migrating the
-// chain into `public` would populate public.schema_migrations, and since cmd/lens has no TestMain and
-// runs BEFORE the internal integration packages in `go test ./...`, every later private-schema
-// package would then see the chain as already-applied and skip creating its own tables; (2) this
-// test's seeded rows never perturb another package's shared-table assertions. Mirrors the DB-backed
-// peer harness (internal/*/schema_isolation_test.go).
-const wsRegisterSchema = "lens_it_wsregister"
-
-// wsRegisterSetupLock is the advisory-lock key the peer harness uses to serialize cross-package
-// setup (CREATE EXTENSION + schema DDL) so concurrent package binaries can't race on the shared
-// pgvector extension / catalog. Reused here so cmd/lens serializes against those peers too.
-const wsRegisterSetupLock = 727274
-
-var wsRegisterMigrateOnce sync.Once
-
+// wsRegisterManager returns a workspace manager over the test's own clone of the migrated database
+// (agentRoutesDB), so the real `workspaces` row shape comes from the same migrations the server runs.
 func wsRegisterManager(t *testing.T) (*workspace.Manager, *pgxpool.Pool) {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG workspace-register IDOR test")
-	}
-	ctx := context.Background()
-
-	wsRegisterMigrateOnce.Do(func() {
-		// (1) Provision the shared pgvector extension into PUBLIC on a default-search_path
-		// connection, serialized under the peer harness's advisory lock. The `vector` type from
-		// 0001_init.sql is database-global and lands in the FIRST schema of search_path — so it
-		// MUST be created here (public), not inside the private schema below, or the type is
-		// stranded and invisible to the `,public` fallback in every other package. cmd/lens runs
-		// first in `go test ./...`, so this is the run's first extension provisioner.
-		admin, err := pgx.Connect(ctx, url)
-		if err != nil {
-			t.Fatalf("connect for setup: %v", err)
-		}
-		tx, err := admin.Begin(ctx)
-		if err != nil {
-			t.Fatalf("begin setup tx: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, wsRegisterSetupLock); err != nil {
-			t.Fatalf("advisory lock: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
-			t.Fatalf("create extension: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `DROP SCHEMA IF EXISTS `+wsRegisterSchema+` CASCADE`); err != nil {
-			t.Fatalf("drop private schema: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE SCHEMA `+wsRegisterSchema); err != nil {
-			t.Fatalf("create private schema: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatalf("commit setup tx: %v", err)
-		}
-		_ = admin.Close(ctx)
-
-		// (2) Apply the full real migration chain into the PRIVATE schema. 0001's extension line
-		// is now a no-op resolving to public; the tables (and this schema's own schema_migrations)
-		// land in wsRegisterSchema, leaving public.schema_migrations untouched.
-		ccfg, err := pgx.ParseConfig(url)
-		if err != nil {
-			t.Fatalf("parse migrate config: %v", err)
-		}
-		ccfg.RuntimeParams["search_path"] = wsRegisterSchema + ",public"
-		conn, err := pgx.ConnectConfig(ctx, ccfg)
-		if err != nil {
-			t.Fatalf("connect for migrate: %v", err)
-		}
-		defer conn.Close(ctx)
-		if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-			t.Fatalf("apply migrations: %v", err)
-		}
-	})
-
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse pool config: %v", err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = wsRegisterSchema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := agentRoutesDB(t)
 	return workspace.New(pool), pool
 }
 
@@ -165,6 +81,7 @@ func serveRegister(h http.Handler, body string) *httptest.ResponseRecorder {
 // TestWorkspaceRegister_Ungated_CrossTenantOverwriteLands documents the VULN: the bare handler (the
 // route's behavior before the fix) lets a non-admin overwrite another workspace's config.
 func TestWorkspaceRegister_Ungated_CrossTenantOverwriteLands(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	seedVictim(t, reg, pool)
 
@@ -185,6 +102,7 @@ func TestWorkspaceRegister_Ungated_CrossTenantOverwriteLands(t *testing.T) {
 // TestWorkspaceRegister_AdminGated_CrossTenantRefused proves the FIX: wrapped in requireAdmin, a
 // non-admin overwrite is refused 401 and the victim's config is UNCHANGED; an admin can still provision.
 func TestWorkspaceRegister_AdminGated_CrossTenantRefused(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	seedVictim(t, reg, pool)
 

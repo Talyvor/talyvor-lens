@@ -90,6 +90,7 @@ func (r *b5417Rail) via(t *testing.T) func(string) string {
 // Travel Rule provider is down for longer than TravelRuleMaxAttempts reads and the address is flagged meanwhile. The
 // payment stays held, nothing is given back, and when the rail answers it is sent once.
 func TestB5417_AnUnknownOutboundThenATravelRuleOutageKeepsThePaymentHeldAndSendsItOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5417-out"
@@ -166,6 +167,7 @@ func (f *b5417Payouts) times(key string) int {
 // as failed only after TravelRuleMaxAttempts with nothing paid out; and once the payout may have gone, a resend never
 // fails it on the Travel Rule or on screening, and is asked of the partner under the same key.
 func TestB5417_AnEarningsPayoutRetriesTheTravelRuleAndNeverFailsOnceItMayHaveGone(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, seller = "ws-b5417-earnings", "ws-b5417-seller"
@@ -277,6 +279,7 @@ func b5417StillHeld(t *testing.T, pool *pgxpool.Pool, b b487Payer, ws string, p 
 // B54.17 — the agent paused by the time its payment is resent: the limits gate refusing never fails a payment that
 // may have paid. Resumed, the rail is asked under the same key and it is sent once.
 func TestB5417_APausedAgentNeverFailsAPaymentThatMayHavePaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b5417-paused"
 	b, _, p := b5417Started(t, pool, ws, "0x00000000000000000000000000000000000B5420")
@@ -295,6 +298,7 @@ func TestB5417_APausedAgentNeverFailsAPaymentThatMayHavePaid(t *testing.T) {
 // B54.17 — Circle's screening down when a payment is resent: Circle answers the transfer it made under the key, with
 // no screening before it, so the payment is sent once and never failed.
 func TestB5417_ACircleScreeningOutageNeverFailsAPaymentThatMayHavePaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b5417-screen"
 	b, rail, p := b5417Started(t, pool, ws, "0x00000000000000000000000000000000000B5421")
@@ -307,6 +311,7 @@ func TestB5417_ACircleScreeningOutageNeverFailsAPaymentThatMayHavePaid(t *testin
 // B54.17 — the payee's details edited after a send whose answer was lost: the payment is never sent to the new
 // details, and never failed with its money back either: it waits.
 func TestB5417_APayeeEditAfterAnUnknownSendKeepsThePaymentHeld(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b5417-edit"
 	b, _, p := b5417Started(t, pool, ws, "0x00000000000000000000000000000000000B5422")
@@ -320,6 +325,7 @@ func TestB5417_APayeeEditAfterAnUnknownSendKeepsThePaymentHeld(t *testing.T) {
 // B54.17 — an earnings payout that may have gone: a refusal from the partner on a resend never fails it, and a send
 // racing another one to other details never pays them.
 func TestB5417_AStartedEarningsPayoutIsNeverFailedOrSentToOtherDetails(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, seller = "ws-b5417-payout-race", "ws-b5417-payout-seller"

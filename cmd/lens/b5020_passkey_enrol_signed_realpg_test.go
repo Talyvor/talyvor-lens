@@ -28,6 +28,7 @@ import (
 // B is refused without A's signature, refused with A's signature over any other challenge, and cannot approve a payment;
 // signed by A over B's own registration challenge, B is registered and approves.
 func TestPasskeyEnrol_SecondKeyNeedsTheFirstKeysSignature(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b5020-enrol", "app.talyvor.com", "https://app.talyvor.com"

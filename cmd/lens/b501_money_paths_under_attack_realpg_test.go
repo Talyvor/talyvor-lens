@@ -90,6 +90,7 @@ func b501Postings(t *testing.T, pool *pgxpool.Pool, account string) (n int, sum 
 // An idempotency key sent again with a changed body is refused and moves nothing: a payment out, a ledger entry, an
 // agent's payment to another agent and its transfer to another wallet.
 func TestB501_AReplayedKeyWithAChangedBodyIsRefusedAndMovesNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b501-replay")
@@ -162,6 +163,7 @@ func TestB501_AReplayedKeyWithAChangedBodyIsRefusedAndMovesNothing(t *testing.T)
 // routes, move money once. (Payments out, cards, payouts, standing orders, purchases and earnings:
 // TestB501_TwentyIdenticalRequestsAtOnceMoveMoneyOnce.)
 func TestB501_TwentyAgentToAgentPaymentsAtOnceMoveMoneyOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b501-twenty"
 	store, ag := b501Agents(t, pool, ws)
@@ -207,6 +209,7 @@ func TestB501_TwentyAgentToAgentPaymentsAtOnceMoveMoneyOnce(t *testing.T) {
 // Zero, negative, overflowing, not-a-number and wrong-currency amounts are refused wherever money enters, and post
 // nothing.
 func TestB501_BadAmountsAreRefusedWhereverMoneyEnters(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b501-amounts")
@@ -290,6 +293,7 @@ func TestB501_BadAmountsAreRefusedWhereverMoneyEnters(t *testing.T) {
 
 // An entry that does not sum to zero in each currency is refused whole, however it is unbalanced.
 func TestB501_EveryLedgerEntrySumsToZeroPerCurrencyAndFunding(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b501-zero")
@@ -320,6 +324,7 @@ func TestB501_EveryLedgerEntrySumsToZeroPerCurrencyAndFunding(t *testing.T) {
 // An agent's approval lets through only the request it was given for, once: not another amount, payee or memo, and
 // not twice. A payment request's signed statement is refused once expired, for another request, or altered.
 func TestB501_AnApprovalCoversOnlyItsOwnRequestOnceAndExpires(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b501-approval"
@@ -397,6 +402,7 @@ func TestB501_AnApprovalCoversOnlyItsOwnRequestOnceAndExpires(t *testing.T) {
 
 // An agent cannot approve its own request, and its own key cannot raise its limits, boost them or decide its approvals.
 func TestB501_AnAgentCannotApproveItselfOrRaiseItsOwnLimits(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b501-self"
@@ -493,6 +499,7 @@ func TestB501_AMandateNeverCoversAPaymentOutsideItsTerms(t *testing.T) {
 // A held payment's pass through the money layer's gate covers only its own payee, account, amount, currency, agent and
 // workspace; anything else under its key is judged by the agent's rules, and a payout is never let through by it.
 func TestB501_AGatePassCoversOnlyItsOwnPayeeAccountAndAmount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b501-gate")
@@ -551,6 +558,7 @@ func TestB501_AGatePassCoversOnlyItsOwnPayeeAccountAndAmount(t *testing.T) {
 // A credit webhook with a bad or missing signature, a replayed id, or naming an account held at another partner posts
 // nothing; the partner's own signed credit posts once.
 func TestB501_ABadWebhookPostsNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	b := b501Payer(t, pool, "ws-b501-webhook")
@@ -628,6 +636,7 @@ func TestB501_ABadWebhookPostsNothing(t *testing.T) {
 // A refund gives back at most what went out, once: a transfer refunded twice pays back once, and a payment out returned
 // by the partner twice, or for more than it was, releases only what it took.
 func TestB501_ARefundNeverPaysBackMoreThanWentOut(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b501-refund"

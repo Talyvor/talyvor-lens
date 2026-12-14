@@ -176,6 +176,7 @@ func (c *b6858SignIn) idClaims(idToken string) jwt.MapClaims {
 // exactly what the site gets; a wrong redirect is refused without a redirect; the token holds only the name and the
 // checked-adult yes or no under a subject of that site's own, signed with the published key.
 func TestB6858_ATestSiteGetsACodeOnlyAfterTheSignedApproval(t *testing.T) {
+	t.Parallel()
 	c := newB6858SignIn(t, "ws-b6858-flow")
 	const back = "https://paperly.example/auth/talyvor"
 	site := c.site(back)
@@ -252,6 +253,7 @@ func TestB6858_ATestSiteGetsACodeOnlyAfterTheSignedApproval(t *testing.T) {
 
 // B68.58 — a reused code and a missing PKCE verifier are refused, and a reused code revokes what the first swap gave.
 func TestB6858_AReusedCodeAndAMissingVerifierAreRefused(t *testing.T) {
+	t.Parallel()
 	c := newB6858SignIn(t, "ws-b6858-code")
 	const back = "https://paperly.example/cb"
 	site := c.site(back)
@@ -280,6 +282,7 @@ func TestB6858_AReusedCodeAndAMissingVerifierAreRefused(t *testing.T) {
 // B68.58 — the person removes a site from You at once: its access token and a code not yet swapped stop working.
 // While real sites are switched off, a real site is neither registered nor signed in to.
 func TestB6858_RemovingTheSiteRevokesAndRealSitesAreRefused(t *testing.T) {
+	t.Parallel()
 	c := newB6858SignIn(t, "ws-b6858-remove")
 	const back = "https://paperly.example/cb"
 	site := c.site(back)

@@ -18,6 +18,7 @@ import (
 // B28.307 — every change to an agent's rules is a version, and rolling back restores the earlier agent_rules exactly
 // and records who changed it: asked through the routes the console uses, by three people of one workspace.
 func TestB28307_RollingBackRestoresTheEarlierAgentRulesExactlyAndRecordsWhoChangedIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-rules-history"

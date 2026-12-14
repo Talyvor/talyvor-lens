@@ -102,6 +102,7 @@ func (c *b6822Chat) rows(table string) int {
 // device that is no member can neither post nor fetch; someone the sender may not chat with is not added; and once a
 // Commit removes a device it fetches that Commit and nothing after, and posts nothing.
 func TestB6822_TwoDevicesExchangeInOrderANonMemberIsRefusedARemovedDeviceGetsNothingNew(t *testing.T) {
+	t.Parallel()
 	c := newB6822Chat(t, "ws-b6822-exchange")
 	devs := c.adaDevices(3)
 	a, b, outsider := devs[0], devs[1], devs[2]
@@ -160,6 +161,7 @@ func TestB6822_TwoDevicesExchangeInOrderANonMemberIsRefusedARemovedDeviceGetsNot
 // B68.22 — two Commits for one epoch: the first wins and moves the epoch on, the other is 409 and its app commits
 // again at the new epoch; a Commit naming a proposal by reference removes the member who proposed leaving.
 func TestB6822_TwoCommitsForOneEpochOneWinsTheOther409(t *testing.T) {
+	t.Parallel()
 	c := newB6822Chat(t, "ws-b6822-epoch")
 	devs := c.adaDevices(4)
 	a, b, third, fourth := devs[0], devs[1], devs[2], devs[3]
@@ -228,6 +230,7 @@ func TestB6822_TwoCommitsForOneEpochOneWinsTheOther409(t *testing.T) {
 // B68.22 — a message goes once every member device has fetched past it, and after 30 days whether or not; a Welcome
 // once its device fetched past it; a device past its calls for the minute waits.
 func TestB6822_RetentionDeletesFetchedMessages(t *testing.T) {
+	t.Parallel()
 	c := newB6822Chat(t, "ws-b6822-retention")
 	devs := c.adaDevices(2)
 	a, b := devs[0], devs[1]

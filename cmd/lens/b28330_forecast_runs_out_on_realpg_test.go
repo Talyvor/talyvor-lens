@@ -19,6 +19,7 @@ import (
 // different date in UTC than in the agent's zone: Sydney is a day ahead of UTC, Los Angeles a day behind; an agent
 // with no zone set is in UTC.
 func TestAgentForecast_GivesRunsOutOnAsTheAgentsDateNotUTCs(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-forecast-runs-out-on"

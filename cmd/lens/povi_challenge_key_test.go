@@ -25,6 +25,7 @@ import (
 // subprocess. The parent asserts the exit CODE, not log text — a message can be reworded, and an
 // assertion on prose would go green against a build that logged loudly and carried on regardless.
 func TestChallengeKey_SetButInvalid_RefusesToStart(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []struct{ name, val string }{
 		{"not base64 at all", "this is not base64!!"},
 		{"valid base64, wrong length", base64.StdEncoding.EncodeToString([]byte("too short"))},

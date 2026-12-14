@@ -28,6 +28,7 @@ import (
 // allowance's own challenge, both are saved. And a boost the rules refuse leaves its signature unspent, so the same
 // signed boost saves once the rules let it.
 func TestB5429_AlwaysAllowIsSignedAndAFailedBoostKeepsItsSignature(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5429"

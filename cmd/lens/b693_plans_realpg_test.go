@@ -21,6 +21,7 @@ import (
 // for each person (rounded up), shortlists, compares, removes and renames; an agent adds only references its own search
 // answered; another agent's key is 403 and another workspace 404; Juno's thread shows the plan and its options.
 func TestB693_PlansAndTheirItems(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b693"

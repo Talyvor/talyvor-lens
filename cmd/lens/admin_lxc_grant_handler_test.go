@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -15,9 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/economy"
-	"github.com/talyvor/lens/migrations"
 )
 
 // admin_lxc_grant_handler_test.go — the ADMIN-ONLY comped-LXC grant (POST /v1/admin/lxc/grant).
@@ -27,75 +24,11 @@ import (
 // recorded under LXCTypeGrant so a comp is never mistaken for paid revenue. requireAdmin at the route;
 // default-off behind LENS_ADMIN_LXC_GRANT_ENABLED (off ⇒ route absent).
 
-const lxcGrantSchema = "lens_it_lxcgrant"
-
-var lxcGrantMigrateOnce sync.Once
-
-// lxcGrantStore migrates the real schema into a private schema (see register_workspace_handler_test.go
-// for why cmd/lens must isolate + provision pgvector in public) and returns a DualTokenStore over it.
+// lxcGrantStore returns a DualTokenStore over the test's own clone of the migrated database (agentRoutesDB).
 // nil ledger + nil rate engine: GrantLXC only uses the pool.
 func lxcGrantStore(t *testing.T) (*economy.DualTokenStore, *pgxpool.Pool) {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG admin LXC grant test")
-	}
-	ctx := context.Background()
-
-	lxcGrantMigrateOnce.Do(func() {
-		admin, err := pgx.Connect(ctx, url)
-		if err != nil {
-			t.Fatalf("connect for setup: %v", err)
-		}
-		tx, err := admin.Begin(ctx)
-		if err != nil {
-			t.Fatalf("begin setup tx: %v", err)
-		}
-		// Serialize cross-package setup (CREATE EXTENSION + schema DDL) under the peer advisory lock;
-		// create the shared pgvector extension in PUBLIC (default search_path) so its type is visible
-		// via the `,public` fallback from every private schema.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, wsRegisterSetupLock); err != nil {
-			t.Fatalf("advisory lock: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
-			t.Fatalf("create extension: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `DROP SCHEMA IF EXISTS `+lxcGrantSchema+` CASCADE`); err != nil {
-			t.Fatalf("drop schema: %v", err)
-		}
-		if _, err := tx.Exec(ctx, `CREATE SCHEMA `+lxcGrantSchema); err != nil {
-			t.Fatalf("create schema: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatalf("commit setup tx: %v", err)
-		}
-		_ = admin.Close(ctx)
-
-		ccfg, err := pgx.ParseConfig(url)
-		if err != nil {
-			t.Fatalf("parse migrate config: %v", err)
-		}
-		ccfg.RuntimeParams["search_path"] = lxcGrantSchema + ",public"
-		conn, err := pgx.ConnectConfig(ctx, ccfg)
-		if err != nil {
-			t.Fatalf("connect for migrate: %v", err)
-		}
-		defer conn.Close(ctx)
-		if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-			t.Fatalf("apply migrations: %v", err)
-		}
-	})
-
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse pool config: %v", err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = lxcGrantSchema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := agentRoutesDB(t)
 	return economy.NewDualTokenStore(nil, pool, nil), pool
 }
 
@@ -131,6 +64,7 @@ var (
 // of N µLXC moves the balance to exactly N (from 0) AND writes exactly ONE lxc_ledger row of type
 // 'admin_grant' for N — atomically, integer µLXC, and self-describing (never 'purchase').
 func TestAdminLXCGrant_AdminGrant_BalanceAndLedgerConsistent(t *testing.T) {
+	t.Parallel()
 	store, pool := lxcGrantStore(t)
 	const ws = "ws-grant-happy"
 	const amt int64 = 250_000 // µLXC
@@ -161,6 +95,7 @@ func TestAdminLXCGrant_AdminGrant_BalanceAndLedgerConsistent(t *testing.T) {
 // TestAdminLXCGrant_NonAdminRefused: requireAdmin refuses a non-admin caller (401) BEFORE the handler
 // runs — no ledger row, balance untouched.
 func TestAdminLXCGrant_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	store, pool := lxcGrantStore(t)
 	const ws = "ws-grant-nonadmin"
 
@@ -177,6 +112,7 @@ func TestAdminLXCGrant_NonAdminRefused(t *testing.T) {
 // TestAdminLXCGrant_CrossTenant_NonAdminCannotGrantAnotherWorkspace: a non-admin key (ws-attacker)
 // cannot mint LXC into ANOTHER workspace — requireAdmin 401s it and the target stays at zero.
 func TestAdminLXCGrant_CrossTenant_NonAdminCannotGrantAnotherWorkspace(t *testing.T) {
+	t.Parallel()
 	store, pool := lxcGrantStore(t)
 	const target = "ws-grant-victim"
 
@@ -192,6 +128,7 @@ func TestAdminLXCGrant_CrossTenant_NonAdminCannotGrantAnotherWorkspace(t *testin
 
 // TestAdminLXCGrant_PositiveAmountValidation: an admin cannot grant a non-positive amount — 400, no row.
 func TestAdminLXCGrant_PositiveAmountValidation(t *testing.T) {
+	t.Parallel()
 	store, pool := lxcGrantStore(t)
 	const ws = "ws-grant-nonpos"
 	for _, body := range []string{

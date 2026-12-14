@@ -22,6 +22,7 @@ import (
 // Set to "block", the US payment is refused with no approval filed. Through the routes the app uses: PUT the rules,
 // POST /v1/money/payments, GET the approval.
 func TestB41110_PayeesOutsideGBAndTheEUAskedAbout_AUSPaymentIsHeldAndAGBOneIsNot(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b41110-places"

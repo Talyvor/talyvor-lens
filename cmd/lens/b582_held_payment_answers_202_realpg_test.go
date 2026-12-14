@@ -42,6 +42,7 @@ func TestB582_AHeldUseOrRunAnswers202WithTheFourFields(t *testing.T) {
 
 // A workspace key's pay above the approval amount: 202 naming the approval it filed, and nothing is posted.
 func TestB582_AWorkspaceKeysHeldPayAnswers202(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b582"

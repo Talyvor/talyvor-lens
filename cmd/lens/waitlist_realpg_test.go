@@ -12,6 +12,7 @@ import (
 // B44.6 — the waitlist keeps one row per email on the provision secret, refuses every other credential and a
 // malformed address without writing, and hands the operator every row.
 func TestWaitlist_OneRowPerEmail_OnlyOnTheProvisionSecret_ReadByTheOperator(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	post := newWaitlistSignupHandler("prov-secret", pool)
@@ -91,6 +92,7 @@ func TestWaitlist_OneRowPerEmail_OnlyOnTheProvisionSecret_ReadByTheOperator(t *t
 // B45.35 — a signup through a code adds exactly one referral to that code's row; the same email again, and an email
 // using its own code, add none; each email's code is random, distinct, and not made from the email.
 func TestWaitlist_ReferralCode_CountsOnceAndRevealsNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	post := newWaitlistSignupHandler("prov-secret", pool)
 	signup := func(email, ref string) (out struct {

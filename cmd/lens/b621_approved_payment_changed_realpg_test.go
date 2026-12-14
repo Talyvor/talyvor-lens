@@ -155,6 +155,7 @@ func (w *b621World) balances(t *testing.T, payer, same, far int64) {
 // goes out on either, since nothing but the fingerprint is compared; now each is stopped, nothing moves, the approval
 // is still the owner's to use, and the owner is told in words. The payment approved still goes out once.
 func TestB621_AnApprovedPaymentChangedBeforeItIsSentIsStopped(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b621-changed")
 	ctx := context.Background()
 	if code := w.pay(t, "k-approved", w.same, 15_000); code != http.StatusAccepted {

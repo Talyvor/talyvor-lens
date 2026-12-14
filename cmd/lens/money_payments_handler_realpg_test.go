@@ -23,6 +23,7 @@ import (
 // B46.8: the same again with the money layer set, as main.go sets it, where every payment goes through the sandbox
 // adapter's Transfers.
 func TestMoneyPaymentRoutes_HoldThenCompleteFailOrReturnAndApproval(t *testing.T) {
+	t.Parallel()
 	t.Run("through the account partner", func(t *testing.T) { moneyPaymentRoutesHoldThenComplete(t, false) })
 	t.Run("through the money layer's sandbox", func(t *testing.T) { moneyPaymentRoutesHoldThenComplete(t, true) })
 }
@@ -205,6 +206,7 @@ func moneyPaymentRoutesHoldThenComplete(t *testing.T, layered bool) {
 // is refused, so is one to a payee in another currency without a quote, and so is a quote for a payee in the account's
 // own currency.
 func TestMoneyPaymentRoutes_InternationalQuoteThenPay(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3022-intl"

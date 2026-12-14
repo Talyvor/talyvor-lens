@@ -35,6 +35,7 @@ import (
 // refused with nothing moved; an agent's payment is judged by its rules, and its first to a person waits for the
 // owner; an account's lookups stop at its limit an hour.
 func TestB6132_PayAPersonByTheirNamePhoneNumberOrEmail(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6132-sender"

@@ -23,6 +23,7 @@ import (
 // unbuildable revoke answers 207, the owner sees on the agent what is wrong with its record, the retry leaves it
 // outstanding while the record is wrong, and once the record is fixed the retry builds the calls and clears it.
 func TestB5425_UnbuildableRevokeCallsAreStoredRetriedAndRaised(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b5425", "app.talyvor.com", "https://app.talyvor.com"

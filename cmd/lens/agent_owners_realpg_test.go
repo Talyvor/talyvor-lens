@@ -19,6 +19,7 @@ import (
 // B19.11 — an agent's record names its owner, the verified badge follows the owner's verification, and
 // an agent with no owner is refused a balance until a person claims it.
 func TestAgentRoutes_EveryAgentIsTiedToAVerifiedOwner(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"

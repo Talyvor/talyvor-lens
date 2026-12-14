@@ -19,6 +19,7 @@ import (
 // fund entry is posted, its ref the SDK's key; approving again posts nothing more. A declined request posts nothing.
 // Checked on agent_postings, never on a status code alone.
 func TestB2873_AnSDKFundPostsOnceUnderItsKeyAndOnlyOnceTheLinkIsUsed(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b2873"
@@ -135,6 +136,7 @@ func TestB2873_AnSDKFundPostsOnceUnderItsKeyAndOnlyOnceTheLinkIsUsed(t *testing.
 // agent that is not theirs. Mounted behind workspaceIsolationMiddleware as main.go mounts it: B's owner signed in to B
 // is refused A's path, and through B's own path A's request and A's agent are not there. No posting lands anywhere.
 func TestB2873_AnotherWorkspaceNeverReadsDecidesOrFilesAFundRequest(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB = "ws-b2873-a", "ws-b2873-b"

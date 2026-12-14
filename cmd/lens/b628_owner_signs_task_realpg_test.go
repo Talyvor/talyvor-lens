@@ -17,6 +17,7 @@ import (
 // nothing: the approved payment, retried with another task, goes through on the approval. A record signed before the
 // statement carried the task (an approval signed with none in its statement) still verifies, its task read as "".
 func TestB628_TheOwnerSignsTheAgentsTask(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b628-task")
 	ctx := context.Background()
 	pay := func(key, task string) int {

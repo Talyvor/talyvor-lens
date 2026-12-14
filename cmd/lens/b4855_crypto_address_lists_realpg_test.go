@@ -41,6 +41,7 @@ func b4855Lists(t *testing.T, pool *pgxpool.Pool) *partners.Registry {
 }
 
 func TestB4855_AListedOrMixerAddressIsRefusedWhenSavedAndWhenPaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4855-out"
@@ -102,6 +103,7 @@ func TestB4855_AListedOrMixerAddressIsRefusedWhenSavedAndWhenPaid(t *testing.T) 
 
 // A deposit from an address OFAC lists is held for review, never credited, and the owner told in one sentence.
 func TestB4855_ADepositFromAListedAddressIsHeldNotCredited(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4855-in"

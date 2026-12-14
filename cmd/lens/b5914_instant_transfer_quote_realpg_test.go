@@ -26,6 +26,7 @@ import (
 // was given; a bank account paid in the currency sent is paid straight, as fast and free of conversion; and a fiat or
 // stablecoin workspace is refused with wrong_money_kind as a field, at the route and in economy.
 func TestB5914_InstantTransferQuote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	for _, kind := range []string{"fiat", "stablecoin", "hybrid"} {

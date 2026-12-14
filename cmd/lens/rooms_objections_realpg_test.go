@@ -20,6 +20,7 @@ import (
 // to three members drawn at random from those linked neither to the objector nor to the author, and their majority
 // decision changes the points in the ledger. Outside the window, or before the freeze, there is no objection.
 func TestRooms_AnObjectionGoesToThreeUnlinkedMembersWhoseMajorityChangesThePoints(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, alice, bob, linked = "ws-b41147-owner", "ws-b41147-alice", "ws-b41147-bob", "ws-b41147-linked"

@@ -23,6 +23,7 @@ import (
 // of it to the agent is refused with B58.7's sentence, so the agent pays none of it inside the looser rules. With a live
 // key the same money reaches the agent as before, and another workspace's session is refused.
 func TestB713_LiveMoneyReachesAnAgentOnlyOnceTheWorkspaceHasAKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := economy.WithUseCountry(context.Background(), "GB")
 	registry := partners.NewRegistry(nil)

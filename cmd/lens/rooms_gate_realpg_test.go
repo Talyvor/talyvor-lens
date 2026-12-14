@@ -19,6 +19,7 @@ import (
 // and Paid read "needs a published build" until a room can publish one. The owner may raise a threshold, and an
 // attempt to lower one is refused.
 func TestRooms_GateTrackerCountsUnlinkedActivePeopleAndThresholdsOnlyRise(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, alice, bob, carol, erin, dan, frank = "ws-b41146-owner", "ws-b41146-alice", "ws-b41146-bob", "ws-b41146-carol",

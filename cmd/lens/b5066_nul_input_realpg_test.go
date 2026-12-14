@@ -21,6 +21,7 @@ import (
 // (before, the agent's name reached Postgres, which cannot store it, and Lens answered 500). Names in accents, emoji
 // and non-Latin scripts still save.
 func TestB5066_NULInANameOrNoteIsRefused400AndWritesNothing(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5066-nul"

@@ -26,6 +26,7 @@ import (
 // maximum are refused and post nothing; no plan, Solo included, is refused a live quote (B61.57). All read off the
 // ledger.
 func TestB3029_ConvertBetweenCurrencies(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3029-convert"

@@ -134,6 +134,7 @@ func topUp(t *testing.T, store *economy.DualTokenStore, ws, key, partnerAccount,
 // the approval pays nothing; changing an amount after signing makes the approval invalid; an auto item inside a
 // signed mandate is paid once with the mandate in its record; and the exported record verifies as an unbroken chain.
 func TestPaymentRequests_OneApprovalEachItemPaidOnce(t *testing.T) {
+	t.Parallel()
 	const ws = "ws-b405-approve"
 	w := newPaymentRequestWorld(t, ws, 500000, "Ada Plumbing", "Grace Groceries", "Carol Consulting")
 	pool, store, partnerAccount, payee, call, sign := w.pool, w.store, w.partnerAccount, w.payee, w.call, w.sign
@@ -353,6 +354,7 @@ func TestPaymentRequests_OneApprovalEachItemPaidOnce(t *testing.T) {
 // prepared before covered payments were paid when prepared; a paused agent's covered request is refused, and stays
 // unpaid once the agent is resumed; and a covered payment held for its new payee can be declined, and is never paid.
 func TestPaymentRequests_CoveredPaidWhenPrepared(t *testing.T) {
+	t.Parallel()
 	const ws = "ws-b5521-covered"
 	w := newPaymentRequestWorld(t, ws, 0, "Ada Plumbing", "Grace Groceries", "Carol Consulting")
 	pool, store, payee, call := w.pool, w.store, w.payee, w.call

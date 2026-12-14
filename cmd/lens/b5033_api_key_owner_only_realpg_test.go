@@ -20,6 +20,7 @@ import (
 // key passes ownerOnly — so the agent could rewrite its own rules. Only the owner's signed-in session (or the operator)
 // creates, rotates or revokes keys now; no key does, an admin-scoped one included.
 func TestB5033_OnlyTheOwnersSessionMintsKeys(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5033"
@@ -118,6 +119,7 @@ func TestB5033_OnlyTheOwnersSessionMintsKeys(t *testing.T) {
 // An admin key passed ownerOnly, so in a workspace with no passkey or device key yet it could register the first
 // approval key and then approve what its agents ask. Registering one is the owner's signed-in session's alone.
 func TestB5033_OnlyTheOwnersSessionRegistersAnApprovalKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b5033-approval-keys"
 	store := economy.NewDualTokenStore(nil, pool, nil)
@@ -151,6 +153,7 @@ func TestB5033_OnlyTheOwnersSessionRegistersAnApprovalKey(t *testing.T) {
 // The admin keys minted before B50.33 cannot be told apart from the owner's: the sweep lists them all, and --revoke
 // revokes each, leaving its revocation on the workspace's audit chain, and leaves every other key alone.
 func TestB5033_TheSweepRevokesEveryAdminKeyOnTheAuditChain(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5033-sweep"

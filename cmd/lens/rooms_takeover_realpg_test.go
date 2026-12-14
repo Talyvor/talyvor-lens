@@ -20,6 +20,7 @@ import (
 // holding most of the points makes another member the lead, a member may fork the room with lineage instead, and the
 // new owner can hand the room on.
 func TestRooms_InactiveOwnerIsReplacedByAPointsMajorityVote(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, alice, bob, carol, outsider = "ws-b41148-owner", "ws-b41148-alice", "ws-b41148-bob", "ws-b41148-carol", "ws-b41148-out"
