@@ -48,7 +48,8 @@ func writeGiftDropErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.As(err, new(*screening.Refusal)): // the claimer is the one screened: they read no case of theirs
 		writeJSONErr(w, http.StatusForbidden, "this share can't be paid to you just now")
-	case errors.Is(err, economy.ErrGiftClaimed), errors.Is(err, economy.ErrGiftDropExpired), errors.Is(err, economy.ErrGiftDropEmpty):
+	case errors.Is(err, economy.ErrGiftClaimed), errors.Is(err, economy.ErrGiftDropExpired), errors.Is(err, economy.ErrGiftDropEmpty),
+		errors.Is(err, economy.ErrGiftUnpaid):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	default:
 		writePersonPaymentErr(w, err)

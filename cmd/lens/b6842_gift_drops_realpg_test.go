@@ -283,8 +283,8 @@ func TestB6842_GiftDropsInAGroup(t *testing.T) {
 		t.Fatalf("Ann %d, Bob %d, Cy %d and Ada %d; want 333 each and Ada 1200 − 999 = 201", a, bb, c, s)
 	}
 	// Even written straight to the table, a fourth share is refused.
-	if _, err := pool.Exec(ctx, `INSERT INTO gift_claims (drop_id, share, claimer_workspace_id, claimer_user_id, amount_minor, entry_id)
-		VALUES ($1, 4, $2, $2, 333, 'b6842-forged')`, id, dan); err == nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO gift_claims (drop_id, share, claimer_workspace_id, claimer_user_id, claimer_person_id, amount_minor, entry_id)
+		VALUES ($1, 4, $2, $2, 'b6842-dan', 333, 'b6842-forged')`, id, dan); err == nil {
 		t.Fatal("a fourth share of a three-share drop was written")
 	}
 
@@ -305,7 +305,7 @@ func TestB6842_GiftDropsInAGroup(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("the third drop = %d %s", code, body)
 	}
-	if code, _, body := call(as(dan), http.MethodPost, "/v1/chat/gifts/"+d3["id"].(string)+"/claim", nil); code != http.StatusConflict || !strings.Contains(body, "the account holds") {
+	if code, _, body := call(as(dan), http.MethodPost, "/v1/chat/gifts/"+d3["id"].(string)+"/claim", nil); code != http.StatusConflict || body != `{"error":"This gift can't be paid out just now"}`+"\n" {
 		t.Fatalf("a claim Ada's account can't cover = %d %s, want 409", code, body)
 	}
 	if got := ledger(); got != before || balance(dan, eur[dan]) != 0 {
@@ -341,5 +341,23 @@ func TestB6842_GiftDropsInAGroup(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), COALESCE(sum(amount_minor), 0)::bigint FROM gift_claims WHERE drop_id = $1`, d4["id"]).Scan(&claims, &sum); err != nil ||
 		paid != 2 || claims != 2 || sum != 100 || balance(sender, senderEUR) != 101 {
 		t.Fatalf("claims at once: %d paid, %d claims of %d, Ada holds %d (%v); want 2 claims of 100 and Ada 101", paid, claims, sum, balance(sender, senderEUR), err)
+	}
+
+	// One share a person: Bob's second account, in the chat under its own chat id, finds his share claimed.
+	const bobCo = "ws-b6842-bobco"
+	exec(`INSERT INTO workspaces (id, name, cache_prefix, account_type, money_kind) VALUES ($1, 'bobco', $1, 'personal', 'hybrid')`, bobCo)
+	exec(`INSERT INTO person_accounts (workspace_id, person_key) SELECT $1, person_key FROM people_found WHERE person_id = 'b6842-bob'`, bobCo)
+	inChat(bobCo, "bobco", "member")
+	g5 := signed(drop("g5", 20, 2), drop("g5", 20, 2))
+	code, d5, body := call(as(sender), http.MethodPost, gifts, g5)
+	if code != http.StatusCreated {
+		t.Fatalf("the fifth drop = %d %s", code, body)
+	}
+	if code, _, body := call(as(bob), http.MethodPost, "/v1/chat/gifts/"+d5["id"].(string)+"/claim", nil); code != http.StatusCreated {
+		t.Fatalf("Bob claims = %d %s", code, body)
+	}
+	if code, _, body := call(as(bobCo), http.MethodPost, "/v1/chat/gifts/"+d5["id"].(string)+"/claim", nil); code != http.StatusConflict ||
+		!strings.Contains(body, "claimed your share") || balance(sender, senderEUR) != 91 {
+		t.Fatalf("Bob again under another chat id = %d %s, Ada holds %d; want 409 and Ada 101 − 10 = 91", code, body, balance(sender, senderEUR))
 	}
 }

@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/talyvor/lens/internal/partners"
 	"github.com/talyvor/lens/internal/passkey"
+	"github.com/talyvor/lens/internal/screening"
 )
 
 // gift_drops.go — B68.42: GIFT DROPS IN A GROUP, EQUAL SHARES CLAIMED ONCE EACH (Talyvor Chat Phase 3).
@@ -26,7 +28,8 @@ import (
 // Each person in the group may claim one share, once. A claim is a payment from the sender to the claimer through
 // today's pay-a-person path (PayPerson), under the sender's signed drop instead of a signature of its own: the claimer
 // screened against the sanctions lists by their verified name, the money wall, the sender's account and its balance
-// checked at that moment, one entry of two postings. Its idempotency key is the drop, the claimer and the share. A
+// checked at that moment, one entry of two postings. One share a person: by their chat id and by who they are. A
+// refusal on the sender's side reads to the claimer as ErrGiftUnpaid, never as the sender's balance or standing. Its idempotency key is the drop, the claimer and the share. A
 // claim that fails — screening, an account that can't cover it, a frozen side — moves nothing and the share stays
 // with the sender. Shares round down: each is floor(total ÷ shares), and what isn't claimed by the expiry, with the
 // rounding's remainder, was never taken. The sender can't claim their own, and agents neither drop nor claim.
@@ -53,6 +56,9 @@ var (
 	ErrGiftDropExpired = errors.New("economy: this gift has expired: what wasn't claimed stayed with the sender")
 	// ErrGiftDropEmpty is a claim after every share was claimed.
 	ErrGiftDropEmpty = errors.New("economy: every share of this gift has been claimed")
+	// ErrGiftUnpaid is a claim refused on the sender's side — their account, its balance, its standing — which the
+	// claimer is told nothing more of.
+	ErrGiftUnpaid = errors.New("economy: this gift can't be paid out just now")
 	// ErrGiftClaimerUnverified is a claimer who hasn't confirmed who they are, as every person paid has.
 	ErrGiftClaimerUnverified = errors.New("economy: confirm who you are before you claim: a person is paid only once they have")
 
@@ -351,13 +357,28 @@ func (s *DualTokenStore) ClaimGiftDrop(ctx context.Context, userID, dropID strin
 			continue
 		}
 		if err != nil {
-			return GiftClaim{}, d, err
+			return GiftClaim{}, d, claimerSees(err)
 		}
 		d, err = s.GiftDropOf(ctx, userID, dropID)
 		return GiftClaim{Share: g.share, AmountMinor: paid.AmountMinor, Currency: paid.Currency, Funding: paid.Funding, EntryID: paid.ID,
 			CreatedAt: paid.CreatedAt}, d, err
 	}
 	return GiftClaim{}, GiftDrop{}, fmt.Errorf("%w: try again", errGiftShareTaken)
+}
+
+// claimerSees is err as the claimer reads it: their own refusals as they are, and the sender's side — what their
+// account holds, its standing, its kind of money — as ErrGiftUnpaid, never the sender's balance or state.
+func claimerSees(err error) error {
+	for _, own := range []error{ErrGiftDropNotFound, ErrGiftDropAgent, ErrGiftOwnClaim, ErrGiftClaimed, ErrGiftDropExpired, ErrGiftDropEmpty,
+		ErrGiftClaimerUnverified, ErrPersonCurrency, partners.ErrScreeningUnavailable} {
+		if errors.Is(err, own) {
+			return err
+		}
+	}
+	if errors.As(err, new(*screening.Refusal)) {
+		return err
+	}
+	return ErrGiftUnpaid
 }
 
 // giftRecipient is the claimer as a share pays them, and the account it arrives in: their verified person, into the
@@ -377,14 +398,16 @@ func (s *DualTokenStore) giftRecipient(ctx context.Context, g giftClaim, currenc
 	return to, ws, acct, err
 }
 
-// giftStillClaimable holds the drop inside tx and refuses g unless its claimer is still one of the chat's people, the
-// drop hasn't expired, they haven't claimed, and g's share is the next one of those left.
-func giftStillClaimable(ctx context.Context, tx pgx.Tx, g giftClaim) error {
+// giftStillClaimable holds the drop inside tx and refuses g, paying the person to, unless its claimer is still one of
+// the chat's people and not the sender — by their chat id or any account of theirs — the drop hasn't expired, neither
+// they nor any chat id of the same person has claimed, and g's share is the next one of those left.
+func giftStillClaimable(ctx context.Context, tx pgx.Tx, g giftClaim, to foundPerson) error {
 	var group []byte
 	var shares, claimed int
 	var expired, mine bool
-	err := tx.QueryRow(ctx, `SELECT group_id, shares, now() >= expires_at, sender_user_id = $2 FROM gift_drops WHERE id = $1 FOR UPDATE`,
-		g.dropID, g.claimerUser).Scan(&group, &shares, &expired, &mine)
+	err := tx.QueryRow(ctx, `SELECT group_id, shares, now() >= expires_at, sender_user_id = $2 OR sender_workspace_id = $3
+		OR sender_workspace_id IN (SELECT workspace_id FROM person_accounts WHERE person_key = $4 AND $4 <> '')
+		FROM gift_drops WHERE id = $1 FOR UPDATE`, g.dropID, g.claimerUser, to.firstID, to.personKey).Scan(&group, &shares, &expired, &mine)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrGiftDropNotFound
 	}
@@ -395,8 +418,8 @@ func giftStillClaimable(ctx context.Context, tx pgx.Tx, g giftClaim) error {
 		return err
 	}
 	var already bool
-	if err := tx.QueryRow(ctx, `SELECT count(*), bool_or(claimer_user_id = $2) IS TRUE FROM gift_claims WHERE drop_id = $1`, g.dropID, g.claimerUser).
-		Scan(&claimed, &already); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*), bool_or(claimer_user_id = $2 OR claimer_person_id = $3) IS TRUE FROM gift_claims WHERE drop_id = $1`,
+		g.dropID, g.claimerUser, to.personID).Scan(&claimed, &already); err != nil {
 		return fmt.Errorf("economy: gift drops: %w", err)
 	}
 	switch {
@@ -414,10 +437,11 @@ func giftStillClaimable(ctx context.Context, tx pgx.Tx, g giftClaim) error {
 	return nil
 }
 
-// recordGiftClaim records g, paid by money entry entryID into claimerWS's account, in the payment's transaction.
-func recordGiftClaim(ctx context.Context, tx pgx.Tx, g giftClaim, claimerWS, entryID string, amount int64) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO gift_claims (drop_id, share, claimer_workspace_id, claimer_user_id, amount_minor, entry_id)
-		VALUES ($1, $2, $3, $4, $5, $6)`, g.dropID, g.share, claimerWS, g.claimerUser, amount, entryID); err != nil {
+// recordGiftClaim records g, paid by money entry entryID to the person to into claimerWS's account, in the payment's
+// transaction.
+func recordGiftClaim(ctx context.Context, tx pgx.Tx, g giftClaim, to foundPerson, claimerWS, entryID string, amount int64) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO gift_claims (drop_id, share, claimer_workspace_id, claimer_user_id, claimer_person_id, amount_minor, entry_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, g.dropID, g.share, claimerWS, g.claimerUser, to.personID, amount, entryID); err != nil {
 		return fmt.Errorf("economy: the gift's claim: %w", err)
 	}
 	return nil

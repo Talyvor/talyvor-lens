@@ -5,8 +5,8 @@
 --              expires_at (at most 24 hours). Nothing moves when it is dropped. It explains the claims' money entries,
 --              so it outlives its chat (no cascade) and is kept as a financial record.
 -- gift_claims: one row a share claimed, written in the transaction of its payment from the sender to the claimer
---              (person_payments, entry_id). One share a person, each share once, never more shares than the drop has:
---              the claims of a drop never add up to more than its total.
+--              (person_payments, entry_id). One share a person, by their chat id and by who they are; each share
+--              once; never more shares than the drop has: the claims of a drop never add up to more than its total.
 CREATE TABLE IF NOT EXISTS gift_drops (
     id                  TEXT PRIMARY KEY CHECK (id <> ''),
     group_id            BYTEA NOT NULL CHECK (length(group_id) > 0),
@@ -33,11 +33,13 @@ CREATE TABLE IF NOT EXISTS gift_claims (
     share                INT NOT NULL CHECK (share > 0),
     claimer_workspace_id TEXT NOT NULL CHECK (claimer_workspace_id <> ''),
     claimer_user_id      TEXT NOT NULL CHECK (claimer_user_id <> ''),
+    claimer_person_id    TEXT NOT NULL CHECK (claimer_person_id <> ''),
     amount_minor         BIGINT NOT NULL CHECK (amount_minor > 0),
     entry_id             TEXT NOT NULL CHECK (entry_id <> ''),
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (drop_id, share),
     UNIQUE (drop_id, claimer_user_id),
+    UNIQUE (drop_id, claimer_person_id),
     UNIQUE (entry_id)
 );
 CREATE INDEX IF NOT EXISTS gift_claims_claimer ON gift_claims (claimer_workspace_id);

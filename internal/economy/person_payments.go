@@ -308,7 +308,7 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 			return PersonPayment{}, err
 		}
 		if p.gift != nil { // B68.42: under the sender's signed drop, while it still has this share for this claimer
-			if err := giftStillClaimable(ctx, tx, *p.gift); err != nil {
+			if err := giftStillClaimable(ctx, tx, *p.gift, to); err != nil {
 				return PersonPayment{}, err
 			}
 		} else if err := s.authorizeSignedTx(ctx, tx, workspaceID, personPaymentPurpose(p), p.assertion, ErrPaymentUnsigned); err != nil {
@@ -352,7 +352,7 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 		}
 	}
 	if p.gift != nil { // B68.42: the same transaction records the claim
-		if err := recordGiftClaim(ctx, tx, *p.gift, toWorkspaceID, e.ID, p.AmountMinor); err != nil {
+		if err := recordGiftClaim(ctx, tx, *p.gift, to, toWorkspaceID, e.ID, p.AmountMinor); err != nil {
 			return PersonPayment{}, err
 		}
 	}
