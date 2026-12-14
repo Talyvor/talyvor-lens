@@ -45,7 +45,7 @@ func writePlanErr(w http.ResponseWriter, err error) {
 		writeJSONErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, economy.ErrPlan):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, economy.ErrPlanClosed):
+	case errors.Is(err, economy.ErrPlanClosed), errors.Is(err, economy.ErrPlanLocked):
 		writeJSONErr(w, http.StatusConflict, err.Error())
 	default:
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())

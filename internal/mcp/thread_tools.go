@@ -43,6 +43,8 @@ type ThreadBank interface {
 	BookPlanItemFor(ctx context.Context, workspaceID, agentID, planID, itemID string, travellerIDs []string) (economy.ServiceBooking, error)
 	// B69.9: plan_request_approval asks the owner once for a whole plan; service_book then books its items.
 	RequestPlanApproval(ctx context.Context, workspaceID, agentID, planID string) (economy.PlanApproval, error)
+	// B69.10: plan_share_to_group shares one of the agent's plans into a chat it and its owner are both in.
+	SharePlanToGroup(ctx context.Context, workspaceID, agentID, planID string, groupID []byte, sharedBy string) (economy.PlanGroupShare, error)
 	// B69.5: get_message_attachment reads a photo, PDF or link the owner sent in the agent's own thread.
 	ThreadAttachment(ctx context.Context, workspaceID, agentID, attachmentID string) (economy.ThreadAttachment, []byte, error)
 	// B69.44: ask_owner asks the owner up to three questions, each answered with one tap, in the agent's own thread.
@@ -55,7 +57,8 @@ func (s *Server) SetThreads(t ThreadBank) { s.threads = t }
 func isThreadTool(name string) bool {
 	return name == "read_owner_messages" || name == "message_owner" || name == "service_suggest_connect" || name == "service_search" ||
 		name == "get_message_attachment" || name == "service_book" || name == "travellers_list" || name == "plan_request_approval" || isPlanTool(name) ||
-		name == "ask_owner" // B69.44
+		name == "ask_owner" || // B69.44
+		name == "plan_share_to_group" // B69.10
 }
 
 func isPlanTool(name string) bool {
@@ -191,6 +194,17 @@ func threadToolDefinitions() []map[string]any {
 			}, "required": []string{"plan"}},
 		},
 		{
+			"name": "plan_share_to_group",
+			"description": "Share one of your plans into a chat you and your owner are both in, so everyone in it can see the plan: " +
+				"its items, their full prices, until when each can be cancelled, the total and the price for each person. They never " +
+				"see a booking's code, a traveller or a payment. The plan stays your owner's: only they lock, change or book it. " +
+				"Ask the chat with your own messages, such as a poll, to choose between plans.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"plan":  map[string]any{"type": "string", "description": "the plan's id, from plan_create or plan_get"},
+				"group": map[string]any{"type": "string", "description": "the chat's id, base64url"},
+			}, "required": []string{"plan", "group"}},
+		},
+		{
 			"name": "travellers_list",
 			"description": "The travellers your owner keeps on file, to book for: each one's id and first name. Their details are " +
 				"kept locked by Talyvor and sent only to the service when you book with service_book; you never see them.",
@@ -214,6 +228,7 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		State   string `json:"state"`
 		Attach  string `json:"attachment"`
 		Item    string `json:"item"`
+		Group   string `json:"group"` // B69.10: a chat's id, base64url
 		// B69.7: the travellers a booking is for, by id.
 		Travellers []string `json:"travellers"`
 		// B69.44: ask_owner's questions.
@@ -297,6 +312,25 @@ func (s *Server) runThreadTool(ctx context.Context, name, workspaceID, agentID s
 		}
 		return map[string]any{"approval": out, "note": "Your owner is asked to approve this plan. Nothing is booked or paid until they do; " +
 			"then book each item with service_book."}, nil
+	}
+	if name == "plan_share_to_group" { // B69.10
+		group, derr := base64.RawURLEncoding.DecodeString(strings.TrimRight(args.Group, "="))
+		if derr != nil || len(group) == 0 {
+			return nil, &toolRefusal{"name the chat by its id, base64url"}
+		}
+		out, err := s.threads.SharePlanToGroup(ctx, workspaceID, agentID, args.Plan, group, "agent:"+agentID)
+		if errors.Is(err, economy.ErrChatNotMember) || errors.Is(err, economy.ErrChatAgentNotOwner) {
+			return nil, &toolRefusal{"you can share a plan only into a chat you and your owner are both in"}
+		}
+		for _, e := range []error{economy.ErrPlanNotFound, economy.ErrPlanNotYours, economy.ErrAgentNotFound} {
+			if errors.Is(err, e) {
+				return nil, &toolRefusal{err.Error()}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"shared": out}, nil
 	}
 	if name == "travellers_list" {
 		out, err := s.threads.AgentTravellers(ctx, workspaceID, agentID)

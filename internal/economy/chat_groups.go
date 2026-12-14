@@ -2,6 +2,7 @@ package economy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -67,15 +68,17 @@ type ChatGroup struct {
 }
 
 // ChatGroupEvent is one membership event: kind added, removed, left, made_admin or made_member; or B68.102's
-// agent_ask_everyone, agent_ask_owner or agent_ask_pending, an admin (By) setting who may ask an agent.
+// agent_ask_everyone, agent_ask_owner or agent_ask_pending, an admin (By) setting who may ask an agent; or B69.10's
+// plan_shared, plan_unshared, plan_locked or plan_unlocked, a line about an agent's plan (Plan) in the chat.
 type ChatGroupEvent struct {
-	ID      int64           `json:"id"`
-	Seq     int64           `json:"seq"` // the message it came with
-	Kind    string          `json:"kind"`
-	By      *string         `json:"by"` // the chat profile's id of who did it; null when Lens did
-	Subject *string         `json:"person"`
-	Agent   *ChatGroupAgent `json:"agent,omitempty"` // B68.39: the AI agent added, removed or gone, when it is one
-	At      time.Time       `json:"at"`
+	ID      int64              `json:"id"`
+	Seq     int64              `json:"seq"` // the message it came with
+	Kind    string             `json:"kind"`
+	By      *string            `json:"by"` // the chat profile's id of who did it; null when Lens did
+	Subject *string            `json:"person"`
+	Agent   *ChatGroupAgent    `json:"agent,omitempty"` // B68.39: the AI agent added, removed or gone, when it is one
+	Plan    *ChatGroupPlanLine `json:"plan,omitempty"`  // B69.10: the plan a plan's line is about, and what it says
+	At      time.Time          `json:"at"`
 }
 
 // chatGroupRole is userID's role in groupID inside tx: "" when they hold none. In a room's group (B68.40) the room
@@ -436,7 +439,7 @@ func (s *DualTokenStore) FetchChatGroupEvents(ctx context.Context, userID, devic
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `SELECT e.id, e.seq, e.kind, a.id, s.id, e.created_at, `+chatGroupAgentColumns+` FROM chat_group_events e
+	rows, err := tx.Query(ctx, `SELECT e.id, e.seq, e.kind, a.id, s.id, e.created_at, `+chatGroupAgentColumns+`, e.detail FROM chat_group_events e
 		LEFT JOIN chat_profiles a ON a.user_id = e.actor_id
 		LEFT JOIN chat_profiles s ON s.user_id = e.subject_id
 		`+chatGroupAgentJoinEvents+`
@@ -449,10 +452,17 @@ func (s *DualTokenStore) FetchChatGroupEvents(ctx context.Context, userID, devic
 	for rows.Next() {
 		var e ChatGroupEvent
 		var a chatGroupAgentRow
-		if err := rows.Scan(&e.ID, &e.Seq, &e.Kind, &e.By, &e.Subject, &e.At, &a.id, &a.name, &a.owner, &a.ownerName); err != nil {
+		var detail []byte
+		if err := rows.Scan(&e.ID, &e.Seq, &e.Kind, &e.By, &e.Subject, &e.At, &a.id, &a.name, &a.owner, &a.ownerName, &detail); err != nil {
 			return nil, err
 		}
 		e.Agent = a.agent()
+		if detail != nil {
+			e.Plan = &ChatGroupPlanLine{}
+			if err := json.Unmarshal(detail, e.Plan); err != nil {
+				return nil, fmt.Errorf("economy: chat groups: %w", err)
+			}
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
