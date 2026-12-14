@@ -57,6 +57,8 @@ var (
 	ErrPlan       = errors.New("economy: plan")
 	// ErrPlanClosed is a change to a plan that is booked or cancelled.
 	ErrPlanClosed = errors.New("economy: this plan is booked or cancelled, and no longer changes")
+	// ErrPlanLocked is a change to the items of a plan its owner locked (B69.10).
+	ErrPlanLocked = errors.New("economy: this plan is locked by its owner: its items and prices don't change until it is unlocked")
 )
 
 // PlanItem is one item of a plan, as its service quoted it when the agent's search answered it.
@@ -98,9 +100,19 @@ type Plan struct {
 	Status    string      `json:"status"` // draft | shared | booked | cancelled
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
+	Locked    *PlanLock   `json:"locked"` // B69.10: null unless its owner locked it and its prices still hold
 	Days      []string    `json:"days"`
 	Items     []PlanItem  `json:"items"`
 	Totals    []PlanTotal `json:"totals"`
+
+	lockedAt, lockedUntil *time.Time
+}
+
+// PlanLock is a plan its owner locked (B69.10): when, and until when its items and prices stay as they are, the
+// earliest time one of its chosen prices holds until.
+type PlanLock struct {
+	At    time.Time `json:"at"`
+	Until time.Time `json:"until"`
 }
 
 // PlanComparison is two items of one plan side by side. Cheaper is "a" or "b" when both are priced in one currency
@@ -124,6 +136,9 @@ func EachPerson(totalMinor int64, people int) int64 {
 
 // finish fills p's days and totals from its items.
 func (p *Plan) finish() {
+	if p.lockedAt != nil && p.lockedUntil != nil {
+		p.Locked = &PlanLock{At: *p.lockedAt, Until: *p.lockedUntil}
+	}
 	if p.Items == nil {
 		p.Items = []PlanItem{}
 	}
@@ -182,6 +197,10 @@ func (s *DualTokenStore) recordSearchOptions(ctx context.Context, workspaceID, a
 			return fmt.Errorf("economy: keep the search's options: %w", err)
 		}
 	}
+	// B69.10: a locked plan's chosen price quoted differently ends its lock.
+	if err := unlockOnNewPrices(ctx, tx, workspaceID, agentID, providerID, opts); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -223,10 +242,12 @@ func (s *DualTokenStore) CreatePlan(ctx context.Context, workspaceID, agentID, t
 	return p, tx.Commit(ctx)
 }
 
-const planColumns = `id, agent_id, title, people, status, created_at, updated_at`
+// planColumns reads a plan; its lock only while it holds (B69.10).
+const planColumns = `id, agent_id, title, people, status, created_at, updated_at,
+	CASE WHEN locked_until > now() THEN locked_at END, CASE WHEN locked_until > now() THEN locked_until END`
 
 func planDest(p *Plan) []any {
-	return []any{&p.ID, &p.AgentID, &p.Title, &p.People, &p.Status, &p.CreatedAt, &p.UpdatedAt}
+	return []any{&p.ID, &p.AgentID, &p.Title, &p.People, &p.Status, &p.CreatedAt, &p.UpdatedAt, &p.lockedAt, &p.lockedUntil}
 }
 
 const planItemColumns = `id, plan_id, provider_id, ref, kind, COALESCE(to_char(day, 'YYYY-MM-DD'), ''), title, place, starts_at, ends_at,
@@ -363,6 +384,9 @@ func (s *DualTokenStore) AddPlanOption(ctx context.Context, workspaceID, agentID
 	if err != nil {
 		return p, it, err
 	}
+	if p.Locked != nil {
+		return p, it, ErrPlanLocked
+	}
 	var raw []byte
 	err = tx.QueryRow(ctx, `SELECT option FROM service_search_options WHERE workspace_id = $1 AND agent_id = $2 AND provider_id = $3 AND ref = $4`,
 		workspaceID, agentID, providerID, ref).Scan(&raw)
@@ -457,8 +481,10 @@ func (s *DualTokenStore) changePlanItem(ctx context.Context, workspaceID, planID
 		return Plan{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := openPlan(ctx, tx, workspaceID, "", planID); err != nil {
+	if p, err := openPlan(ctx, tx, workspaceID, "", planID); err != nil {
 		return Plan{}, err
+	} else if p.Locked != nil {
+		return Plan{}, ErrPlanLocked
 	}
 	var state string
 	if err := tx.QueryRow(ctx, `SELECT state FROM plan_items WHERE id = $1 AND plan_id = $2 AND workspace_id = $3`, id, planID, workspaceID).

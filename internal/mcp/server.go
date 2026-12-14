@@ -538,7 +538,8 @@ func (s *Server) handleToolsCall(ctx context.Context, id, paramsRaw json.RawMess
 	switch params.Name {
 	case "agent_balance", "agent_request_approval", "agent_request_limit", "agent_pay", "agent_receipt", "read_owner_messages", "message_owner", "service_suggest_connect", "service_search",
 		"plan_create", "plan_add_option", "plan_get", "get_message_attachment", "service_book", "travellers_list", "plan_request_approval",
-		"ask_owner": // B69.44
+		"ask_owner",           // B69.44
+		"plan_share_to_group": // B69.10
 		if s.agentBank == nil || (isThreadTool(params.Name) && s.threads == nil) {
 			return rpcErr(id, rpcErrMethodNotFnd, "unknown tool: "+params.Name)
 		}

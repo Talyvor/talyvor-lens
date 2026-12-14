@@ -60,6 +60,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"service_book":            {"Book a plan's item", moves},          // B69.6
 	"travellers_list":         {"Travellers on file", reads},          // B69.7
 	"plan_request_approval":   {"Ask to approve a whole plan", moves}, // B69.9
+	"plan_share_to_group":     {"Share a plan into a chat", moves},    // B69.10
 
 	"wallet_send":            {"Send credits or USDC", moves},
 	"wallet_request":         {"Request credits or USDC", moves},
