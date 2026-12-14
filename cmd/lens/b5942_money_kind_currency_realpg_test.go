@@ -23,6 +23,7 @@ import (
 // a fiat workspace a USDC address and a USDC account, and either is refused a conversion across the sides, each 409
 // wrong_money_kind with the workspace's kind and nothing on the ledger; a hybrid workspace is refused none of them.
 func TestB5942_EitherRoutesJudgeTheMoneyTheyName(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	registry := partners.NewRegistry(nil)

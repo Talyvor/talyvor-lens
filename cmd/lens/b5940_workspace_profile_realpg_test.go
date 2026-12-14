@@ -20,6 +20,7 @@ import (
 // A new Business workspace reads back its country and registration number, through the store and the account route;
 // a later sign-in naming others changes neither.
 func TestB5940_BusinessWorkspaceKeepsItsCountryAndRegistrationNumber(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	bank := economy.NewDualTokenStore(nil, pool, nil)
@@ -62,6 +63,7 @@ func TestB5940_BusinessWorkspaceKeepsItsCountryAndRegistrationNumber(t *testing.
 // A Personal workspace keeps its country; a registration number on a Personal one, a country that is not an ISO 3166-1
 // alpha-2 code and a registration number over 64 characters are each a 400 that makes nothing.
 func TestB5940_PersonalWorkspaceAndRefusedProfiles(t *testing.T) {
+	t.Parallel()
 	mgr, pool := provisionManager(t)
 	ctx := context.Background()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

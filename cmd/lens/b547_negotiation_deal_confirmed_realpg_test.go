@@ -34,6 +34,7 @@ import (
 // signs, and the other party's own mandate, and the refusal is byte for byte an invalid-mandate refusal. A mandate is
 // confirmed once, and not once it has ended.
 func TestB547_ADealHoldsOnlyOnceTheCounterpartyConfirmsIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB, wsC, wsD, rpID, origin = "ws-b547-buyer", "ws-b547-rival", "ws-b547-squatter", "ws-b547-acme", "app.talyvor.com", "https://app.talyvor.com"

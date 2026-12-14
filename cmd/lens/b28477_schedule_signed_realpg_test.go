@@ -101,6 +101,7 @@ func b28477Keyed(t *testing.T, ws string) (pool *pgxpool.Pool, store *economy.Du
 // B28.477 — once the workspace has a key, creating a schedule takes the owner's signature over exactly that schedule:
 // unsigned, or signed over another one, it is 403 and no schedule is made and nothing is paid; signed, it is made and pays.
 func TestB28477_CreatingAScheduleIsSignedOnceTheWorkspaceHasAKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const ws = "ws-b28477-create"
 	pool, store, call, signed, payer, payee, _ := b28477Keyed(t, ws)
@@ -164,6 +165,7 @@ func TestB28477_CreatingAScheduleIsSignedOnceTheWorkspaceHasAKey(t *testing.T) {
 // are 403 and the schedule is unchanged and pays as before. A smaller amount, a slower cadence, an earlier end and
 // pausing apply at once. (A workspace with no key edits and resumes at once, as TestB28347_* prove.)
 func TestB28477_LooseningOrResumingAScheduleIsSignedAndTighteningAppliesAtOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const ws = "ws-b28477-edit"
 	pool, store, call, signed, payer, payee, other := b28477Keyed(t, ws)

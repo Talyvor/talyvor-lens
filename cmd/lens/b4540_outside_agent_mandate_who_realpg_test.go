@@ -33,6 +33,7 @@ import (
 // a verified agent's item names the mandate with no counterparty rule, and a signed-but-unchecked one's carries
 // counterparty.min_trust. Neither is paid: an outside agent's request always waits for the owner.
 func TestB4540_OutsideAgentRequestJudgedByTheMandatesWho(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b4540", "app.talyvor.com", "https://app.talyvor.com"

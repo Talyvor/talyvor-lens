@@ -21,6 +21,7 @@ import (
 // that signed in three hours ago, sending the header set to now and the right recovery code, is refused and adds no
 // key; the same, refreshed through /v1/auth/refresh, is refused too; a token minted now is let in.
 func TestB5060_AnOldSessionCannotWriteItsOwnSignInTime(t *testing.T) {
+	t.Parallel()
 	e, store := b5548NewEnv(t)
 	ctx := context.Background()
 	const ws = "ws-b5060-signin"

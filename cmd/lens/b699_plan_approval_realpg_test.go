@@ -23,6 +23,7 @@ import (
 // whose kept digest or items no longer match what was signed books nothing under it. Another agent and another
 // workspace are refused, and the package guard judges the whole plan.
 func TestB699_OneSignedYesForAWholePlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newB621World(t, "ws-b699")
 	store, ws, juno := w.b.store, w.ws, w.payer

@@ -30,6 +30,7 @@ import (
 // details; with the owner's passkey it changes, the name is checked afresh at the new bank, and a payment to the payee
 // within 24 hours of the change is held with nothing on the ledger. After 24 hours it is paid.
 func TestPayeeDetailsChange_NeedsAPasskeyAndHoldsPaymentsFor24Hours(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b41112-details", "app.talyvor.com", "https://app.talyvor.com"

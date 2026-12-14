@@ -14,6 +14,7 @@ import (
 // the owner approved from it: an approved address is paid and posts, one the owner has not approved is refused, and a
 // sanctioned one is refused and opens a case — neither of those moves a micro-USDC.
 func TestB3033_ACompanyPaysAnApprovedUSDCAddressFromItsOwnAccountAndNeverAnUnlistedOrSanctionedOne(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3033"

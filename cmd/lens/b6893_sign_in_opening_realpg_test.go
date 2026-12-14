@@ -21,6 +21,7 @@ import (
 // limiter in a bucket of its own for the caller's address, and a site has at most so many sign-ins waiting at once:
 // over either it answers 429 and never redirects, and no row is added beyond the cap.
 func TestB6893_OpeningSignInsIsLimitedPerAddressAndCappedPerSite(t *testing.T) {
+	t.Parallel()
 	c := &b6858SignIn{b6823People: newB6823People(t, "ws-b6893"), biz: "ws-b6893-biz"}
 	mr := miniredis.RunT(t)
 	limiter := ratelimit.New(redis.NewClient(&redis.Options{Addr: mr.Addr()}), []ratelimit.RateRule{{RequestsPerMinute: 5}})

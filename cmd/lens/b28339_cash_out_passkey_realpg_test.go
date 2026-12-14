@@ -27,6 +27,7 @@ import (
 // signature, or one over another cash-out's challenge, the request is refused and no posting is written. Signed by the
 // passkey or the phone over that cash-out's own challenge, the credits are held to be paid, and that signature is spent.
 func TestB28339_CashOutTakesAPasskeyOrThePhonesKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b28339", "app.talyvor.test", "https://app.talyvor.test"

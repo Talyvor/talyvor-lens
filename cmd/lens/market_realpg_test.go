@@ -18,6 +18,7 @@ import (
 // listing carrying a secret (or personal data, or — outside an evaluation — a prompt injection) is
 // refused at publish, with nothing stored.
 func TestMarketRoutes_PublishOfEachKindVersionsAndTheScan(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	r := chi.NewRouter()
@@ -153,6 +154,7 @@ func TestMarketRoutes_PublishOfEachKindVersionsAndTheScan(t *testing.T) {
 // B17.34 — a publish sent again with the same Idempotency-Key (a retry through a deploy's restart) answers
 // the listing it made and publishes no second one; another key publishes another.
 func TestMarketRoutes_PublishSentAgainWithItsKeyPublishesOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	r := chi.NewRouter()
 	mountMarketRoutes(r, market.NewStore(pool))

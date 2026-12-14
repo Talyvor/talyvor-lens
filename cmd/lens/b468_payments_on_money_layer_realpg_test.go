@@ -168,6 +168,7 @@ func b468Audit(t *testing.T, store *economy.DualTokenStore, ws, subject string, 
 // linked into the audit trail with the partner's reference; one the partner refuses releases its hold and tells the
 // workspace's phones in plain words.
 func TestB468_APaymentOutIsTheMoneyLayersTransferAndARefusalTellsThePhone(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b468-sandbox"
 	b := newB468Payer(t, pool, ws, "GBP", economy.OutsidePayee{Name: "Ada Lovelace", Country: "GB", SortCode: "200000", AccountNumber: "55779911"},
@@ -205,6 +206,7 @@ func TestB468_APaymentOutIsTheMoneyLayersTransferAndARefusalTellsThePhone(t *tes
 // webhook again is refused, and another about the same booking changes nothing; one Swan rejects later releases its
 // hold and tells the phone.
 func TestB468_ASEPAPaymentOnSwanIsMadeOnceAndItsWebhookSettlesItOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b468-swan"

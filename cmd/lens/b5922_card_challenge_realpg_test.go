@@ -29,6 +29,7 @@ import (
 // to the owner. An unsigned answer is refused, even in a workspace that has no key; the owner's signed yes goes back
 // to the issuer; a challenge nobody answers is declined to the issuer at its deadline.
 func TestB5922_CardChallengeWaitsForTheOwnersSignedAnswer(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5922"

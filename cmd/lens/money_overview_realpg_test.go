@@ -20,6 +20,7 @@ import (
 // and for each agent. Money moved from the company to its agent is in for the agent and nothing for the company; the
 // runway is the balance over the last 30 days' spend; a weekly standing order and a mandate are what is due.
 func TestMoneyOverview_TotalsEqualTheLedgerBalances(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3028-overview"

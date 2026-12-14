@@ -17,6 +17,7 @@ import (
 // B28.94 — /forecast gives each agent what it holds and when that runs out at its pace so far this month, written in
 // the agent's own time zone; an agent that has spent nothing this month does not run out.
 func TestAgentForecast_GivesBalanceAndRunsOutAtInTheAgentsTimeZone(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-forecast-runs-out"

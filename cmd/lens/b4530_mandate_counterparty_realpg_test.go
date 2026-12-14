@@ -23,6 +23,7 @@ import (
 // signed with an operator list, it allows an agent signed by a named domain and refuses one signed by another. Both
 // are judged before the limits, and a mandate without a "who" keeps the form it was signed in before B45.30.
 func TestB4530_MandateRulesOnTheCounterpartysTrustAndOperator(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b4530-who", "app.talyvor.com", "https://app.talyvor.com"

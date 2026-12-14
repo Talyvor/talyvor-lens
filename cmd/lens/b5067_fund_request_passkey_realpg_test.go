@@ -27,6 +27,7 @@ import (
 // challenge, is refused 403 and posts nothing. Signed over that request's own challenge, by the passkey or the phone, it
 // funds the agent once. Checked on agent_postings, never on a status code alone.
 func TestB5067_AFundRequestIsApprovedOnlyWithTheWorkspacesKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const rpID, origin = "app.talyvor.test", "https://app.talyvor.test"

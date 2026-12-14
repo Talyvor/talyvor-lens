@@ -20,6 +20,7 @@ import (
 // spend, its card says active, frozen or none and its last decline in words, a paused agent reads paused, and another
 // workspace's agent is 404.
 func TestAgentSummary_OneReadGivesThePageAtOneMoment(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b5712", "ws-b5712-other"

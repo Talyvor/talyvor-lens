@@ -24,6 +24,7 @@ import (
 // raised by it and lowered back once the approval expires. Set to realtime, the programme is today's path: nothing is
 // approved first, and the issuer asks Lens at each payment.
 func TestB5921_PreapprovedProgrammeMakesNoCardUntilTheOwnerApproves(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5921"

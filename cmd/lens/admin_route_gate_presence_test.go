@@ -266,6 +266,7 @@ func adminRegistrationSites(t *testing.T) []adminSite {
 const adminSiteFloor = 20
 
 func TestEveryAdminRegistrationReachesAnAuthorizationDecision(t *testing.T) {
+	t.Parallel()
 	sites := adminRegistrationSites(t)
 	if len(sites) < adminSiteFloor {
 		t.Fatalf("only %d /v1/admin registration sites found, want >= %d — the sweep is broken, "+

@@ -28,6 +28,7 @@ import (
 // signature saves nothing else; lowering a limit saves unsigned; a rollback to a looser version and a boost need the
 // signature; a workspace with no key saves as before.
 func TestB5513_LooseningRulesIsSignedTighteningIsNot(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

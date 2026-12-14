@@ -25,6 +25,7 @@ import (
 // flagged for an operator), the same key for
 // another amount, live money before pay_by_bank is cleared, and an agent's key.
 func TestBankTopUp_CreditsLandOnlyOnTheSettledWebhook(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3026-bank"

@@ -30,6 +30,7 @@ func (credentialAuth) Authenticate(r *http.Request) (*auth.AuthContext, error) {
 // every workspace's spend, held LENS and last activity, synthetic workspaces apart, and refuse everyone
 // else — a workspace's own key, and any write.
 func TestOperatorWorkspaceReads_SpendHeldAndLastActivityPerWorkspace_AdminOnly(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	for _, ws := range []struct {

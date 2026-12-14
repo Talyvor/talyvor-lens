@@ -25,6 +25,7 @@ import (
 // POST …/pause lists that one "frozen", the credential route is 409 and wallet_credential hands the agent none. On
 // the simple protocol CI leg this is the path whose tool-call log failed production with 22P02.
 func TestB17176_AnAgentsKYACredentialThroughTheTestersRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b17176"
 	store := economy.NewDualTokenStore(nil, pool, nil)

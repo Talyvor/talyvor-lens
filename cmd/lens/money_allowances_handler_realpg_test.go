@@ -20,6 +20,7 @@ import (
 // company's GBP account into the agent's; the agent spends £50.00; month two sweeps the £150.00 left back and pays
 // £200.00 again. Each is read off the postings on both accounts, and a month ticked twice pays once.
 func TestMoneyAllowances_TwoMonthsFundAndSweepBackOnBothAccounts(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b3027-allowances"

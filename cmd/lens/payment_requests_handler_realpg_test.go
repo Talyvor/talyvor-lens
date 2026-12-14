@@ -33,6 +33,7 @@ import (
 // same key with a changed amount answers 409; £90 to the plumber is auto from chat and needs approval by voice; bank
 // details in the arguments are refused; and no ledger row is written.
 func TestPaymentRequests_PreparedNeverPaid(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b403-requests", "app.talyvor.com", "https://app.talyvor.com"

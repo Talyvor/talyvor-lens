@@ -30,6 +30,7 @@ import (
 // ticket, and every key is 403. The item turns booked, and the plan turns booked once every chosen item is. The thread
 // shows each booking naming the service.
 func TestB698_TicketsAndBookingCodesKeptInThePlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newB621World(t, "ws-b698")
 	store, ws, juno := w.b.store, w.ws, w.payer

@@ -52,6 +52,7 @@ func TestB568_PublicRoutesSayWhatIsBuiltAndCharged(t *testing.T) {
 // fees.Settings), true exactly when non-test code outside internal/plans (or internal/fees) reads that field, found
 // by type-checking every package in the module. So a flag can run neither ahead of the code nor behind it.
 func TestB568_BuiltAndChargedFollowTheCode(t *testing.T) {
+	t.Parallel()
 	reads := fieldReads(t, map[string]string{
 		"github.com/talyvor/lens/internal/plans": "Gates",
 		"github.com/talyvor/lens/internal/fees":  "Settings",

@@ -23,6 +23,7 @@ import (
 // freight carrier refused, and the ledger gains no row for it; a charge at a software merchant goes through. The rules
 // read back as they were saved, and a category blocked once refuses its merchants too.
 func TestB6143_AnAgentsRulesHoldMerchantsAndCategories(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6143"
@@ -102,6 +103,7 @@ func TestB6143_AnAgentsRulesHoldMerchantsAndCategories(t *testing.T) {
 // B61.43 — a one-time card the owner approved for an agent pays only in the agent's merchant categories too: its charge
 // at a freight carrier, when the agent may pay only in software, is refused and spends nothing from the card's hold.
 func TestB6143_AOneTimeCardFollowsTheAgentsMerchantCategories(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6143-once"

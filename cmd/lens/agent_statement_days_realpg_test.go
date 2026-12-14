@@ -18,6 +18,7 @@ import (
 // B57.13 — ?group=day counts an agent's days in its rules' time zone and says which, the workspace's in UTC; ?limit=
 // pages; the CSV stays one row per posting.
 func TestAgentStatementRoutes_GroupByDayInTheAgentsZone(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5713-routes"

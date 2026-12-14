@@ -20,6 +20,7 @@ import (
 // not kept, while the same payment from the app is prepared; amounts that would wrap int64 past the limit are refused
 // too; and the limit lists what Claude has prepared today.
 func TestAssistantLimits_ClaudeCappedAppNot(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, claude = "ws-b41114-limits", "mcp:tlv_oc_claude"

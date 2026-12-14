@@ -35,6 +35,7 @@ func (r b567Rails) Rails() []partners.Rail {
 // today, and changes only with the facts; /v1/wallets/capabilities labels each capability for the caller's workspace,
 // its plan and whether it is synthetic; /status.json labels each rail's capabilities.
 func TestB567_LabelsFollowTheFacts(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := economy.WithUseCountry(context.Background(), "GB") // the clearance below lists GB
 	const free, enterprise, synthetic = "ws-b567-free", "ws-b567-ent", "s-b567-test"

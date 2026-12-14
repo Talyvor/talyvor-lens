@@ -24,6 +24,7 @@ import (
 // transfer changes nothing. An address the owner has not approved is refused before anything is held or sent, and one
 // Circle refuses releases its hold.
 func TestB4618_AnAgentPaysAnApprovedUSDCAddressThroughCircleOnceAndItsNotificationSettlesItOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4618-circle"

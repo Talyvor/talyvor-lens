@@ -23,6 +23,7 @@ import (
 // the week begins again at midnight on Monday in the budget's own time zone, and the next week's spending raises its
 // alerts afresh. A card's cap and an agent's daily limit raise theirs at the same points.
 func TestB534_BudgetsAlertAt50And80And100OncePerPeriod(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b534"

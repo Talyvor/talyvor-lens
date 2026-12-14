@@ -32,6 +32,7 @@ func (p fixedPrices) Price(context.Context, string, string) (*big.Rat, error) { 
 // deposit at the test figure the server wires ($3,000), the send at $3,500. Neither moves the ledger, whose chain
 // accounts are in USDC. The accountant's export then shows the send's gain, first in, first out.
 func TestB4828_EveryTokenSeenAndValuedWhenItMoves(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("LENS_TEST_DEVNET_CONTRACTS")
 	if dir == "" {
 		t.Skip("LENS_TEST_DEVNET_CONTRACTS is not set: run scripts/devnet-contracts.sh DIR and set it to DIR")
@@ -159,6 +160,7 @@ func (p downOnce) Price(context.Context, string, string) (*big.Rat, error) {
 // look — never posted again. Here 25 USDC comes in while the price adapter is down: it posts once, with no value, and
 // the next Confirm values it at 2500 cents, leaving the ledger's one entry as it was.
 func TestB4828_AMovementNotValuedWhenItMovedIsValuedNext(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("LENS_TEST_DEVNET_CONTRACTS")
 	if dir == "" {
 		t.Skip("LENS_TEST_DEVNET_CONTRACTS is not set: run scripts/devnet-contracts.sh DIR and set it to DIR")

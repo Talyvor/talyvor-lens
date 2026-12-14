@@ -21,6 +21,7 @@ import (
 // whole balance and revokes its key; the in-flight request still settles, and the key then writes no hold —
 // even though the settle's refund left the agent a balance that would cover it.
 func TestAgentRoutes_ArchivingSweepsTheBalanceInOneWithdrawAndTheKeyThenWritesNoHold(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-lifecycle"

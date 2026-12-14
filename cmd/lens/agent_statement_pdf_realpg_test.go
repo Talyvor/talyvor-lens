@@ -18,6 +18,7 @@ import (
 // B28.328 — the owner downloads an agent's statement for any period as a PDF, and its opening and closing balances
 // are the JSON statement's for the same period.
 func TestAgentStatementRoutes_PDFForAnyPeriod(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28328-routes"

@@ -32,6 +32,7 @@ func (headerAdmin) Authenticate(r *http.Request) (*auth.AuthContext, error) {
 // holdback window are refunded — asserted on the market_refunds rows, the seller's earnings and the credits
 // Stripe was asked for.
 func TestMarketSafety_HeldAtReviewReportedTakenDownAndRefunded(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer, reporter, secret = "ws-safe-seller", "ws-safe-buyer", "ws-safe-reporter", "whsec_market_safety"

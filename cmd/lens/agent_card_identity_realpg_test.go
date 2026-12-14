@@ -65,6 +65,7 @@ func verifyCardWithPublishedKey(jwks, card []byte) error {
 // B45.23 — the DONE line: a card verifies with the published key, and fails after one changed byte or after its key
 // is revoked; Talyvor's own card verifies with its own.
 func TestAgentCard_VerifiesWithThePublishedKeyAndFailsAfterAChangedByteOrRevocation(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	unconfirmedAccounts(t, pool) // B61.52: this test's own checks are the account's
 	ctx := context.Background()

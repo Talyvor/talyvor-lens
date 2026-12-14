@@ -122,6 +122,7 @@ func b5515NewWorkspace(t *testing.T, store *economy.DualTokenStore, r chi.Router
 // signs nothing and is no longer offered; revoking the phone key next is refused with the last-key sentence and the phone
 // still signs; GET …/agents/keys lists the active keys only; two removals at once in a two-key workspace leave one key.
 func TestB5515_AnyKeyButTheLastCanBeRemoved(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5515-keys"
@@ -245,6 +246,7 @@ func TestB5515_AnyKeyButTheLastCanBeRemoved(t *testing.T) {
 // for that account; no workspace key, admin or not, removes or revokes a key (B50.33); and registering a removed passkey
 // again is refused in words, not with a 500.
 func TestB5515_TheKeyThatOwnsAnAccountStaysAndOnlyTheOwnerRemoves(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5515-owner"
@@ -304,6 +306,7 @@ func TestB5515_TheKeyThatOwnsAnAccountStaysAndOnlyTheOwnerRemoves(t *testing.T) 
 // B55.15 with B41.116 — a passkey a lockdown revoked is not a live key: GET …/agents/keys leaves it out, the phone key
 // beside it is then the last key and is never revoked, and the revoked passkey can still be removed.
 func TestB5515_APasskeyALockdownRevokedIsNotALiveKey(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5515-revoked"

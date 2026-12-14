@@ -22,6 +22,7 @@ import (
 // approver agent (B45.28) also reads the requests of the agent it approves for, which it is asked to approve. The owner
 // reads every approval, and a key from another workspace reads none of this one's.
 func TestB28476_AnAgentsKeyReadsOnlyItsOwnApprovals(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b28476", "ws-b28476-other"

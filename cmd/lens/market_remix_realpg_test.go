@@ -18,6 +18,7 @@ import (
 // listing whose policy is none is refused and writes no grant; a workspace without a grant cannot declare that listing
 // as a parent; with one, its remix publishes with the locked share.
 func TestMarketRemix_AcceptingTheLicenceOpensTheArtifactAndLocksTheShare(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, remixer, stranger = "ws-remix-seller", "ws-remix-remixer", "ws-remix-stranger"

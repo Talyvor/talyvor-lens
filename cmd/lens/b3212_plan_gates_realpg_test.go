@@ -19,6 +19,7 @@ import (
 // answered 402 naming LENS_PLAN_GATES, Studio and Company; /v1/public/plan-gates serves Nicolai's values, and
 // /v1/public/plans both ladders with each plan's price in every currency.
 func TestB3212_TheConsoleIsToldWhichPlanAllowsIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	const ws = "ws-b3212-console"
 	r := chi.NewRouter()

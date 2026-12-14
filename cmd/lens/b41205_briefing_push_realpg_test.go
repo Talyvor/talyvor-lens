@@ -27,6 +27,7 @@ import (
 // B41.205 — with the push hour unset no briefing is pushed; with it set and one subscription, the minute ticks that
 // morning push exactly one, and it decrypts to the briefing's Line.
 func TestBriefingPush_OneAMorningReadingTheLine(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-briefing-push"

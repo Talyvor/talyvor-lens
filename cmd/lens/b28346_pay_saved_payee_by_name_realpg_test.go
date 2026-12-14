@@ -20,6 +20,7 @@ import (
 // of that name, in any case and spacing, and writes the same postings paying it by id does. A name two saved payees
 // share, or none has, pays nothing. The challenge a person signs, asked by name, is the one asked by id. Read off postings.
 func TestB28346_PaySavedPayeeByNameWritesTheSamePostingsAsByID(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28346-pay-by-name"

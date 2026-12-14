@@ -18,6 +18,7 @@ import (
 // B50.24 — an agent's own key reads only its own forecast, alerts and book entry: never another agent's, nor the
 // workspace's totals. The owner still reads every agent's.
 func TestAgentForecastAlertsBook_AnAgentsKeySeesOnlyItsOwnEntry(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-own-forecast"

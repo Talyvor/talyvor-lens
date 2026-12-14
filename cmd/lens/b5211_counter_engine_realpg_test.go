@@ -24,6 +24,7 @@ func (f b5211Model) Infer(_ context.Context, _, prompt string) (string, error) {
 // instructions is read into terms and changes nothing, and Counter's counter is short of the walk-away, never names
 // it, and is on the term sheet; an altered mandate allows no plan and no move.
 func TestB5211_CounterEngineThroughTheRoutes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b5211-buyer", "app.talyvor.com", "https://app.talyvor.com"

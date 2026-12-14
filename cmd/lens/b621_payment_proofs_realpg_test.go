@@ -18,6 +18,7 @@ import (
 // has the same record with no signature, naming the rule that passed it. Neither can be updated or deleted, a
 // signature over other fields does not verify, and another workspace's owner gets 404.
 func TestB621_EveryPaymentTheRulesLetThroughHasAProofRecord(t *testing.T) {
+	t.Parallel()
 	w := newB621World(t, "ws-b621-proofs")
 	ctx := context.Background()
 	read := func(who *auth.AuthContext, ws, id string) (int, economy.PaymentProof) {

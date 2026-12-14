@@ -20,6 +20,7 @@ import (
 // each side, GET …/agents/{id}/transfers lists the payout and both repayments with the loan's id — the same
 // loan_id the agent_transfers rows carry.
 func TestB2614_ALoansTransfersNameTheLoan(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	bank := economy.NewDualTokenStore(nil, pool, nil)

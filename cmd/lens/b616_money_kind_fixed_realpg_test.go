@@ -27,6 +27,7 @@ import (
 // 409 kind_fixed with its one sentence, and the kind reads back unchanged; so is asking for the challenge, and a change
 // with no signature. (The operator's set, and the provision call that sets the kind, are TestB596_*.)
 func TestB616_AnAccountsKindOfMoneyIsFixed(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	store := economy.NewDualTokenStore(nil, pool, nil)

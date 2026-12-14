@@ -37,6 +37,7 @@ import (
 // reconciliation and raised to the operator; the node's logs then find it and the ledger agrees again. Every check is on
 // the ledger's rows. CI's devnet job runs it (LENS_TEST_DEVNET_CONTRACTS and LENS_TEST_DATABASE_URL).
 func TestB486_EveryMovementSeenConfirmedAndReconciled(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("LENS_TEST_DEVNET_CONTRACTS")
 	if dir == "" {
 		t.Skip("LENS_TEST_DEVNET_CONTRACTS is not set: run scripts/devnet-contracts.sh DIR and set it to DIR")

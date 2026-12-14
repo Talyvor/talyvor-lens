@@ -56,6 +56,7 @@ func freshWorkspace(t *testing.T, pool *pgxpool.Pool, wsID string) {
 
 // A NEW workspace that says nothing about pooling gets the #357 default: poolable.
 func TestRegister_PoolingFieldAbsent_StoresDefaultTrue(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	freshWorkspace(t, pool, wsConsentAbsent)
 
@@ -72,6 +73,7 @@ func TestRegister_PoolingFieldAbsent_StoresDefaultTrue(t *testing.T) {
 // not express: before this change the explicit false decoded to Go's zero value, was
 // indistinguishable from "absent", and was overwritten by the default.
 func TestRegister_PoolingExplicitFalse_IsHonoured(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	freshWorkspace(t, pool, wsConsentFalse)
 
@@ -87,6 +89,7 @@ func TestRegister_PoolingExplicitFalse_IsHonoured(t *testing.T) {
 
 // An explicit true is honoured too (it agrees with the default, but it must not be treated as "absent").
 func TestRegister_PoolingExplicitTrue_IsHonoured(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	freshWorkspace(t, pool, wsConsentTrue)
 
@@ -103,6 +106,7 @@ func TestRegister_PoolingExplicitTrue_IsHonoured(t *testing.T) {
 // ⚠ #357's BOUNDARY, unchanged: an EXISTING opted-out workspace re-registered with the field ABSENT
 // stays false. The new-workspace default must never be applied retroactively.
 func TestRegister_ExistingOptOut_FieldAbsent_StaysFalse(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	freshWorkspace(t, pool, wsConsentExisting)
 
@@ -127,6 +131,7 @@ func TestRegister_ExistingOptOut_FieldAbsent_StaysFalse(t *testing.T) {
 // explicit `true` in a re-registration body must STILL not flip an existing opted-out workspace.
 // Honouring an explicit choice applies to CREATION only; consent is never re-granted retroactively.
 func TestRegister_ExistingOptOut_ExplicitTrue_StaysFalse(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	freshWorkspace(t, pool, wsConsentExistingT)
 
@@ -158,6 +163,7 @@ func TestRegister_ExistingOptOut_ExplicitTrue_StaysFalse(t *testing.T) {
 // exception is where consent bugs live. SetCachePoolable is the purpose-built path for changing an
 // existing workspace, and the response below makes the refusal VISIBLE rather than silent.
 func TestRegister_ExistingPoolable_ExplicitFalse_IsRefusedAndVisible(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 	const wsID = "ws-consent-existing-poolable"
 	freshWorkspace(t, pool, wsID)
@@ -195,6 +201,7 @@ func TestRegister_ExistingPoolable_ExplicitFalse_IsRefusedAndVisible(t *testing.
 // can RENDER it instead of guessing. It must report what was STORED — including when the caller's
 // explicit true was refused because the workspace already existed and had opted out.
 func TestRegister_ResponseReportsEffectivePoolingState(t *testing.T) {
+	t.Parallel()
 	reg, pool := wsRegisterManager(t)
 
 	decode := func(t *testing.T, body []byte) (id string, poolable *bool) {

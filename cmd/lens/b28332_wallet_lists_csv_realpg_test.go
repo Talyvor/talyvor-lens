@@ -24,6 +24,7 @@ import (
 // CSV with ?format=csv: on the migrated schema, each CSV has one row per item of the same route's JSON list, in its
 // order, and a memo a spreadsheet would run as a formula is written as text.
 func TestB28332_EachWalletListsCSVHasOneRowPerItemOfItsJSONList(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, earner = "ws-b28332", "ws-b28332-earner"

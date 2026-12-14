@@ -23,6 +23,7 @@ import (
 // B54.10 — an outside agent's payment request is for the agent its address names: a mandate scoped to that agent judges
 // it, and a paused agent's owner is not asked at all — without the owner's own words for the pause reaching the asker.
 func TestB5410_OutsideAgentRequestIsForTheAgentItAddresses(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b5410", "app.talyvor.com", "https://app.talyvor.com"
@@ -153,6 +154,7 @@ func TestB5410_OutsideAgentRequestIsForTheAgentItAddresses(t *testing.T) {
 // B54.10 — once the owner approves it, an outside agent's request pays from the addressed agent's own account in its
 // currency, and from the company's account when the agent holds none: the ledger says which.
 func TestB5410_AnApprovedOutsideRequestPaysFromTheAgentsAccountElseTheCompanys(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const rpID, origin = "app.talyvor.com", "https://app.talyvor.com"

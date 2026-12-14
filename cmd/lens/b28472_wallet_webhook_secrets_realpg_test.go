@@ -27,6 +27,7 @@ import (
 // kept in plain text before this is sealed by the next send and still signs. Without the KEK an endpoint cannot be
 // added at all.
 func TestB28472_ASecretReadFromTheTableIsNotTheSecret(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28472"
@@ -147,6 +148,7 @@ func TestB28472_ASecretReadFromTheTableIsNotTheSecret(t *testing.T) {
 // sweep with nothing new reads none of the old rows, a new row is read alone, and a row that commits late, dated just
 // before the newest one queued, is still queued once.
 func TestB28472_ASecondSweepWithNothingNewReadsNoOldRow(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b28472-sweep"

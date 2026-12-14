@@ -130,6 +130,7 @@ func planAllowances(t *testing.T, pool *pgxpool.Pool, ws string) map[string]econ
 // The exchange that takes a Solo account from 990 to 1,010 pays 1% of 10 and no more; after the line it pays 1% of
 // all of it; a plan change mid-month takes the new plan's line at once; a new month starts at zero; the fee rounds up.
 func TestB6158_SoloConvertsItsFirst1000FreeThenPaysOnThePartAbove(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6158-solo"
@@ -204,6 +205,7 @@ func TestB6158_SoloConvertsItsFirst1000FreeThenPaysOnThePartAbove(t *testing.T) 
 // Two exchanges racing at the line never both go free: eight agents of one Company account, each with a quote for the
 // last £10.00 of its 15,000 free, convert at once; one converts and the others are told to ask again.
 func TestB6158_ConversionsRacingAtTheLineNeverBothGoFree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// A pool of its own, so the race is at the allowance's lock and not for the pool (FOUND, B61.58; B50.54 screens
 	// before the transaction, so eight at once no longer need sixteen).
@@ -278,6 +280,7 @@ func TestB6158_ConversionsRacingAtTheLineNeverBothGoFree(t *testing.T) {
 // A Studio account's 10th local payment goes free and its 11th pays 0.20; a failed payment gives its free one back;
 // a new month starts at zero. The fee is held with the payment and posted to revenue when it completes.
 func TestB6158_StudioSendsTenLocalPaymentsFreeThenPays20p(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6158-studio"
@@ -334,6 +337,7 @@ func TestB6158_StudioSendsTenLocalPaymentsFreeThenPays20p(t *testing.T) {
 // A Company account's 5th international payment goes free and its 6th pays the fee; a quote priced free that another
 // payment beat to the last free one is refused, to be asked again; Fleet pays 20% less.
 func TestB6158_CompanySendsFiveInternationalPaymentsFree(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6158-company"
@@ -392,6 +396,7 @@ func TestB6158_CompanySendsFiveInternationalPaymentsFree(t *testing.T) {
 // allowance's own lock alone keeps a Studio account's last free payment to one of three sent at once, round after
 // round.
 func TestB6158_PaymentsRacingAtTheLineNeverBothGoFree(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b6158-payment-race"

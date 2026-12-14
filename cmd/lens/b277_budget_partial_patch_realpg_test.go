@@ -4,57 +4,19 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/budgets"
-	"github.com/talyvor/lens/internal/dbmigrate"
-	"github.com/talyvor/lens/migrations"
 )
 
 func b277DB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LENS_TEST_DATABASE_URL not set — skipping real-PG budget PATCH test")
-	}
-	const schema = "cmd_b277_budget_patch_realpg"
-	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.RuntimeParams["search_path"] = schema + ",public"
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			t.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return agentRoutesDB(t)
 }
 
 func b277Router(store *budgets.Store) *chi.Mux {
@@ -76,6 +38,7 @@ func b277Do(t *testing.T, r http.Handler, method, path, body string) (int, strin
 // thresholds, enforcement, period and end date the caller left out keep their
 // values, read back from the row.
 func TestB277_PatchOnlyLimitKeepsEveryOtherField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := b277DB(t)
 	store := budgets.NewStore(pool)
@@ -136,6 +99,7 @@ func TestB277_PatchOnlyLimitKeepsEveryOtherField(t *testing.T) {
 // B27.7 — no answer from the budget write routes carries the database's own
 // words, whichever way the write fails.
 func TestB277_BudgetWriteErrorsCarryNoDatabaseText(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := b277DB(t)
 	store := budgets.NewStore(pool)

@@ -28,6 +28,7 @@ func (a *keyAsker) AskAsKey(_ context.Context, _, keyID, _, _, _, _ string) (str
 // as a proxy key of the workspace's that Lens issued the agent when the prompt was scheduled — not refused for having
 // no key. A second schedule on the same agent issues no second key.
 func TestB17232_APromptScheduledOnAnAgentWithNoKeyIsAskedAsAKeyLensIssuedIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-prompt-key"

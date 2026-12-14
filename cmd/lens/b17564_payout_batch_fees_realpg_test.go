@@ -16,6 +16,7 @@ import (
 // whose free payment another payment took before the approval is not paid, and the account falls by exactly what
 // the paid rows were approved at.
 func TestPayoutBatch_PricesEachRowsFeeAndNeverPaysMoreThanApproved(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b17564-payout-fees"

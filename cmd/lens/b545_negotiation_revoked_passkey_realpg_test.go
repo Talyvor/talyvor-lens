@@ -19,6 +19,7 @@ import (
 // B54.5 — a passkey revoked in a lockdown signs no negotiation mandate: the mandate the lost phone signed before the
 // lockdown admits no further offer, a mandate it signs after is not kept, and prepare no longer names it as a signer.
 func TestB545_ARevokedPasskeySignsNoNegotiationMandate(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, rpID, origin = "ws-b545", "app.talyvor.com", "https://app.talyvor.com"

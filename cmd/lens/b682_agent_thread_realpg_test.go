@@ -27,6 +27,7 @@ import (
 // cursor, a key-shaped string is cut before it is kept, and the 61st message in a minute is refused, each asserted on
 // agent_thread_messages.
 func TestAgentThread_TheOwnerWritesAndReadsAndNobodyElseDoes(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other, secret = "ws-thread", "ws-thread-other", "b682-provision-secret"

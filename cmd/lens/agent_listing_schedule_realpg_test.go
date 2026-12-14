@@ -22,6 +22,7 @@ import (
 // B19.17 — a weekly schedule to a marketplace listing bills the payer's marketplace bill once a week, across
 // a restart, and a tick the agent's rules refuse is recorded refused and billed nothing.
 func TestAgentSchedule_AWeeklyPaymentToAListingIsBilledOnceAWeek(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer = "ws-seller", "ws-buyer"

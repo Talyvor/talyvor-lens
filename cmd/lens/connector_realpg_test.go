@@ -36,6 +36,7 @@ func (connectorMeter) MeterMarketUse(context.Context, string, string, int64, tim
 // where the listing is the one tool, and one call of it is one billed use on the buyer's marketplace bill, logged as
 // the agent's market_use; revoking the key behind the token ends it.
 func TestB41178_AListingAddedThroughTheConnectorIsOneBilledUse(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const seller, buyer, pub = "ws-b41178-seller", "ws-b41178-buyer", "https://lens.test"
@@ -263,6 +264,7 @@ func TestB41178_AListingAddedThroughTheConnectorIsOneBilledUse(t *testing.T) {
 // or nothing, like minting the key directly (B50.33): an admin-scoped workspace key cannot approve or deny one, and the
 // request it touched stays pending, so /oauth/token has nothing to issue until the owner decides it.
 func TestB5041_OnlyTheSignedInOwnerDecidesAConnectorRequest(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5041"

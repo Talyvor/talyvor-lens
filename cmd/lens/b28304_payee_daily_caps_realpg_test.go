@@ -20,6 +20,7 @@ import (
 // exactly one pay posting. The cap is the payee's alone, rules saved without it keep it, a company's cap counts
 // what its agents were paid, and an empty map clears the caps.
 func TestB28304_ExactlyOnePayPostingForThePairAfterASecondPaymentOverTheCapIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-payee-caps"

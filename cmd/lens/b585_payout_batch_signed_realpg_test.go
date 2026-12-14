@@ -28,6 +28,7 @@ import (
 // before a row was added, it is refused 403 with nothing on the ledger and the batch still awaiting approval; signed over
 // the batch as it stands, every valid row is paid once.
 func TestPayoutBatchApproval_PaysOnlyWithTheKeySignatureOverThatBatch(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b585-payout-signed"

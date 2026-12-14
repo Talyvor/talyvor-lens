@@ -145,6 +145,7 @@ func b6849Token(t *testing.T, server calls.Server, tok, call, device string) *ca
 // 403 for both; once Bob blocked Ada, her call is 403 too. The record keeps only the chat, the start, the end and
 // whether it was answered.
 func TestB6849_MemberDevicesGetTokensRingCarriesNothingNonMemberAndBlockedCaller403(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6849-calls")
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("OK")) }))
 	t.Cleanup(up.Close)

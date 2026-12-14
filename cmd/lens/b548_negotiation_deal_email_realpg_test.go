@@ -30,6 +30,7 @@ import (
 // counterparty's registrable domain via email, and it then blocks a second workspace exactly as an agent's
 // confirmation does.
 func TestB548_ACounterpartyConfirmsADealByDKIMSignedEmail(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const wsA, wsB, rpID, origin = "ws-b548-buyer", "ws-b548-rival", "app.talyvor.com", "https://app.talyvor.com"

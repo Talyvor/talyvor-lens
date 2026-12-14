@@ -27,6 +27,7 @@ import (
 // the challenge Lens issued for exactly that payment: unsigned, signed by another key, or signed for another amount it
 // pays nothing (nothing on the ledger); signed, it pays once, and the same request again answers that payment.
 func TestPhonePayment_PaysOnlyWithTheDeviceSignatureOverThatPayment(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5433-signed-pay"

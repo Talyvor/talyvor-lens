@@ -55,6 +55,7 @@ func b4611Pay(t *testing.T, store *economy.DualTokenStore, ws string, e economy.
 // Room's equal split pays each member who accepted its terms their share exactly once, the shares summing to the
 // total; a member without verified payout details is held, not paid, and is paid once they verify them.
 func TestB4611_EarningsArePaidOutOnceOnTheMoneyLayerAndAPayeeWithoutVerifiedDetailsIsHeld(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, seller, creator, member, unverified, viewer = "ws-b4611-room-owner", "ws-b4611-seller", "ws-b4611-creator", "ws-b4611-member",
@@ -203,6 +204,7 @@ func (f *b4611Payouts) Pay(_ context.Context, req money.Payout) (money.Result, e
 // B46.11 — through a fake payout partner switched on for payouts: a sale's payout is sent once however often it is
 // asked, waits until the partner's notification says it completed, and is settled once.
 func TestB4611_APayoutOnAFakePartnerIsSentOnceAndSettledOnceByItsNotification(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, seller = "ws-b4611-fake", "ws-b4611-fake-seller"

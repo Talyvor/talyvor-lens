@@ -25,6 +25,7 @@ import (
 // ledger, as JSON, CSV and PDF; the activity lists it newest first; and the accountant's export finds the one real
 // disposal among the movements on the chain and its gain. (Its chain side against a node is in TestB486_.)
 func TestB4814_WalletHistoryStatementsAndTaxExport(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4814"

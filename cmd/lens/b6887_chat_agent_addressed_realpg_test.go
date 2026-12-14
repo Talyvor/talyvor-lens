@@ -22,6 +22,7 @@ import (
 // in one pass make one turn, one reply and one charge, with those three marked as what it was asked. In a chat of only
 // Ada and Nova every one of Ada's lines is answered. Nova's own lines never start a turn.
 func TestB6887_AnAgentInAGroupAnswersOnlyWhenSomeoneWritesItsName(t *testing.T) {
+	t.Parallel()
 	c := newB6823People(t, "ws-b6887-named")
 	mountChatGroupRoutes(c.r, c.store)
 	ctx := context.Background()

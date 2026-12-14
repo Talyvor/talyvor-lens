@@ -39,6 +39,7 @@ func (f *fakeInvoiceCards) CreateInvoiceCheckoutSession(_ context.Context, p bil
 // B56.21: each payment is charged its fee once, 1% of the card payment (B61.58) and Stripe's £2.00, and 1% of the agent's
 // payment and of the transfer; Stripe's charge.refunded of the card payment returns it and gives its fee back.
 func TestInvoiceRoutes_AnInvoicePaidByCardOrByAnAgentPostsToTheIssuer(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, payerWS, secret = "ws-b3020-issuer", "ws-b3020-payer", "whsec_b3020"

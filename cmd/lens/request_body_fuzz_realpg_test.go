@@ -5,25 +5,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/talyvor/lens/internal/api"
 	"github.com/talyvor/lens/internal/auth"
-	"github.com/talyvor/lens/internal/dbmigrate"
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/market"
 	"github.com/talyvor/lens/internal/passkey"
 	"github.com/talyvor/lens/internal/rooms"
 	"github.com/talyvor/lens/internal/tenant"
-	"github.com/talyvor/lens/migrations"
 )
 
 // B50.2 — every JSON body the agent, money, marketplace and room routes take, fuzzed against a real database:
@@ -39,40 +34,8 @@ const fuzzWS = "ws-b502-fuzz"
 var leak = regexp.MustCompile(`SQLSTATE|pgx:|pgconn|pq: |goroutine \d|runtime error|\.go:\d|dial tcp|violates (?:foreign key|unique|not-null|check)|duplicate key value|syntax error at`)
 
 func fuzzBodiesRouter(tb testing.TB) (http.Handler, []string) {
-	url := os.Getenv("LENS_TEST_DATABASE_URL")
-	if url == "" {
-		tb.Skip("LENS_TEST_DATABASE_URL not set — skipping the real-PG request body fuzz")
-	}
-	const schema = "cmd_b502_body_fuzz"
+	pool := agentRoutesDB(tb)
 	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	cfg.RuntimeParams["search_path"] = schema + ",public"
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	for _, ddl := range []string{`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`, `CREATE SCHEMA ` + schema} {
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			tb.Fatalf("reset schema: %v", err)
-		}
-	}
-	if _, err := dbmigrate.Run(ctx, conn, migrations.FS); err != nil {
-		tb.Fatalf("migrate: %v", err)
-	}
-	_ = conn.Close(ctx)
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	tb.Cleanup(pool.Close)
 	if _, err := pool.Exec(ctx, `INSERT INTO lxc_balances (workspace_id, balance, cash_backed_ulxc) VALUES ($1, 20000000, 20000000)`, fuzzWS); err != nil {
 		tb.Fatal(err)
 	}

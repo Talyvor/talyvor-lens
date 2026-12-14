@@ -75,6 +75,7 @@ func b28347PaidTo(t *testing.T, pool *pgxpool.Pool, agentID string) []int64 {
 // B28.347 — a paused schedule's tick writes no posting; resumed, its next tick writes one, and the ticks it missed
 // while paused are never paid.
 func TestB28347_APausedScheduleTickWritesNoPostingAndResumedTheNextTickWritesOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const ws = "ws-b28347-pause"
 	pool, store, call, payer, payee, _ := b28347Routes(t, ws)
@@ -135,6 +136,7 @@ func TestB28347_APausedScheduleTickWritesNoPostingAndResumedTheNextTickWritesOne
 // B28.347 — an edited schedule's next tick pays the new amount to the new payee on the new cadence; a schedule may not
 // be edited to pay its own payer, and a stopped one cannot be edited.
 func TestB28347_AnEditedSchedulePaysTheNewAmountToTheNewPayeeOnTheNewCadence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const ws = "ws-b28347-edit"
 	pool, store, call, payer, payee, other := b28347Routes(t, ws)
@@ -189,6 +191,7 @@ func TestB28347_AnEditedSchedulePaysTheNewAmountToTheNewPayeeOnTheNewCadence(t *
 // main.go mounts it: another workspace's owner is refused this workspace's path and finds no such schedule through its
 // own, the paying agent's own key is refused, and the schedule is left exactly as it was and still pays as before.
 func TestB28347_OnlyTheSchedulesOwnerEditsPausesOrResumesIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const wsA, wsB = "ws-b28347-auth-a", "ws-b28347-auth-b"
 	pool, store, ownerCall, payer, payee, other := b28347Routes(t, wsA)

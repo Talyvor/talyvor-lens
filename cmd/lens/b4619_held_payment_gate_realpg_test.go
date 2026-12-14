@@ -13,6 +13,7 @@ import (
 // B46.19 — a pending payment out passes the money layer's gate only for its own payee and paying account: the same key
 // and amount to another payee, or from another account, is judged by the agent's rules and refused above its limits.
 func TestB4619_AHeldPaymentPassesTheGateOnlyForItsOwnPayeeAndAccount(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b4619"

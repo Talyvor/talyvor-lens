@@ -17,6 +17,7 @@ import (
 // declined as needing approval (a card charge cannot wait) and files none, and an approved one counts toward the
 // agent's spend, its limit alerts included. Each approved charge posts from the agent's account to the partner.
 func TestB546_AnAgentsReusableCardFollowsTheAgentsRules(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b546"

@@ -24,6 +24,7 @@ import (
 // someone has), so Team and roles can pick the second approver. A second-approver line set to the listed user_id is
 // satisfied by that person's role session approving: zero pay postings after the owner's approval, one after theirs.
 func TestB28464_TheRolesListNamesWhoTookARoleUpAndThatPersonIsTheSecondApprover(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, secret = "ws-b28464", "b28464-provision-secret"

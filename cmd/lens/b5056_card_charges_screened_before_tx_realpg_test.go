@@ -19,6 +19,7 @@ import (
 // begins, and reads the account it pays from on that transaction, so as many charges at once as the pool has
 // connections still finish: none holds one connection while it waits for a second.
 func TestB5056_EightCardChargesAtOnceOnAFourConnectionPoolAllFinish(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := agentRoutesDB(t).Config()
 	cfg.MaxConns = 4 // CI's size

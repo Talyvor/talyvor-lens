@@ -20,6 +20,7 @@ import (
 // B53.3 — fake-issuer charges with known category codes land in their categories; one correction moves that
 // merchant's past payment and its next one; and the totals by category and by tag add up to the postings.
 func TestB533_EveryPaymentGetsACategoryAndOneCorrectionTeachesIt(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b533"

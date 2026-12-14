@@ -45,6 +45,7 @@ func (p *b537Phones) Send(_ context.Context, _, _ string, m nativepush.Message) 
 // while an unusual payment goes at once; a second Coach tip the same day waits and is dropped when the day is over;
 // a kind switched off makes no notice.
 func TestB537_NoticesArriveAtTheRightTime(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b537"

@@ -23,6 +23,7 @@ import (
 // agent account is 404; a member who is not owner or admin is 403; live money is refused until it is cleared; and
 // test money still goes into a company account only.
 func TestAgentFunding_OwnerGivesAndTakesBackOnBothStatementsOnce(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b6166-funding", "ws-b6166-other"

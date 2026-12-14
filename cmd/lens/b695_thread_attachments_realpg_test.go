@@ -47,6 +47,7 @@ func b695Photo(t *testing.T) []byte {
 // another workspace's owner 404, and deleting the message deletes its attachments — each asserted on
 // agent_thread_attachments.
 func TestB695_APhotoAPDFAndALinkGoIntoAnAgentsChatCleaned(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws, other = "ws-b695", "ws-b695-other"

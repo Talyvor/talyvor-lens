@@ -19,6 +19,7 @@ import (
 // B19.6 — the month-end forecast of a seeded month matches a hand calculation, and the owner pauses and
 // resumes an agent through the routes.
 func TestAgentRoutes_TheMonthEndForecastAndPausingAnAgent(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-agents"

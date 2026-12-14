@@ -46,6 +46,7 @@ func b5018Age(t *testing.T, pool *pgxpool.Pool, id string, d time.Duration) {
 // Two requests from one agent to one payee for one amount: approving one leaves the other pending, and its payment
 // is refused; "always allow" changes the rule only for requests made after it, so a waiting one still waits.
 func TestB5018_ApprovingOneRequestApprovesOnlyThatOne(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5018-one"
@@ -103,6 +104,7 @@ func TestB5018_ApprovingOneRequestApprovesOnlyThatOne(t *testing.T) {
 // An approval is usable for 24 hours from the owner's tap: at 23h59 it pays, at 24h01 it is refused with "the approval
 // expired, ask again" and a fresh request goes to the inbox. A request nobody answered expires after 24 hours too.
 func TestB5018_AnApprovalLasts24Hours(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b5018-24h"
@@ -176,6 +178,7 @@ func TestB5018_AnApprovalLasts24Hours(t *testing.T) {
 // same amount stays waiting and pays nothing. A batch nobody answered for 24 hours can no longer be approved, and an
 // approved one whose item failed is not paid on a retry once its approval is past its life.
 func TestB5018_ABatchApprovalReleasesOnlyItsOwnItems(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const rpID, origin = "app.talyvor.com", "https://app.talyvor.com"

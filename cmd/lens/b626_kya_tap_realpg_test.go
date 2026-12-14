@@ -23,6 +23,7 @@ import (
 // Agent Protocol publishes for one request to a merchant, which Talyvor's own verifier takes back: valid for that
 // merchant, once, and revoked with the credential when the agent is frozen.
 func TestB626_AnAgentsCredentialInTheTrustedAgentProtocolForm(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const ws = "ws-b626"

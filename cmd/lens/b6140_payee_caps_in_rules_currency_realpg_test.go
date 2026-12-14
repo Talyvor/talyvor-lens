@@ -86,6 +86,7 @@ func b6140PaidOut(t *testing.T, pool *pgxpool.Pool, b b468Payer) int64 {
 // B61.40 — a euro agent's "€50.00 a day to Grace Hopper" holds in euros with the euro moved by 5%: €50.01 is refused,
 // €50.00 is paid, and then not a cent more that day. On main the cap is µLXC and the euro amount is judged at the rate.
 func TestB6140_APayeeCapHoldsInTheRulesCurrency(t *testing.T) {
+	t.Parallel()
 	b, pool := b6140Payer(t, "ws-b6140-cap")
 	rules := b6140Rules(t, b, `{"currency":"EUR","payee_daily_limits_minor":{"`+b.payee.ID+`":5000}}`)
 	if got := b6140Field(t, rules, "payee_daily_limits_minor", b.payee.ID); got != 5000.0 {
@@ -108,6 +109,7 @@ func TestB6140_APayeeCapHoldsInTheRulesCurrency(t *testing.T) {
 // B61.40 — "always allow Grace Hopper up to €20.00 a day", saved by the always-allow route in euros, lets €20.00
 // through without asking above €10.00, with the euro moved by 5%, and asks at €20.01.
 func TestB6140_AlwaysAllowHoldsInTheRulesCurrency(t *testing.T) {
+	t.Parallel()
 	b, pool := b6140Payer(t, "ws-b6140-allow")
 	ctx := context.Background()
 	b6140Rules(t, b, `{"currency":"EUR","approval_above_minor":1000}`)
@@ -141,6 +143,7 @@ func TestB6140_AlwaysAllowHoldsInTheRulesCurrency(t *testing.T) {
 // B61.40 — a euro agent's daily conversion maximum of €50.00 converts €50.00 to dollars with the euro moved by 5%, and
 // refuses €50.01; read off the ledger.
 func TestB6140_TheDailyConversionMaximumHoldsInTheRulesCurrency(t *testing.T) {
+	t.Parallel()
 	b, pool := b6140Payer(t, "ws-b6140-fx")
 	ctx := context.Background()
 	ws, agent := b.acct.WorkspaceID, b.acct.AgentID

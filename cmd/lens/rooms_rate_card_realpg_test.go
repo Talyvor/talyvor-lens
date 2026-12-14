@@ -19,6 +19,7 @@ import (
 // points per hour of its band), no size worth more than 5% of the pool; a contribution claimed at size M earns M's
 // points when accepted, a later rate card does not change them, and an attempt to raise them afterwards is refused.
 func TestRooms_RateCardFixesPointsBeforeTheWorkAndRefusesARaiseAfterDelivery(t *testing.T) {
+	t.Parallel()
 	pool := agentRoutesDB(t)
 	ctx := context.Background()
 	const owner, member = "ws-b41142-owner", "ws-b41142-member"
