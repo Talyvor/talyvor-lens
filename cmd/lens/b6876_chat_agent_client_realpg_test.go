@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/talyvor/lens/internal/economy"
 	"github.com/talyvor/lens/internal/envelope"
 	"github.com/talyvor/lens/internal/mls"
@@ -105,6 +107,7 @@ func TestB6876_TheAgentServiceJoinsReadsAndAnswersOnceBilledToTheAgent(t *testin
 	if _, err := c.pool.Exec(ctx, `INSERT INTO lxc_balances (workspace_id, balance, cash_backed_ulxc) VALUES ($1, 20000000, 20000000)`, c.ws); err != nil {
 		t.Fatal(err)
 	}
+	answersUsedUp(t, c.pool, c.ws) // B68.94: the plan's included answers are used, so the agent pays
 	if _, err := c.store.FundAgent(ctx, c.ws, scout.ID, 10_000_000); err != nil {
 		t.Fatal(err)
 	}
@@ -281,5 +284,14 @@ func TestB6876_TheAgentServiceJoinsReadsAndAnswersOnceBilledToTheAgent(t *testin
 	var kept int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM chat_agent_group_states WHERE group_id = $1`, c.group).Scan(&kept); err != nil || kept != 0 {
 		t.Fatalf("Scout keeps %d states of the chat it left (%v); want none", kept, err)
+	}
+}
+
+// answersUsedUp uses up every answer ws's plan includes this month (B68.94), so its agents' reply turns are paid.
+func answersUsedUp(t *testing.T, pool *pgxpool.Pool, ws string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO plan_allowance_uses (workspace_id, allowance, ref, currency, amount, month)
+		VALUES ($1, 'answer', 'used-up', 'LXC', 100000, date_trunc('month', now() AT TIME ZONE 'UTC')::date)`, ws); err != nil {
+		t.Fatal(err)
 	}
 }

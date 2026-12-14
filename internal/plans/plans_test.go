@@ -94,6 +94,28 @@ func TestLoad_TheEnvExampleIsNicolaisValues(t *testing.T) {
 	}
 }
 
+// B68.94 — each plan's included agent answers a month are Nick's figures, lens.env.example gives them, and a malformed
+// setting is refused.
+func TestLoadAnswersIncluded_NicksFigures(t *testing.T) {
+	want := map[string]int64{PersonalSolo: 50, PersonalCrew: 200, PersonalFleet: 500, BusinessStudio: 500,
+		BusinessCompany: 2000, BusinessGroup: 7400, BusinessCustom: 7400}
+	example := envExample(t, AnswersSetting)
+	got, err := LoadAnswersIncluded(func(name string) string { return map[string]string{AnswersSetting: example}[name] })
+	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(DefaultAnswersIncluded(), want) {
+		t.Fatalf("lens.env.example's %s loads as %v, %v, the defaults are %v; want %v", AnswersSetting, got, err, DefaultAnswersIncluded(), want)
+	}
+	for name, v := range map[string]string{
+		"not JSON":     `{`,
+		"a plan short": strings.Replace(example, `"personal_solo":50,`, ``, 1),
+		"an odd plan":  strings.Replace(example, `"personal_solo"`, `"personal_gratis"`, 1),
+		"below -1":     strings.Replace(example, `"personal_solo":50`, `"personal_solo":-2`, 1),
+	} {
+		if _, err := LoadAnswersIncluded(func(string) string { return v }); err == nil || !strings.Contains(err.Error(), AnswersSetting) {
+			t.Errorf("%s: LoadAnswersIncluded = %v, want refused naming %s", name, err, AnswersSetting)
+		}
+	}
+}
+
 // B61.57 — each 5 Oct plan's successor on each ladder, as the migration and the testers' route read it.
 func TestSuccessor_EveryOldPlan(t *testing.T) {
 	for old, want := range map[string][2]string{

@@ -953,10 +953,13 @@ func agentModelSpentSince(ctx context.Context, tx pgx.Tx, workspaceID, agentID, 
 // same ref, not another question. A settle is looked for no further back than an hour.
 func agentRequestsSince(ctx context.Context, tx pgx.Tx, workspaceID, agentID string, since time.Time) (int64, error) {
 	var n int64
-	err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT ref FROM agent_postings
+	// B68.94: and its calls on an included answer, which post nothing.
+	err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM (SELECT ref FROM agent_postings
 		WHERE workspace_id = $1 AND account = $2 AND kind IN ('hold', 'spend') AND created_at > $3::timestamptz - interval '1 hour'
-		GROUP BY ref HAVING min(created_at) > $3) AS questions`,
-		workspaceID, agentAccount(agentID), since).Scan(&n)
+		GROUP BY ref HAVING min(created_at) > $3) AS questions)
+		+ (SELECT count(*) FROM lxc_reservations r JOIN agent_account_keys k ON k.scoped_key_id = r.scoped_key_id
+		WHERE r.included AND r.workspace_id = $1 AND k.agent_id = $4 AND r.created_at > $3)`,
+		workspaceID, agentAccount(agentID), since, agentID).Scan(&n)
 	return n, err
 }
 

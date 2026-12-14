@@ -226,9 +226,20 @@ func (s *DualTokenStore) AnswerInThread(ctx context.Context, ask PromptAsker, ro
 	prompt := threadTurnPrompt(name, thread)
 	provider, model := route(prompt)
 	turn := ThreadTurn{RequestID: "atr_" + uuid.NewString()}
-	actx, cancel := context.WithTimeout(ctx, promptAskTimeout)
+	actx, err := s.takeIncludedAnswer(ctx, workspaceID, turn.RequestID) // B68.94: one of the plan's answers first
+	if err != nil {
+		return turn, err
+	}
+	actx, cancel := context.WithTimeout(actx, promptAskTimeout)
 	answer, aerr := ask.AskAsKey(actx, workspaceID, key, provider, model, prompt, turn.RequestID)
 	cancel()
+	if r := []rune(strings.TrimSpace(answer)); len(r) > ThreadBodyMax {
+		answer = string(r[:ThreadBodyMax])
+	}
+	body, berr := CleanThreadBody(answer)
+	if err := s.keepIncludedAnswer(ctx, turn.RequestID, aerr == nil && berr == nil); err != nil {
+		return turn, err
+	}
 	if aerr != nil {
 		turn.Outcome = TurnFailed
 		if refusedByRules(aerr) {
@@ -239,11 +250,7 @@ func (s *DualTokenStore) AnswerInThread(ctx context.Context, ask PromptAsker, ro
 	if turn.ChargedULXC, turn.EntryID, err = s.requestCharge(ctx, workspaceID, turn.RequestID, key); err != nil {
 		return turn, fmt.Errorf("economy: reply turn's charge: %w", err)
 	}
-	if r := []rune(strings.TrimSpace(answer)); len(r) > ThreadBodyMax {
-		answer = string(r[:ThreadBodyMax])
-	}
-	body, err := CleanThreadBody(answer)
-	if err != nil {
+	if berr != nil {
 		turn.Outcome = TurnFailed
 		return stop(turn)
 	}
