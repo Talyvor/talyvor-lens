@@ -73,6 +73,7 @@ type PersonPayment struct {
 
 	signed    bool
 	assertion *passkey.Assertion
+	pot       *potTo // B68.41: an add to a group's pot, paid to its owner into the room's wallet
 }
 
 func (p *PersonPayment) normalise() error {
@@ -106,6 +107,9 @@ func (p *PersonPayment) normalise() error {
 // entryKey is the idempotency key of p's money entry: the sender's — the agent's, or the owner's — so two senders'
 // keys never meet.
 func (p PersonPayment) entryKey() string {
+	if p.pot != nil { // B68.41: the room, the payer, the amount and the client's key
+		return "pot_add:" + p.pot.RoomID + ":" + p.pot.payerWS + ":" + strconv.FormatInt(p.AmountMinor, 10) + ":" + p.IdempotencyKey
+	}
 	return "person_pay:" + cmp.Or(p.AgentID, "owner") + ":" + p.IdempotencyKey
 }
 
@@ -189,33 +193,21 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 	if p.AgentID == "" && keys > 0 && p.assertion == nil { // B54.33: refused before anything is looked up or screened
 		return PersonPayment{}, ErrPaymentUnsigned
 	}
-	// B68.78: the owner's payment may name their chat contact by their chat id; an agent's names no contact.
-	chatUser := ""
-	if p.AgentID == "" {
-		chatUser = chatUserFrom(ctx)
+	var to foundPerson
+	var toWorkspaceID, toAccountID string
+	if p.pot != nil {
+		to, toWorkspaceID, toAccountID, err = s.potRecipient(ctx, *p.pot, p.Currency)
+	} else {
+		to, toWorkspaceID, toAccountID, err = s.personRecipient(ctx, workspaceID, p)
 	}
-	to, err := s.lookUpPerson(ctx, workspaceID, chatUser, p.To)
 	if err != nil {
 		return PersonPayment{}, err
 	}
 	p.ToShownName = to.ShownName
-	if p.Funding == FundingLive && to.byPhone && to.phoneSandbox {
-		return PersonPayment{}, ErrPersonPhoneSandbox
-	}
-	var toWorkspaceID, toAccountID string
-	err = s.pool.QueryRow(ctx, `SELECT w.id, a.id FROM workspaces w
-		JOIN money_accounts a ON a.workspace_id = w.id AND a.purpose = 'company' AND a.currency = $4 AND a.status = 'open'
-		WHERE w.id = $1 OR w.id IN (SELECT workspace_id FROM person_accounts WHERE person_key = $2)
-		ORDER BY (w.id = $3) DESC, (w.account_type = 'personal') DESC, (w.id = $1) DESC, w.created_at, w.id, a.created_at
-		LIMIT 1`, to.firstID, to.personKey, to.receiveID, p.Currency).Scan(&toWorkspaceID, &toAccountID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PersonPayment{}, fmt.Errorf("%w: %s has no %s account, so they cannot be paid in %s. Pay them in a currency they hold",
-			ErrPersonCurrency, to.ShownName, p.Currency, p.Currency)
-	}
-	if err != nil {
-		return PersonPayment{}, fmt.Errorf("economy: pay a person: %w", err)
-	}
 	if toWorkspaceID == workspaceID {
+		if p.pot != nil {
+			return PersonPayment{}, ErrPotOwnAdd
+		}
 		return PersonPayment{}, ErrPayYourself
 	}
 	// B25.1: test money moves only between test workspaces, real money only between real ones.
@@ -339,6 +331,11 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 		p.toHash(), p.AmountMinor, p.Currency, p.Funding, p.Note).Scan(&p.CreatedAt); err != nil {
 		return PersonPayment{}, fmt.Errorf("economy: pay a person: %w", err)
 	}
+	if p.pot != nil { // B68.41: the same transaction records it as the payer's share of the pot
+		if err := recordPotAdd(ctx, tx, *p.pot, p, e.ID, fromName); err != nil {
+			return PersonPayment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
@@ -350,6 +347,37 @@ func (s *DualTokenStore) PayPerson(ctx context.Context, workspaceID string, in P
 	s.measurePayment(ctx, p.Funding, SettledPayment{Kind: PoolPersonPayment, ID: e.ID, WorkspaceID: workspaceID, // B63.1
 		PayeeHash: PersonPayeeHash(to.personID), Inside: true, Currency: p.Currency}, nil)
 	return p, nil
+}
+
+// personRecipient finds the person p pays and the account it arrives in: the account they named to receive into, else
+// their first Personal account, else their first, among those holding p's currency.
+func (s *DualTokenStore) personRecipient(ctx context.Context, workspaceID string, p PersonPayment) (foundPerson, string, string, error) {
+	// B68.78: the owner's payment may name their chat contact by their chat id; an agent's names no contact.
+	chatUser := ""
+	if p.AgentID == "" {
+		chatUser = chatUserFrom(ctx)
+	}
+	to, err := s.lookUpPerson(ctx, workspaceID, chatUser, p.To)
+	if err != nil {
+		return foundPerson{}, "", "", err
+	}
+	if p.Funding == FundingLive && to.byPhone && to.phoneSandbox {
+		return foundPerson{}, "", "", ErrPersonPhoneSandbox
+	}
+	var toWorkspaceID, toAccountID string
+	err = s.pool.QueryRow(ctx, `SELECT w.id, a.id FROM workspaces w
+		JOIN money_accounts a ON a.workspace_id = w.id AND a.purpose = 'company' AND a.currency = $4 AND a.status = 'open'
+		WHERE w.id = $1 OR w.id IN (SELECT workspace_id FROM person_accounts WHERE person_key = $2)
+		ORDER BY (w.id = $3) DESC, (w.account_type = 'personal') DESC, (w.id = $1) DESC, w.created_at, w.id, a.created_at
+		LIMIT 1`, to.firstID, to.personKey, to.receiveID, p.Currency).Scan(&toWorkspaceID, &toAccountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return foundPerson{}, "", "", fmt.Errorf("%w: %s has no %s account, so they cannot be paid in %s. Pay them in a currency they hold",
+			ErrPersonCurrency, to.ShownName, p.Currency, p.Currency)
+	}
+	if err != nil {
+		return foundPerson{}, "", "", fmt.Errorf("economy: pay a person: %w", err)
+	}
+	return to, toWorkspaceID, toAccountID, nil
 }
 
 // personPayeeID is the person as an agent's rules and approvals name them: a hash, so the owner reads no id of theirs.
