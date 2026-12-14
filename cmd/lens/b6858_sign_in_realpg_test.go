@@ -17,6 +17,7 @@ import (
 
 	"github.com/talyvor/lens/internal/auth"
 	"github.com/talyvor/lens/internal/economy"
+	"github.com/talyvor/lens/internal/ratelimit"
 )
 
 // b6858SignIn is B68.23's people (Ada checked, Carol not) with a phone device each, and a business account that
@@ -37,7 +38,7 @@ func newB6858SignIn(t *testing.T, ws string) *b6858SignIn {
 		sum := sha256.Sum256(append(root.Seed(), info...))
 		return ed25519.NewKeyFromSeed(sum[:])
 	}, now: time.Now}
-	mountSignInPublicRoutes(c.r, c.store, c.keys, "https://lens.talyvor.test", false)
+	mountSignInPublicRoutes(c.r, c.store, c.keys, signInOpening{limiter: ratelimit.New(nil, nil), livePerSite: 100}, "https://lens.talyvor.test", false)
 	mountSignInPersonRoutes(c.r, c.store, false)
 	mountSignInOwnerRoutes(c.r, c.store, false)
 	if _, err := c.pool.Exec(context.Background(), `INSERT INTO workspaces (id, name, cache_prefix, account_type) VALUES ($1, 'Paperly Ltd', $1, 'business')`, c.biz); err != nil {
