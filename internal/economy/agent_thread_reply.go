@@ -226,7 +226,7 @@ func (s *DualTokenStore) AnswerInThread(ctx context.Context, ask PromptAsker, ro
 	prompt := threadTurnPrompt(name, thread)
 	provider, model := route(prompt)
 	turn := ThreadTurn{RequestID: "atr_" + uuid.NewString()}
-	actx, err := s.takeIncludedAnswer(ctx, workspaceID, turn.RequestID) // B68.94: one of the plan's answers first
+	actx, err := s.takeIncludedAnswer(ctx, workspaceID, key, turn.RequestID) // B68.94: one of the plan's answers first
 	if err != nil {
 		return turn, err
 	}
