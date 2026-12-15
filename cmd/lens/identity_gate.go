@@ -62,6 +62,7 @@ var identityOpenRoutes = map[string]string{
 	"PUT /v1/money/allowances":                                        "a rule",
 	"DELETE /v1/money/allowances/{}":                                  "a rule",
 	"PUT /v1/money/assistant-limits":                                  "a rule",
+	"POST /v1/money/assistant-limits/challenge":                       "a rule's passkey challenge",
 	"PUT /v1/money/budgets":                                           "a rule",
 	"DELETE /v1/money/budgets/{}":                                     "a rule",
 	"PUT /v1/money/notices/settings":                                  "a setting",
