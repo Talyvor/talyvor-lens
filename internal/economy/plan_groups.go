@@ -53,15 +53,19 @@ type PlanGroupShare struct {
 }
 
 // ChatGroupPlanLine is what a plan's line in a group says: the plan, and for a lock until when, for an unlock why, and
-// for a changed price the item, its price as it was and as it is now.
+// for a changed price the item, its price as it was and as it is now. B69.12: for a refund (plan_refund, its subject
+// the person it went back to) the item, the refund, and what went back to them.
 type ChatGroupPlanLine struct {
-	ID    string          `json:"id"`
-	Title string          `json:"title"`
-	Until *time.Time      `json:"until,omitempty"`
-	Why   string          `json:"why,omitempty"`
-	Item  string          `json:"item,omitempty"`
-	Was   *partners.Money `json:"was,omitempty"`
-	Now   *partners.Money `json:"now,omitempty"`
+	ID       string          `json:"id"`
+	Title    string          `json:"title"`
+	Until    *time.Time      `json:"until,omitempty"`
+	Why      string          `json:"why,omitempty"`
+	Item     string          `json:"item,omitempty"`
+	Was      *partners.Money `json:"was,omitempty"`
+	Now      *partners.Money `json:"now,omitempty"`
+	RefundID string          `json:"refund_id,omitempty"`
+	Refund   *partners.Money `json:"refund,omitempty"`
+	Back     *partners.Money `json:"back,omitempty"`
 }
 
 // GroupPlanItem is one item of a plan as a group's members read it.

@@ -190,3 +190,50 @@ func (p *TestServiceProvider) Book(_ context.Context, r ServiceBookingRequest) (
 	}
 	return out, nil
 }
+
+// B69.12 — A SERVICE'S REFUND. A service returns money for a booking it made: its own id for the refund, and how much.
+// Lens takes a refund once per id, so a callback the service sends again returns nothing more.
+
+// ServiceRefund is money a service returned for the booking Lens made under Key: the service's own id for the refund,
+// and the amount.
+type ServiceRefund struct {
+	Key      string `json:"key"`
+	RefundID string `json:"refund_id"`
+	Amount   Money  `json:"amount"`
+}
+
+// ServiceRefunder refunds part or all of a booking at a service.
+type ServiceRefunder interface {
+	Refund(ctx context.Context, key string, amount Money) (ServiceRefund, error)
+}
+
+// Refund asks serviceID's door to refund amount of the booking made under key. ErrServiceNotYet when the door does not
+// refund.
+func (d *ServiceDoors) Refund(ctx context.Context, serviceID, key string, amount Money) (ServiceRefund, error) {
+	d.mu.RLock()
+	door, ok := d.doors[serviceID]
+	d.mu.RUnlock()
+	rf, refunds := door.(ServiceRefunder)
+	if !ok || !refunds {
+		return ServiceRefund{}, ErrServiceNotYet
+	}
+	if key == "" || amount.Minor <= 0 || amount.Currency == "" {
+		return ServiceRefund{}, fmt.Errorf("%w: a refund names its booking and an amount", ErrInvalid)
+	}
+	out, err := rf.Refund(ctx, key, amount)
+	if err != nil {
+		return ServiceRefund{}, err
+	}
+	out.RefundID = CleanOutsideText(serviceRefBad.ReplaceAllString(out.RefundID, ""), serviceRefMax)
+	if out.RefundID == "" || out.Key != key || out.Amount != amount {
+		return ServiceRefund{}, fmt.Errorf("%w: it confirmed no refund", ErrServiceUnavailable)
+	}
+	return out, nil
+}
+
+// Refund is the Sandbox test service's refund, with no network: the same booking and amount asked again is the same
+// refund, as a callback sent twice is.
+func (p *TestServiceProvider) Refund(_ context.Context, key string, amount Money) (ServiceRefund, error) {
+	sum := sha256.Sum256([]byte(key + "\x00" + fmt.Sprint(amount.Minor) + "\x00" + amount.Currency))
+	return ServiceRefund{Key: key, RefundID: "SBXR-" + strings.ToUpper(hex.EncodeToString(sum[:6])), Amount: amount}, nil
+}
