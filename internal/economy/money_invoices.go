@@ -380,9 +380,9 @@ func (s *DualTokenStore) InvoiceByToken(ctx context.Context, token string) (Invo
 
 // acceptInvoicePayment keeps entryID as a payment of amountMinor on inv, once, and charges the issuer Talyvor's fee for
 // accepting it (B56.21) the first time: merchant_fee_bps of a card payment plus processorMinor, Stripe's cost, or
-// merchant_a2a_fee_bps of a transfer or an agent's; never more than the payment. Live money asks merchant_acceptance
-// first, so it stays test money until that is cleared as well as the payment's own capability. It marks inv paid when
-// its payments cover the total.
+// merchant_a2a_fee_bps of a transfer or an agent's, rounded up to the minor unit as every fee is (B56.31); never more
+// than the payment. Live money asks merchant_acceptance first, so it stays test money until that is cleared as well as
+// the payment's own capability. It marks inv paid when its payments cover the total.
 func acceptInvoicePayment(ctx context.Context, tx pgx.Tx, inv Invoice, entryID, method, funding, paymentIntent string, amountMinor, processorMinor int64) error {
 	accepting, _ := CapabilityByKey(CapabilityMerchantAcceptance)
 	if funding == FundingLive {
@@ -399,7 +399,7 @@ func acceptInvoicePayment(ctx context.Context, tx pgx.Tx, inv Invoice, entryID, 
 	if method == "card" {
 		bps = f.MerchantFeeBPS
 	}
-	fee := min(partOf(amountMinor, bps, fees.BPSDenominator)+max(processorMinor, 0), amountMinor)
+	fee := min(PlatformFee(amountMinor, bps)+max(processorMinor, 0), amountMinor)
 	tag, err := tx.Exec(ctx, `INSERT INTO money_invoice_payments (invoice_id, entry_id, method, amount_minor, fee_minor, payment_intent)
 		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, inv.ID, entryID, method, amountMinor, fee, paymentIntent)
 	if err != nil {
