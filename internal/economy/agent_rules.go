@@ -1353,6 +1353,11 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 				if err := approvalMatches(workspaceID, u.shown, sent); err != nil {
 					return err
 				}
+				// B28.336: a request's fingerprint names its model but not its provider, so an approved first use goes
+				// only to the provider the owner was shown; this transaction rolling back leaves nothing recorded.
+				if isFirst && !req.Payment && u.provider != req.Provider {
+					return ruleRefusal("this request goes to the provider %q, and the approval was for the provider %q", req.Provider, u.provider)
+				}
 				used = &u
 			}
 		}

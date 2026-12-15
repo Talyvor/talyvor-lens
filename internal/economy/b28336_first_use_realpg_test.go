@@ -89,6 +89,12 @@ func TestB28336_AFirstUseWritesNoPostingUntilApproved_TheNextUseAsksNobody(t *te
 		t.Fatalf("a first use held for approval wrote %d hold postings, want none", n)
 	}
 	approve(id)
+	// The approval was for Anthropic: the same request sent to another provider does not use it, and posts nothing.
+	err = s.ReserveLXCForAgent(WithAgentRequest(ctx, AgentRequest{Model: "claude-opus-4-1", Provider: "bedrock", Fingerprint: "fp-opus-1"}),
+		key, ws, "res-opus-1", 1_000_000, AgentDebitMeta{RequestedModel: "claude-opus-4-1"})
+	if !errors.Is(err, ErrAgentRule) || postings(agentAccount(agent.ID), "hold") != 0 {
+		t.Fatalf("the approved first use sent to another provider = %v, want refused with no hold", err)
+	}
 	if err := hold("claude-opus-4-1", "fp-opus-1", "res-opus-1"); err != nil {
 		t.Fatalf("the approved first use, retried = %v, want held", err)
 	}
