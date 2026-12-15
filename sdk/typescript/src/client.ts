@@ -62,11 +62,16 @@ export class LensClient {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require("openai");
     const OpenAI = mod.OpenAI ?? mod.default ?? mod;
-    return new OpenAI({
+    const ai = new OpenAI({
       baseURL: `${this.lensUrl}/v1/proxy/openai/v1`,
       apiKey: this.apiKey,
       defaultHeaders: this.headers,
     });
+    // B17.321: the client resends a call whose answer it never got, and out of the box with no key, so
+    // Lens charged the retry as a second call. With this header every call gets a key of its own that
+    // its retries repeat, and Lens charges the call once (B19.2).
+    ai.idempotencyHeader = "Idempotency-Key";
+    return ai;
   }
 
   /**

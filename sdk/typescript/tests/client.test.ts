@@ -1,3 +1,5 @@
+import http from "http";
+import type { AddressInfo } from "net";
 import { LensClient, injectLensHeaders } from "../src";
 
 describe("LensClient", () => {
@@ -212,5 +214,44 @@ describe("attribution survives chaining", () => {
     expect(next.getHeaders()["X-Talyvor-Session"]).toBe("turn-1");
     expect(next.getHeaders()["X-Talyvor-Agent"]).toBe("planner");
     expect(next.getHeaders()["X-Talyvor-PR"]).toBe("42");
+  });
+});
+
+/**
+ * B17.321 — the OpenAI client's own retry of a model call is the same call. The client resends a request
+ * whose answer it never got (up to twice) and, out of the box, sends no Idempotency-Key, so Lens took the
+ * retry for a new question: a second hold on the agent's statement after the first call had settled.
+ * Here the first attempt reaches the server and its connection is dropped; the retry must repeat the
+ * first attempt's key, and the next call must carry a new one.
+ */
+describe("LensClient.openai()", () => {
+  it("a retried model call repeats its Idempotency-Key, and the next call has its own", async () => {
+    const keys: (string | undefined)[] = [];
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        keys.push(req.headers["idempotency-key"] as string | undefined);
+        if (keys.length === 1) return req.socket.destroy(); // Lens answered, the client never heard it
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+          id: "c1", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
+        }));
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const ai = new LensClient({ lensUrl: `http://127.0.0.1:${port}`, apiKey: "tlv_agent" }).openai() as any;
+      const ask = () => ai.chat.completions.create({ model: "gpt-4o-mini", messages: [{ role: "user", content: "hello" }] });
+      await ask();
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toMatch(/\S/);
+      expect(keys[1]).toBe(keys[0]);
+      await ask();
+      expect(keys).toHaveLength(3);
+      expect(keys[2]).toMatch(/\S/);
+      expect(keys[2]).not.toBe(keys[0]);
+    } finally {
+      server.close();
+    }
   });
 });
