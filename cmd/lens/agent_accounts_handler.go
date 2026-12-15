@@ -352,6 +352,7 @@ type agentBank interface {
 	CreateAgentSchedule(ctx context.Context, workspaceID, fromAgentID, toAgentID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateAgentListingSchedule(ctx context.Context, workspaceID, fromAgentID, listingID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateStandingOrder(ctx context.Context, workspaceID, fromAgentID, payeeID string, amountMinor int64, currency, memo, every string, firstRunAt time.Time, endAt *time.Time) (economy.AgentSchedule, error)
+	CreateCryptoStandingOrder(ctx context.Context, workspaceID, fromAgentID, to, network string, amountMinor int64, memo, every string, firstRunAt time.Time, endAt *time.Time) (economy.AgentSchedule, error)
 	SkipAgentScheduleTick(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
 	EditAgentSchedule(ctx context.Context, workspaceID, scheduleID string, e economy.ScheduleEdit, now time.Time, a *passkey.Assertion) (economy.AgentSchedule, error)
 	PauseAgentSchedule(ctx context.Context, workspaceID, scheduleID string) (economy.AgentSchedule, error)
@@ -1635,19 +1636,21 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		// company's monthly marketplace bill; amount_ulxc is then the most a tick pays (0: the price now).
 		// B30.18: to_payee_id is a standing order to a saved outside payee, amount_minor of currency a tick until end_at.
 		// B28.477: once the workspace has a key, {"assertion"} over …/schedules/challenge's challenge for this same body.
+		// B48.13: to_crypto with network is a standing order of amount_minor USDC out of the agent's crypto wallet, each
+		// tick inside its spend permission; one outside it waits for the owner.
 		var in struct {
 			economy.ScheduleCreate
 			Assertion *passkey.Assertion `json:"assertion"`
 		}
 		err := json.NewDecoder(req.Body).Decode(&in)
 		payees := 0
-		for _, id := range []string{in.ToAgentID, in.ToListingID, in.ToPayeeID} {
+		for _, id := range []string{in.ToAgentID, in.ToListingID, in.ToPayeeID, in.ToCrypto} {
 			if id != "" {
 				payees++
 			}
 		}
 		if err != nil || payees != 1 {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"to_agent_id", "to_listing_id" or "to_payee_id" (with "amount_minor" and "currency"), "amount_ulxc", "memo", "every": "hour|day|week|month", "first_run_at": "<RFC 3339, default now>", "end_at"}`)
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"to_agent_id", "to_listing_id", "to_payee_id" (with "amount_minor" and "currency") or "to_crypto" (with "network" and "amount_minor" of USDC), "amount_ulxc", "memo", "every": "hour|day|week|month", "first_run_at": "<RFC 3339, default now>", "end_at"}`)
 			return
 		}
 		first := time.Now()
@@ -1665,6 +1668,8 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 		}
 		var sc economy.AgentSchedule
 		switch {
+		case in.ToCrypto != "":
+			sc, err = bank.CreateCryptoStandingOrder(ctx, wsID, agentID, in.ToCrypto, in.Network, in.AmountMinor, in.Memo, in.Every, first, in.EndAt)
 		case in.ToPayeeID != "":
 			sc, err = bank.CreateStandingOrder(ctx, wsID, agentID, in.ToPayeeID, in.AmountMinor, in.Currency, in.Memo, in.Every, first, in.EndAt)
 		case in.ToListingID != "":
@@ -1683,6 +1688,8 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusConflict, err.Error())
 		case errors.Is(err, workspace.ErrMoneyWall):
 			writeJSONErr(w, http.StatusForbidden, err.Error())
+		case err != nil && in.ToCrypto != "":
+			writeCryptoSendErr(w, err)
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		default:

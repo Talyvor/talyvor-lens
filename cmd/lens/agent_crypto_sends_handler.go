@@ -27,6 +27,12 @@ import (
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/crypto-sends/{id}/approve  {test_amount_minor?, assertion} — a send to a new address
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/crypto-sends/{id}/approve/challenge  {test_amount_minor?} — what that yes is signed over
 //	POST /v1/workspaces/{wsID}/agents/{agentID}/crypto-sends/{id}/decline
+//	POST /v1/workspaces/{wsID}/agents/{agentID}/crypto-batches/challenge  {network, token, lines: [{to, amount_minor}]} with its
+//	                                                                      Idempotency-Key — each line's quote, and the one
+//	                                                                      challenge the owner signs the batch over (B48.13)
+//	POST /v1/workspaces/{wsID}/agents/{agentID}/crypto-batches            the same, with the key and the owner's assertion:
+//	                                                                      every line sent once, each failing alone
+//	GET  /v1/workspaces/{wsID}/agents/{agentID}/crypto-batches/{id}       a batch, each line's send read again
 //
 // `to` is a 0x address, an ENS name (name.eth, read on the network's own registry), the name of an address the owner saved
 // (B48.49), or a person on Talyvor's @name, email or phone number, which answers only the wallet they chose to receive
@@ -50,6 +56,9 @@ type agentCryptoSendBank interface {
 	AgentCryptoSend(ctx context.Context, workspaceID, agentID, id string) (economy.CryptoSend, error)
 	AnswerAgentCryptoSend(ctx context.Context, workspaceID, agentID, id, by string, approve bool, testMinor int64, a *passkey.Assertion) (economy.CryptoSend, error)
 	CryptoSendApprovalChallenge(ctx context.Context, workspaceID, agentID, id string, testMinor int64) (string, []string, error)
+	CryptoBatchChallenge(ctx context.Context, workspaceID, agentID, key string, in economy.CryptoBatchRequest) (string, []string, []economy.CryptoBatchResult, error)
+	SendCryptoBatch(ctx context.Context, workspaceID, agentID, by, key string, in economy.CryptoBatchRequest, a *passkey.Assertion) (economy.CryptoBatch, error)
+	AgentCryptoBatch(ctx context.Context, workspaceID, agentID, id string) (economy.CryptoBatch, error)
 }
 
 // signedInOwner is the workspace owner's signed-in session, as keyOwnerOnly admits it: never a key, admin-scoped or not.
@@ -225,6 +234,65 @@ func mountAgentCryptoSendRoutes(r chi.Router, bank agentCryptoSendBank) {
 			writeCryptoSend(w, c)
 		})
 	}
+
+	// B48.13: a batch is the owner's, signed once for all its lines.
+	batchBody := func(w http.ResponseWriter, req *http.Request) (economy.CryptoBatchRequest, *passkey.Assertion, bool) {
+		var in struct {
+			economy.CryptoBatchRequest
+			Assertion *passkey.Assertion `json:"assertion"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"network": "<network>", "token": "USDC", "lines": [{"to": "0x…, name.eth, a saved name, @name or email", "amount_minor": <positive>}]}`)
+			return in.CryptoBatchRequest, nil, false
+		}
+		return in.CryptoBatchRequest, in.Assertion, true
+	}
+	r.Post("/v1/workspaces/{wsID}/agents/{agentID}/crypto-batches/challenge", func(w http.ResponseWriter, req *http.Request) {
+		if _, ok := signedInOwner(req); !ok {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner, signed in, sends a batch")
+			return
+		}
+		in, _, ok := batchBody(w, req)
+		if !ok {
+			return
+		}
+		c, creds, lines, err := bank.CryptoBatchChallenge(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"),
+			req.Header.Get("Idempotency-Key"), in)
+		if err != nil {
+			writeCryptoSendErr(w, err)
+			return
+		}
+		writeJSONOK(w, http.StatusOK, map[string]any{"challenge": c, "allow_credentials": creds, "user_verification": "required", "lines": lines})
+	})
+	r.With(withTask).Post("/v1/workspaces/{wsID}/agents/{agentID}/crypto-batches", func(w http.ResponseWriter, req *http.Request) {
+		by, ok := signedInOwner(req)
+		if !ok {
+			writeJSONErr(w, http.StatusForbidden, "only the workspace's owner, signed in, sends a batch")
+			return
+		}
+		in, a, ok := batchBody(w, req)
+		if !ok {
+			return
+		}
+		b, err := bank.SendCryptoBatch(req.Context(), chi.URLParam(req, "wsID"), chi.URLParam(req, "agentID"), by, req.Header.Get("Idempotency-Key"), in, a)
+		if err != nil {
+			writeCryptoSendErr(w, err)
+			return
+		}
+		writeJSONOK(w, http.StatusOK, b)
+	})
+	r.Get("/v1/workspaces/{wsID}/agents/{agentID}/crypto-batches/{batchID}", func(w http.ResponseWriter, req *http.Request) {
+		agentID := chi.URLParam(req, "agentID")
+		if _, _, ok := caller(w, req, agentID); !ok {
+			return
+		}
+		b, err := bank.AgentCryptoBatch(req.Context(), chi.URLParam(req, "wsID"), agentID, chi.URLParam(req, "batchID"))
+		if err != nil {
+			writeCryptoSendErr(w, err)
+			return
+		}
+		writeJSONOK(w, http.StatusOK, b)
+	})
 }
 
 // writeCryptoSend answers a send with what its status says: done, on its way, refused or failed.

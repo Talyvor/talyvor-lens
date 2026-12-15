@@ -45,6 +45,10 @@ type ScheduleCreate struct {
 	Every       string     `json:"every"`
 	FirstRunAt  *time.Time `json:"first_run_at"`
 	EndAt       *time.Time `json:"end_at"`
+	// B48.13: a standing order out of the agent's crypto wallet: USDC to to_crypto (anything a crypto send takes) on
+	// network, amount_minor a tick.
+	ToCrypto string `json:"to_crypto,omitempty"`
+	Network  string `json:"network,omitempty"`
 }
 
 // signedTime writes a nil time as "-" and a time as its microsecond, so two requests sign alike only when they ask alike.
@@ -62,9 +66,13 @@ func signedHash(fields ...string) string {
 
 // scheduleCreatePurpose names the challenge creating in for fromAgentID is signed over.
 func scheduleCreatePurpose(fromAgentID string, in ScheduleCreate) string {
-	return "schedule-create:" + fromAgentID + ":" + signedHash(in.ToAgentID, in.ToListingID, in.ToPayeeID,
+	fields := []string{in.ToAgentID, in.ToListingID, in.ToPayeeID,
 		strconv.FormatInt(in.AmountULXC, 10), strconv.FormatInt(in.AmountMinor, 10), strings.ToUpper(strings.TrimSpace(in.Currency)),
-		in.Memo, in.Every, signedTime(in.FirstRunAt), signedTime(in.EndAt))
+		in.Memo, in.Every, signedTime(in.FirstRunAt), signedTime(in.EndAt)}
+	if in.ToCrypto != "" || in.Network != "" { // B48.13
+		fields = append(fields, "crypto", strings.TrimSpace(in.ToCrypto), in.Network)
+	}
+	return "schedule-create:" + fromAgentID + ":" + signedHash(fields...)
 }
 
 // scheduleEditPurpose names the challenge editing scheduleID by e is signed over.

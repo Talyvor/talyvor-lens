@@ -118,6 +118,11 @@ type CryptoSend struct {
 	ExplorerURL string    `json:"explorer_url,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// B48.13: the standing order whose tick this is, or the batch this is a line of; and, for a tick waiting for the
+	// owner, that it waits because it is outside the agent's spend permission rather than to a new address.
+	ScheduleID        string `json:"schedule_id,omitempty"`
+	BatchID           string `json:"batch_id,omitempty"`
+	OutsidePermission bool   `json:"outside_permission,omitempty"`
 
 	workspaceID, key, toAgentID, signedOp, toHash string
 	useID                                         *int64
@@ -310,13 +315,14 @@ func (s *DualTokenStore) cryptoSendFee(ctx context.Context, n CryptoSendNetwork,
 }
 
 const cryptoSendColumns = `id, workspace_id, agent_id, idempotency_key, network, token, to_address, to_kind, to_label, to_agent_id, amount_minor,
-	max_fee_wei, fee_paid_by, status, reason, requested_by, approved_by, use_id, signed_op, user_op_hash, tx_hash, created_at, updated_at, to_hash`
+	max_fee_wei, fee_paid_by, status, reason, requested_by, approved_by, use_id, signed_op, user_op_hash, tx_hash, created_at, updated_at, to_hash,
+	COALESCE(schedule_id, ''), COALESCE(batch_id, '')`
 
 func (s *DualTokenStore) scanCryptoSend(row pgx.Row) (CryptoSend, error) {
 	var c CryptoSend
 	err := row.Scan(&c.ID, &c.workspaceID, &c.AgentID, &c.key, &c.Network, &c.TokenAddress, &c.To, &c.ToKind, &c.ToLabel, &c.toAgentID, &c.AmountMinor,
 		&c.MaxFeeWei, &c.FeePaidBy, &c.Status, &c.Reason, &c.RequestedBy, &c.ApprovedBy, &c.useID, &c.signedOp, &c.UserOpHash, &c.TxHash,
-		&c.CreatedAt, &c.UpdatedAt, &c.toHash)
+		&c.CreatedAt, &c.UpdatedAt, &c.toHash, &c.ScheduleID, &c.BatchID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrCryptoSendNotFound
 	}
@@ -324,7 +330,8 @@ func (s *DualTokenStore) scanCryptoSend(row pgx.Row) (CryptoSend, error) {
 		return c, fmt.Errorf("economy: crypto send: %w", err)
 	}
 	c.Token, c.Direction = money.USDC, "out"
-	c.NewAddress = c.Status == "awaiting_owner"
+	c.OutsidePermission = c.Status == "awaiting_owner" && c.Reason != "" // B48.13: askOutsidePermission gives it its reason
+	c.NewAddress = c.Status == "awaiting_owner" && !c.OutsidePermission
 	if n, ok := s.cryptoSendNets[c.Network]; ok {
 		c.ArrivalSeconds = n.ArrivalSeconds
 		if n.Explorer != "" && c.TxHash != "" {
@@ -390,7 +397,7 @@ func (s *DualTokenStore) CryptoSendChallenge(ctx context.Context, workspaceID, a
 // key already began is answered or carried on with no new signature.
 func (s *DualTokenStore) SendAgentCryptoSigned(ctx context.Context, workspaceID, agentID, by, key string, in CryptoSendRequest,
 	a *passkey.Assertion) (CryptoSend, error) {
-	return s.sendAgentCrypto(ctx, workspaceID, agentID, by, true, key, in, true, a)
+	return s.sendAgentCrypto(ctx, workspaceID, agentID, by, true, key, in, true, a, cryptoSendFrom{})
 }
 
 // SendAgentCrypto sends in from agentID's smart account, once per idempotency key: asking again with the same key
@@ -399,13 +406,21 @@ func (s *DualTokenStore) SendAgentCryptoSigned(ctx context.Context, workspaceID,
 // address waits for the owner. A send ends landed, failed or refused, or waits; its Reason says why. The owner's own
 // send from their app goes through SendAgentCryptoSigned.
 func (s *DualTokenStore) SendAgentCrypto(ctx context.Context, workspaceID, agentID, by string, byOwner bool, key string, in CryptoSendRequest) (CryptoSend, error) {
-	return s.sendAgentCrypto(ctx, workspaceID, agentID, by, byOwner, key, in, false, nil)
+	return s.sendAgentCrypto(ctx, workspaceID, agentID, by, byOwner, key, in, false, nil, cryptoSendFrom{})
 }
 
+// cryptoSendFrom is what a send is part of (B48.13): a standing order's tick, or a line of a batch.
+type cryptoSendFrom struct{ scheduleID, batchID string }
+
 func (s *DualTokenStore) sendAgentCrypto(ctx context.Context, workspaceID, agentID, by string, byOwner bool, key string, in CryptoSendRequest,
-	signed bool, a *passkey.Assertion) (CryptoSend, error) {
+	signed bool, a *passkey.Assertion, from cryptoSendFrom) (CryptoSend, error) {
 	if key == "" || len(key) > 128 {
 		return CryptoSend{}, fmt.Errorf("%w: an Idempotency-Key of at most 128 characters", ErrCryptoSend)
+	}
+	// B48.13: a standing order's tick and a batch's line are sent under keys only they make, so no caller sends under
+	// one ahead of them.
+	if from == (cryptoSendFrom{}) && (strings.HasPrefix(key, "schedule:") || strings.HasPrefix(key, "batch:")) {
+		return CryptoSend{}, fmt.Errorf("%w: an Idempotency-Key may not start with schedule: or batch:", ErrCryptoSend)
 	}
 	n, err := s.cryptoSendNetwork(in.Network)
 	if err != nil {
@@ -444,10 +459,10 @@ func (s *DualTokenStore) sendAgentCrypto(ctx context.Context, workspaceID, agent
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO agent_crypto_sends (id, workspace_id, agent_id, idempotency_key, network, token, to_address,
-			to_kind, to_label, to_agent_id, to_workspace_id, amount_minor, fee_paid_by, status, requested_by, to_hash)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			to_kind, to_label, to_agent_id, to_workspace_id, amount_minor, fee_paid_by, status, requested_by, to_hash, schedule_id, batch_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULLIF($17, ''), NULLIF($18, ''))
 			ON CONFLICT (workspace_id, agent_id, idempotency_key) DO NOTHING`, id, workspaceID, agentID, key, n.Name, n.USDC, q.To, q.ToKind,
-			q.ToLabel, toAgent, toWorkspace, q.AmountMinor, q.FeePaidBy, status, by, cryptoToHash(in.To))
+			q.ToLabel, toAgent, toWorkspace, q.AmountMinor, q.FeePaidBy, status, by, cryptoToHash(in.To), from.scheduleID, from.batchID)
 		return err
 	}); err != nil {
 		if errors.Is(err, ErrCryptoSendUnsigned) || errors.Is(err, passkey.ErrInvalid) {
@@ -635,7 +650,10 @@ func (s *DualTokenStore) signAndSend(ctx context.Context, workspaceID string, n 
 		}
 		return err
 	})
-	if errors.Is(err, smartaccount.ErrPermission) || errors.Is(err, smartaccount.ErrFrozen) {
+	if errors.Is(err, smartaccount.ErrPermission) {
+		return s.refuseOrAsk(ctx, workspaceID, c, err)
+	}
+	if errors.Is(err, smartaccount.ErrFrozen) {
 		return s.endCryptoSend(ctx, c, "refused", err.Error())
 	}
 	if err != nil {
@@ -715,7 +733,7 @@ func (s *DualTokenStore) spendAndSend(ctx context.Context, workspaceID string, n
 	ch.SpendManager = s.smartAccounts.spendManager
 	i := slices.IndexFunc(sps, func(sp smartaccount.SpendPermission) bool { return strings.EqualFold(sp.Token, n.USDC) })
 	if i < 0 {
-		return s.endCryptoSend(ctx, c, "refused", fmt.Sprintf("%v: it does not allow paying in %s", smartaccount.ErrPermission, n.USDC))
+		return s.refuseOrAsk(ctx, workspaceID, c, fmt.Errorf("%w: it does not allow paying in %s", smartaccount.ErrPermission, n.USDC))
 	}
 	calls, err := ch.SpendCalls(sps[i], c.To, big.NewInt(c.AmountMinor))
 	if err != nil {
@@ -752,7 +770,9 @@ func (s *DualTokenStore) spendAndSend(ctx context.Context, workspaceID string, n
 		return s.spendSent(ctx, workspaceID, n, c, r.Ref)
 	case errors.Is(err, errAnotherSend):
 		return s.cryptoSend(ctx, workspaceID, c.AgentID, c.ID)
-	case !kept && (errors.Is(err, smartaccount.ErrPermission) || errors.Is(err, smartaccount.ErrFrozen)):
+	case !kept && errors.Is(err, smartaccount.ErrPermission):
+		return s.refuseOrAsk(ctx, workspaceID, c, err)
+	case !kept && errors.Is(err, smartaccount.ErrFrozen):
 		return s.endCryptoSend(ctx, c, "refused", err.Error())
 	case !kept:
 		return s.endCryptoSend(ctx, c, "failed", err.Error())
@@ -951,7 +971,7 @@ func (s *DualTokenStore) AnswerAgentCryptoSend(ctx context.Context, workspaceID,
 	case testMinor > 0:
 		in := c.request()
 		in.AmountMinor = testMinor
-		return s.sendAgentCrypto(ctx, workspaceID, agentID, by, true, c.ID+":test", in, true, a)
+		return s.sendAgentCrypto(ctx, workspaceID, agentID, by, true, c.ID+":test", in, true, a, cryptoSendFrom{})
 	case !approve:
 		tag, err := s.pool.Exec(ctx, `UPDATE agent_crypto_sends SET status = 'refused', reason = 'the owner declined it', approved_by = $2,
 			updated_at = now() WHERE id = $1 AND status = 'awaiting_owner'`, c.ID, by)
