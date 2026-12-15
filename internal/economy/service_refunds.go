@@ -109,6 +109,11 @@ func (b ServiceBooking) refundable(amount partners.Money) error {
 	return nil
 }
 
+const (
+	serviceBookingByIDQuery       = `SELECT ` + serviceBookingCols + ` FROM service_bookings WHERE id = $1 AND workspace_id = $2`
+	serviceBookingByIDLockedQuery = serviceBookingByIDQuery + ` FOR UPDATE`
+)
+
 // ServiceRefunded takes the refund in, from the service that booked workspaceID's booking bookingID, once per its
 // refund id, as this file says. It answers the refund, and replayed true when the service had sent it before.
 func (s *DualTokenStore) ServiceRefunded(ctx context.Context, workspaceID, bookingID string, in partners.ServiceRefund) (ServiceRefund, bool, error) {
@@ -116,8 +121,7 @@ func (s *DualTokenStore) ServiceRefunded(ctx context.Context, workspaceID, booki
 	if strings.TrimSpace(in.RefundID) == "" {
 		return ServiceRefund{}, false, fmt.Errorf("%w: a refund carries the service's id for it", ErrServiceRefund)
 	}
-	q := `SELECT ` + serviceBookingCols + ` FROM service_bookings WHERE id = $1 AND workspace_id = $2`
-	b, err := scanServiceBooking(s.pool.QueryRow(ctx, q, bookingID, workspaceID))
+	b, err := scanServiceBooking(s.pool.QueryRow(ctx, serviceBookingByIDQuery, bookingID, workspaceID))
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && in.Key != b.key) {
 		return ServiceRefund{}, false, ErrBookingNotFound
 	}
@@ -157,7 +161,7 @@ func (s *DualTokenStore) ServiceRefunded(ctx context.Context, workspaceID, booki
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM plans WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, b.PlanID, workspaceID); err != nil {
 		return ServiceRefund{}, false, fmt.Errorf("economy: the service's refund: %w", err)
 	}
-	if b, err = scanServiceBooking(tx.QueryRow(ctx, q+` FOR UPDATE`, bookingID, workspaceID)); err != nil {
+	if b, err = scanServiceBooking(tx.QueryRow(ctx, serviceBookingByIDLockedQuery, bookingID, workspaceID)); err != nil {
 		return ServiceRefund{}, false, fmt.Errorf("economy: the service's refund: %w", err)
 	}
 	if prev, err := s.serviceRefundOf(ctx, tx, b.ID, in.RefundID); err == nil {
