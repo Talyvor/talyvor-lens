@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -150,7 +151,7 @@ const (
 
 	planPotSharesQuery = `SELECT s.user_id, COALESCE(cp.id, ''), COALESCE(cp.name, ''), s.amount_minor, s.currency, s.paid_at, s.back_minor,
 		COALESCE(s.payer_workspace_id, ''), COALESCE(s.payer_account_id, ''), COALESCE(s.hold_account_id, ''), s.position,
-		s.item_parts FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
+		s.item_parts::text FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
 	planPotSharesLockedQuery = planPotSharesQuery + ` FOR UPDATE OF s`
 )
 
@@ -189,8 +190,12 @@ func (p *PlanPot) withShares(ctx context.Context, q pgxDB, viewer string, lock b
 	p.Shares, p.Paid = []PlanPotShare{}, 0
 	for rows.Next() {
 		var sh PlanPotShare
+		var itemParts string
 		if err := rows.Scan(&sh.userID, &sh.Person, &sh.Name, &sh.AmountMinor, &sh.Currency, &sh.PaidAt, &sh.BackMinor, &sh.payerWS,
-			&sh.payerAccount, &sh.holdAccount, &sh.position, &sh.itemParts); err != nil {
+			&sh.payerAccount, &sh.holdAccount, &sh.position, &itemParts); err != nil {
+			return fmt.Errorf("economy: the plan's pot: %w", err)
+		}
+		if err := json.Unmarshal([]byte(itemParts), &sh.itemParts); err != nil {
 			return fmt.Errorf("economy: the plan's pot: %w", err)
 		}
 		sh.Paid, sh.Mine = sh.PaidAt != nil, viewer != "" && sh.userID == viewer
@@ -348,12 +353,15 @@ func writeShares(ctx context.Context, tx pgx.Tx, pot PlanPot, members []string, 
 		if parts[i] == 0 {
 			continue
 		}
-		itemParts := map[string]int64{}
+		itemParts := []byte("{}")
 		if byItem != nil && byItem[i] != nil {
-			itemParts = byItem[i]
+			var err error
+			if itemParts, err = json.Marshal(byItem[i]); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO plan_pot_shares (pot_id, user_id, position, workspace_id, amount_minor, currency, item_parts)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, pot.ID, u, i, pot.workspaceID, parts[i], pot.Currency, itemParts); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`, pot.ID, u, i, pot.workspaceID, parts[i], pot.Currency, string(itemParts)); err != nil {
 			return fmt.Errorf("economy: the plan's pot: %w", err)
 		}
 	}
