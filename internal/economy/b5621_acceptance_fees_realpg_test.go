@@ -226,3 +226,56 @@ func TestB5621_ALivePaymentStaysInSandboxUntilAcceptingPaymentsIsCleared(t *test
 		t.Fatalf("the live payment left fees %v and the seller %+v; want one fee of 270 and 9730 of live money", fees, b)
 	}
 }
+
+// B56.31 — the fee for accepting a payment rounds up to the minor unit, as every Talyvor fee does: 1% of 40p is 0.4p
+// and is charged 1p, 1% of £2.50 is 2.5p and is charged 3p. A card payment of 40p refunded half and then in full gives
+// back exactly the 1p it was charged, never more.
+func TestB5631_TheAcceptanceFeeRoundsUpAndARefundGivesBackExactlyIt(t *testing.T) {
+	pool := supplyPool(t)
+	ctx := context.Background()
+	s := screenedStore(pool)
+	s.SetAccountPartners(partners.NewRegistry(nil))
+	const ws, payerWS = "ws-b5631-issuer", "ws-b5631-payer"
+	sandboxConfirmed(t, pool, ws, payerWS)
+	_, buyer, _, sellerGBP := b5621Issuer(t, ctx, s, ws, payerWS)
+
+	want := map[string]int64{}
+	for _, c := range []struct{ minor, fee int64 }{{40, 1}, {250, 3}} {
+		inv := b5621Invoice(t, ctx, s, ws, sellerGBP.ID, c.minor)
+		if _, err := s.PayInvoiceByAgent(ctx, inv.PayToken, payerWS, buyer.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		want[inv.ID] = c.fee
+	}
+	byCard := b5621Invoice(t, ctx, s, ws, sellerGBP.ID, 40)
+	if _, err := s.PayInvoiceByCard(ctx, InvoiceCardPayment{InvoiceID: byCard.ID, SessionID: "cs_b5631", Payer: "Buyer Ltd",
+		AmountMinor: 40, Currency: "GBP", PaymentIntent: "pi_b5631"}); err != nil {
+		t.Fatal(err)
+	}
+	want[byCard.ID] = 1
+
+	fees := b5621Fees(t, ctx, s, "acceptance_fee", sellerGBP.ID)
+	for id, fee := range want {
+		inv, err := s.readInvoice(ctx, pool, `i.id = $1`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(inv.Payments) != 1 || fees["acceptance_fee:"+inv.Payments[0].EntryID] != -fee || inv.Payments[0].FeeMinor != fee {
+			t.Errorf("a payment of %d on %s shows %+v and its fee entry moved %d; want a fee of %d charged",
+				inv.TotalMinor, inv.Number, inv.Payments, -fees["acceptance_fee:"+inv.Payments[0].EntryID], fee)
+		}
+	}
+
+	for _, refunded := range []int64{20, 40} {
+		if _, err := s.ReturnInvoiceCardPayment(ctx, "pi_b5631", refunded); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var back int64
+	for _, minor := range b5621Fees(t, ctx, s, "acceptance_fee_returned", sellerGBP.ID) {
+		back += minor
+	}
+	if back != 1 {
+		t.Fatalf("refunded in full, the 40p card payment gave back %d of its fee; want exactly the 1 it was charged", back)
+	}
+}
