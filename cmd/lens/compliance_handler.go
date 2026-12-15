@@ -31,8 +31,8 @@ import (
 //	POST /v1/admin/compliance/cases/{caseID}/export      the case file as a report draft, text/plain, for a person to file
 //
 // Each write answers the case file as it now stands, and each action — the export too — is an operator audit row
-// naming the case. The two reads are the admin key's; every action, and screening's release and refuse, is behind
-// requireStepUp: a fresh code for each.
+// naming the case. The two reads are the admin key's or the web app's compliance key's (B30.125); every action, and
+// screening's release and refuse, is behind requireComplianceStepUp: a fresh code for each, whichever key.
 
 // stepUpHeader carries the six-digit code from the operator's authenticator app.
 const stepUpHeader = "X-Talyvor-Step-Up"
@@ -50,7 +50,8 @@ type stepUpVerifier interface {
 // wrong codes every step-up action is 429 with Retry-After for the wait, a good code included (B28.461), and the wrong
 // code that began the wait writes its operator_audit row.
 //
-// FAILS CLOSED like requireAdmin: missing, invalid or nil ⇒ 401; a moderator key or the operator read key ⇒ refused.
+// FAILS CLOSED like requireAdmin: missing, invalid or nil ⇒ 401; a moderator key, a compliance key or the operator
+// read key ⇒ refused.
 func requireStepUp(am adminAuthenticator, v stepUpVerifier, next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		actx, err := am.Authenticate(r)
@@ -64,31 +65,61 @@ func requireStepUp(am adminAuthenticator, v stepUpVerifier, next http.Handler) h
 			writeJSONErr(w, http.StatusUnauthorized, "admin credentials required")
 			return
 		}
-		operator := strings.TrimSpace(r.Header.Get(moderatorOperatorHeader))
-		if operator == "" {
-			writeJSONErr(w, http.StatusBadRequest, "a compliance action names the operator who takes it in "+moderatorOperatorHeader)
-			return
+		if stepUpPassed(w, r, v) {
+			next.ServeHTTP(w, r)
 		}
-		var locked *stepup.ErrLocked
-		switch err := v.Verify(r.Context(), operator, r.Header.Get(stepUpHeader)); {
-		case errors.Is(err, stepup.ErrNotConfigured):
-			writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
-			return
-		case errors.As(err, &locked):
-			if locked.Started {
-				if rerr := v.RecordLock(r.Context(), operator, r.Method+" "+r.URL.Path); rerr != nil {
-					slog.Error("stepup: the audit row for the wait could not be written", "operator", operator, "err", rerr)
-				}
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(locked.RetryAfter.Seconds()))))
-			writeJSONErr(w, http.StatusTooManyRequests, err.Error())
-			return
-		case err != nil:
-			writeJSONErr(w, http.StatusForbidden, "step-up required: "+err.Error()+" (send the code from your authenticator app in "+stepUpHeader+")")
-			return
-		}
-		next.ServeHTTP(w, r)
 	}
+}
+
+// requireComplianceStepUp is requireStepUp that also admits the compliance key (B30.125), on the compliance case
+// file's actions and screening's release and refuse only: the same operator name and the same fresh code.
+func requireComplianceStepUp(am adminAuthenticator, v stepUpVerifier, next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actx, err := am.Authenticate(r)
+		if refuseAuthUnavailable(w, err) {
+			return
+		}
+		compliant := err == nil && isComplianceKey(actx)
+		if !compliant && refuseModerator(w, actx, err) {
+			return
+		}
+		if !compliant && (err != nil || actx == nil || !actx.IsAdmin) {
+			writeJSONErr(w, http.StatusUnauthorized, "admin credentials required")
+			return
+		}
+		if stepUpPassed(w, r, v) {
+			next.ServeHTTP(w, r)
+		}
+	}
+}
+
+// stepUpPassed checks the operator's name and step-up code once the credential is accepted, answers the refusal when
+// they are not good, and reports whether they were.
+func stepUpPassed(w http.ResponseWriter, r *http.Request, v stepUpVerifier) bool {
+	operator := strings.TrimSpace(r.Header.Get(moderatorOperatorHeader))
+	if operator == "" {
+		writeJSONErr(w, http.StatusBadRequest, "a compliance action names the operator who takes it in "+moderatorOperatorHeader)
+		return false
+	}
+	var locked *stepup.ErrLocked
+	switch err := v.Verify(r.Context(), operator, r.Header.Get(stepUpHeader)); {
+	case errors.Is(err, stepup.ErrNotConfigured):
+		writeJSONErr(w, http.StatusServiceUnavailable, err.Error())
+		return false
+	case errors.As(err, &locked):
+		if locked.Started {
+			if rerr := v.RecordLock(r.Context(), operator, r.Method+" "+r.URL.Path); rerr != nil {
+				slog.Error("stepup: the audit row for the wait could not be written", "operator", operator, "err", rerr)
+			}
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(locked.RetryAfter.Seconds()))))
+		writeJSONErr(w, http.StatusTooManyRequests, err.Error())
+		return false
+	case err != nil:
+		writeJSONErr(w, http.StatusForbidden, "step-up required: "+err.Error()+" (send the code from your authenticator app in "+stepUpHeader+")")
+		return false
+	}
+	return true
 }
 
 // complianceCaseFile is *compliance.Store.

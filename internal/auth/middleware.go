@@ -92,6 +92,11 @@ func AuthMiddleware(ks *KeyStore, m *Manager) func(http.Handler) http.Handler {
 					writeAuthError(w, http.StatusForbidden, "a moderator key may only use the marketplace review queue")
 					return
 				}
+				if err == nil && actx.AuthMethod == MethodComplianceKey {
+					// B30.125: a compliance key reaches the compliance case file and nothing else.
+					writeAuthError(w, http.StatusForbidden, "a compliance key may only use the compliance case file")
+					return
+				}
 				if err == nil {
 					// Synthesise a minimal APIKey so the rate-limiter and any
 					// other GetAPIKey consumer gets a non-nil value.

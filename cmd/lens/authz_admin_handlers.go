@@ -103,14 +103,50 @@ func requireAdminOrOperatorRead(am adminAuthenticator, next http.Handler) http.H
 }
 
 // refuseModerator answers 403 to a valid moderator key (B20.13) on an admin route that is not the
-// marketplace review queue, and reports whether it did. 403, not 401: the key is genuine, it just
-// may not do this.
+// marketplace review queue, and to a valid compliance key (B30.125) on one that is not the compliance
+// case file, and reports whether it did. 403, not 401: the key is genuine, it just may not do this.
 func refuseModerator(w http.ResponseWriter, actx *auth.AuthContext, err error) bool {
-	if err != nil || actx == nil || actx.AuthMethod != auth.MethodModeratorKey {
+	if err != nil || actx == nil {
 		return false
 	}
-	writeJSONErr(w, http.StatusForbidden, "a moderator key may only use the marketplace review queue")
+	switch actx.AuthMethod {
+	case auth.MethodModeratorKey:
+		writeJSONErr(w, http.StatusForbidden, "a moderator key may only use the marketplace review queue")
+	case auth.MethodComplianceKey:
+		writeJSONErr(w, http.StatusForbidden, "a compliance key may only use the compliance case file")
+	default:
+		return false
+	}
 	return true
+}
+
+// isComplianceKey reports whether actx is B30.125's compliance key.
+func isComplianceKey(actx *auth.AuthContext) bool {
+	return actx != nil && actx.AuthMethod == auth.MethodComplianceKey && actx.HasScope(auth.ScopeCompliance)
+}
+
+// requireAdminOrCompliance gates the compliance case file's two reads (B30.125): the global admin key as before, or
+// the compliance key — the web app's credential for the operator's case screen. Every other credential is refused
+// as requireAdmin refuses it. FAILS CLOSED: missing, invalid or nil ⇒ 401.
+func requireAdminOrCompliance(am adminAuthenticator, next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actx, err := am.Authenticate(r)
+		if refuseAuthUnavailable(w, err) {
+			return
+		}
+		if err == nil && isComplianceKey(actx) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if refuseModerator(w, actx, err) {
+			return
+		}
+		if err != nil || actx == nil || !actx.IsAdmin {
+			writeJSONErr(w, http.StatusUnauthorized, "admin credentials required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
 }
 
 // refuseAuthUnavailable answers 503 with Retry-After when the credential's store could not be asked
@@ -150,6 +186,9 @@ func requireAdminOrModerator(am adminAuthenticator, uses moderatorUseRecorder, n
 		}
 		if actx.IsAdmin {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if actx.AuthMethod == auth.MethodComplianceKey && refuseModerator(w, actx, nil) {
 			return
 		}
 		if actx.AuthMethod != auth.MethodModeratorKey || !actx.HasScope(auth.ScopeMarketModeration) {

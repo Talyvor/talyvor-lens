@@ -998,6 +998,7 @@ func run() error {
 		WithMintKey(os.Getenv("LENS_MINT_KEY")).
 		WithConnectMintKey(os.Getenv("LENS_CONNECT_MINT_KEY")).
 		WithOperatorReadKey(os.Getenv("LENS_OPERATOR_READ_KEY")).
+		WithComplianceKey(os.Getenv("LENS_COMPLIANCE_KEY")).
 		WithAccountDeletions(wsManager) // B52.37: a deleted account's session tokens are refused
 
 	// B20.13 — the marketplace moderator key: the web app's credential for the review queue and
@@ -2977,8 +2978,8 @@ func run() error {
 	r.Get("/v1/admin/agent-operators", requireAdminOrOperatorRead(authManager, newCheckedOperatorsListHandler(agentSigStore)))
 	r.Put("/v1/admin/agent-operators/{domain}", requireStepUp(authManager, stepUp, newCheckedOperatorSetHandler(agentSigStore)))
 	r.Delete("/v1/admin/agent-operators/{domain}", requireStepUp(authManager, stepUp, newCheckedOperatorRemoveHandler(agentSigStore)))
-	r.Post("/v1/admin/screening/cases/{caseID}/release", requireStepUp(authManager, stepUp, newScreeningDecideHandler(screener, true)))
-	r.Post("/v1/admin/screening/cases/{caseID}/refuse", requireStepUp(authManager, stepUp, newScreeningDecideHandler(screener, false)))
+	r.Post("/v1/admin/screening/cases/{caseID}/release", requireComplianceStepUp(authManager, stepUp, newScreeningDecideHandler(screener, true)))
+	r.Post("/v1/admin/screening/cases/{caseID}/refuse", requireComplianceStepUp(authManager, stepUp, newScreeningDecideHandler(screener, false)))
 	// B30.7 — the alerts transaction monitoring raised on its compliance cases, newest first.
 	r.Get("/v1/admin/compliance/alerts", requireAdminOrOperatorRead(authManager, newMonitoringAlertsHandler(moneyMonitor)))
 	r.Get("/v1/admin/payments-pool", requireAdminOrOperatorRead(authManager, newPaymentsPoolHandler(paymentsPool))) // B63.1
@@ -3002,14 +3003,14 @@ func run() error {
 		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"moves": moves})
 	})))
-	// B30.8 — the compliance case file: read with the admin key, every action behind step-up. compliance_handler.go.
-	r.Get("/v1/admin/compliance/cases", requireAdmin(authManager, newComplianceCasesHandler(caseFile)))
-	r.Get("/v1/admin/compliance/cases/{caseID}", requireAdmin(authManager, newComplianceCaseHandler(caseFile)))
-	r.Post("/v1/admin/compliance/cases/{caseID}/notes", requireStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionNote)))
-	r.Post("/v1/admin/compliance/cases/{caseID}/freeze", requireStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionFreeze)))
-	r.Post("/v1/admin/compliance/cases/{caseID}/unfreeze", requireStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionUnfreeze)))
-	r.Post("/v1/admin/compliance/cases/{caseID}/close", requireStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionClose)))
-	r.Post("/v1/admin/compliance/cases/{caseID}/export", requireStepUp(authManager, stepUp, newComplianceExportHandler(caseFile)))
+	// B30.8 — the compliance case file: read with the admin key or the compliance key (B30.125), every action behind step-up.
+	r.Get("/v1/admin/compliance/cases", requireAdminOrCompliance(authManager, newComplianceCasesHandler(caseFile)))
+	r.Get("/v1/admin/compliance/cases/{caseID}", requireAdminOrCompliance(authManager, newComplianceCaseHandler(caseFile)))
+	r.Post("/v1/admin/compliance/cases/{caseID}/notes", requireComplianceStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionNote)))
+	r.Post("/v1/admin/compliance/cases/{caseID}/freeze", requireComplianceStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionFreeze)))
+	r.Post("/v1/admin/compliance/cases/{caseID}/unfreeze", requireComplianceStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionUnfreeze)))
+	r.Post("/v1/admin/compliance/cases/{caseID}/close", requireComplianceStepUp(authManager, stepUp, newComplianceActionHandler(caseFile, compliance.ActionClose)))
+	r.Post("/v1/admin/compliance/cases/{caseID}/export", requireComplianceStepUp(authManager, stepUp, newComplianceExportHandler(caseFile)))
 	// B32.44 — the annual platform-reporting export (UK reporting rules, EU DAC7): the file, with the sellers' TINs in
 	// clear, and the runs recorded with their sha256 — for the global admin key only. platform_report_handler.go.
 	platformReports := platformreport.New(pool, sellerTax)

@@ -41,7 +41,12 @@ type adminRoute struct {
 	path  string
 	gated bool
 	line  int
+	// compliance: the call's arguments apply a gate that admits the compliance key (B30.125).
+	compliance bool
 }
+
+// complianceGates are the gates that admit LENS_COMPLIANCE_KEY (B30.125).
+var complianceGates = map[string]bool{"requireAdminOrCompliance": true, "requireComplianceStepUp": true}
 
 // scanAdminRoutes returns every /v1/admin route literal main.go passes to a call.
 // Parse errors are RETURNED: a scan that enumerates nothing classifies nothing.
@@ -113,6 +118,14 @@ func scanAdminRoutes(filename string, src []byte) ([]adminRoute, error) {
 			for j, other := range call.Args {
 				if j != i && appliesGate(other) {
 					r.gated = true
+				}
+				if j != i {
+					ast.Inspect(other, func(n ast.Node) bool {
+						if c, ok := n.(*ast.CallExpr); ok && complianceGates[types.ExprString(c.Fun)] {
+							r.compliance = true
+						}
+						return true
+					})
 				}
 			}
 			out = append(out, r)

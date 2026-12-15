@@ -112,6 +112,11 @@ const (
 	// agent payment (GET /v1/partner/agent-activity, its CSV and its summary) and nothing else. Like operator_read
 	// it is NOT in tenant.ValidScopes: only an operator, with the step-up code, makes one.
 	ScopePartnerRead = "partner_read"
+
+	// ScopeCompliance is B30.125's compliance key (LENS_COMPLIANCE_KEY): the web app reads the compliance cases and a
+	// case file, and takes a case action — with the operator's name and a step-up code, as the admin key does — and
+	// nothing else. Like operator_read it is NOT in tenant.ValidScopes: only the deployment's environment sets it.
+	ScopeCompliance = "compliance"
 )
 
 // AuthMethod values shipped on AuthContext.AuthMethod.
@@ -138,6 +143,9 @@ const (
 	// MethodModeratorKey is the marketplace moderator credential (B20.13). Every admin gate and the
 	// tenant middleware refuse it 403 by this method; only requireAdminOrModerator admits it.
 	MethodModeratorKey = "moderator_key"
+	// MethodComplianceKey is the compliance credential (B30.125). Every admin gate refuses it 403 by this method but
+	// the compliance case file's; the tenant middleware refuses it too.
+	MethodComplianceKey = "compliance_key"
 	// MethodPartnerKey is the account partner's read credential (B62.5). Authenticate refuses it, with
 	// ErrPartnerRoute, on every route but the partner's view, so no handler can widen it.
 	MethodPartnerKey = "partner_key"
@@ -362,6 +370,7 @@ type Manager struct {
 	mintKey         string
 	connectMintKey  string
 	operatorReadKey string
+	complianceKey   string
 	privateKey      *ecdsa.PrivateKey
 	publicKey       *ecdsa.PublicKey
 	keyStore        *KeyStore
@@ -396,6 +405,10 @@ func (m *Manager) WithConnectMintKey(k string) *Manager { m.connectMintKey = k; 
 // Optional: unset ⇒ the credential does not exist, every admin read stays reachable only by the
 // global key, and a deployment that never sets it is byte-for-byte unchanged by this feature.
 func (m *Manager) WithOperatorReadKey(k string) *Manager { m.operatorReadKey = k; return m }
+
+// WithComplianceKey attaches the compliance credential (LENS_COMPLIANCE_KEY, B30.125). Unset ⇒ the credential does not
+// exist and the case file stays the admin key's alone.
+func (m *Manager) WithComplianceKey(k string) *Manager { m.complianceKey = k; return m }
 
 // WithMemberCheck attaches the live-membership lookup member tokens are checked against on every request (B52.35).
 // Unset ⇒ every member token is refused.
@@ -735,6 +748,12 @@ func (m *Manager) Authenticate(r *http.Request) (*AuthContext, error) {
 			AuthMethod:  MethodOperatorReadKey,
 			IsAdmin:     false,
 		}, nil
+	}
+
+	// Compliance credential (B30.125): exactly {compliance}, IsAdmin false. Ordered after the others, so a value shared
+	// with any of them is that key, and the case file refuses it loudly rather than widening it.
+	if m.complianceKey != "" && subtle.ConstantTimeCompare([]byte(raw), []byte(m.complianceKey)) == 1 {
+		return &AuthContext{Scopes: []string{ScopeCompliance}, AuthMethod: MethodComplianceKey}, nil
 	}
 
 	return nil, ErrInvalidAuth
