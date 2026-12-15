@@ -103,6 +103,7 @@ class AgentRules(TypedDict, total=False):
     quiet_until: str
     payee_countries: Dict[str, str]
     payee_currencies: Dict[str, str]
+    approve_first_use: bool
     timezone: str
     pause_on_unusual_spend: bool
 

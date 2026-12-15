@@ -283,6 +283,7 @@ var Manifest = map[string]Entry{
 	"agent_rules":                  {Delete, ""},
 	"agent_rules_versions":         {Delete, "B28.307: every version of an agent's rules and the credential that changed them"},
 	"agent_rule_boosts":            {Delete, "B28.308: an agent's limits raised until a time, and the credential that raised them"},
+	"agent_first_uses":             {Delete, "B28.336: each model, provider, payee and merchant an agent has used, which its first-use rule asks about"},
 	"agent_rules_proposals":        {Delete, "B52.41: rules filed for an agent that loosen its limits, waiting for the owner's passkey"},
 	"agent_fund_requests":          {Delete, "B28.73: a key's request to fund an agent from the workspace, waiting for a person to approve it from its link"},
 	"kya_credentials":              {Delete, "B30.5: each Know Your Agent credential issued to the workspace's agents, the key that signed it and whether it is revoked; one deleted before it expires leaves only its id on the revocation list (kya_revocation_tombstones)"},

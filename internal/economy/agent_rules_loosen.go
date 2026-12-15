@@ -319,6 +319,9 @@ func rulesChanges(was, now AgentRules) []ruleChange {
 	add("May subscribe", yesNo[wasSub], yesNo[nowSub], nowSub)
 	wasInstant, nowInstant := was.MayInstantTransfer != nil && *was.MayInstantTransfer, now.MayInstantTransfer != nil && *now.MayInstantTransfer
 	add("Can use Instant transfer", yesNo[wasInstant], yesNo[nowInstant], nowInstant)
+	// B28.336: turning off the first-use rule lets a new model, provider, payee or merchant through unasked.
+	wasFirst, nowFirst := was.ApproveFirstUse != nil && *was.ApproveFirstUse, now.ApproveFirstUse != nil && *now.ApproveFirstUse
+	add("Ask before a first use", onOff[wasFirst], onOff[nowFirst], wasFirst && !nowFirst)
 	return out
 }
 

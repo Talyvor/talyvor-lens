@@ -52,6 +52,11 @@ const (
 	ProofRulePayeeCountry   = "payee_country"  // to a payee in a country the rules ask about, whatever its amount (B41.110)
 	ProofRulePayeeCurrency  = "payee_currency" // to a payee paid in a currency the rules ask about, whatever its amount (B41.110)
 	ProofRuleServiceLimit   = "service_limit"  // a booking above the most its service connection allows for one booking (B69.6)
+	// The first use of a model, a provider, a payee or a merchant the agent has never used, whatever its amount (B28.336).
+	ProofRuleFirstModel    = "first_model"
+	ProofRuleFirstProvider = "first_provider"
+	ProofRuleFirstPayee    = "first_payee"
+	ProofRuleFirstMerchant = "first_merchant"
 )
 
 // ProofShown is one approval as the owner was shown it and signed it.
@@ -266,6 +271,7 @@ type usedApproval struct {
 	keyKind   string
 	keyID     string
 	signedAt  *time.Time
+	provider  string // the provider the approved request asked (B28.336)
 }
 
 // useApproval uses up agentID's approved approval of fingerprint for the payment ref, inside tx, and answers it as
@@ -275,8 +281,8 @@ func useApproval(ctx context.Context, tx pgx.Tx, workspaceID, agentID, fingerpri
 	err = tx.QueryRow(ctx, `UPDATE agent_approvals SET status = 'used', used_ref = $3
 		WHERE id = (SELECT id FROM agent_approvals WHERE agent_id = $1 AND fingerprint = $2 AND status = 'approved' AND expires_at > now()
 			ORDER BY created_at DESC LIMIT 1 FOR UPDATE)
-		RETURNING id, owner_statement, owner_signature, owner_key_kind, owner_key_id, decided_at, approved_by_agent_id, agent_evidence`,
-		agentID, fingerprint, ref).Scan(&id, &u.statement, &u.signature, &u.keyKind, &u.keyID, &u.signedAt, &approver, &evidence)
+		RETURNING id, owner_statement, owner_signature, owner_key_kind, owner_key_id, decided_at, approved_by_agent_id, agent_evidence, provider`,
+		agentID, fingerprint, ref).Scan(&id, &u.statement, &u.signature, &u.keyKind, &u.keyID, &u.signedAt, &approver, &evidence, &u.provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, false, nil
 	}
