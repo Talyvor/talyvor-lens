@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 // Each subject (a payment request's id) has its own chain: entry n's hash is the SHA-256 of entry n-1's hash, n, the
 // entry's kind and its JSON body, the first entry's previous hash being "". The table refuses UPDATE, DELETE and
 // TRUNCATE (migration 0259), so an entry is never rewritten, and a chain exported per subject is checked on its own by
-// VerifyAuditChain. B28.69's wallet audit log is not built yet; this is the chain it extends.
+// VerifyAuditChain. B28.341: WalletAuditLog is every chain of a workspace at once, the wallet audit log B28.69 exports.
 
 // ErrAuditChainBroken: an exported chain whose links do not hold.
 var ErrAuditChainBroken = errors.New("economy: the record's hash chain is broken")
@@ -137,4 +138,54 @@ func VerifyAuditChain(entries []AuditEntry) error {
 		prev = e.Hash
 	}
 	return nil
+}
+
+// WalletAuditRow is one entry of a workspace's audit log (B28.341): the entry with who asked for it and the money
+// entry it posted pulled out of its body, "" where the body names none.
+type WalletAuditRow struct {
+	At       time.Time `json:"at"`
+	Subject  string    `json:"subject"`
+	Seq      int64     `json:"seq"`
+	Kind     string    `json:"kind"`
+	By       string    `json:"by"`
+	EntryID  string    `json:"entry_id"`
+	Body     string    `json:"body"`
+	PrevHash string    `json:"prev_hash"`
+	Hash     string    `json:"hash"`
+}
+
+// WalletAuditLog is every entry of every chain in workspaceID, oldest first, and whether each chain verifies: broken
+// names the first chain that does not, "" when all do.
+func (s *DualTokenStore) WalletAuditLog(ctx context.Context, workspaceID string) (rows []WalletAuditRow, broken string, err error) {
+	q, err := s.pool.Query(ctx, `SELECT created_at, subject, seq, kind, COALESCE(body::jsonb->>'by', ''), COALESCE(body::jsonb->>'entry_id', ''),
+		body, prev_hash, hash FROM audit_chain WHERE workspace_id = $1 ORDER BY created_at, subject, seq`, workspaceID)
+	if err != nil {
+		return nil, "", fmt.Errorf("economy: audit log: %w", err)
+	}
+	defer q.Close()
+	rows = []WalletAuditRow{}
+	chains := map[string][]AuditEntry{}
+	var subjects []string
+	for q.Next() {
+		var r WalletAuditRow
+		if err := q.Scan(&r.At, &r.Subject, &r.Seq, &r.Kind, &r.By, &r.EntryID, &r.Body, &r.PrevHash, &r.Hash); err != nil {
+			return nil, "", fmt.Errorf("economy: audit log: %w", err)
+		}
+		rows = append(rows, r)
+		if _, seen := chains[r.Subject]; !seen {
+			subjects = append(subjects, r.Subject)
+		}
+		chains[r.Subject] = append(chains[r.Subject], AuditEntry{Seq: r.Seq, Kind: r.Kind, Body: r.Body, PrevHash: r.PrevHash, Hash: r.Hash})
+	}
+	if err := q.Err(); err != nil {
+		return nil, "", fmt.Errorf("economy: audit log: %w", err)
+	}
+	for _, sub := range subjects {
+		c := chains[sub]
+		sort.Slice(c, func(i, j int) bool { return c[i].Seq < c[j].Seq })
+		if err := VerifyAuditChain(c); err != nil {
+			return rows, sub + ": " + err.Error(), nil
+		}
+	}
+	return rows, "", nil
 }
