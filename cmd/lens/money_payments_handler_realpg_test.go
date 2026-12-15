@@ -416,6 +416,25 @@ func TestMoneyPaymentRoutes_ScamCheckStoredWithThePayment(t *testing.T) {
 		t.Errorf("the same key with other answers = %d %v, want 409", code, again)
 	}
 
+	if code, out := pay("unconfirmed", `,"scam_check":{"told_to_pay_urgently":false,"details_by_message":true,"confirmed_anyway":false}`); code != http.StatusBadRequest {
+		t.Errorf("a yes without confirmed_anyway = %d %v, want 400", code, out)
+	}
+	agent, err := store.CreateAgent(ctx, ws, "Payer", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AttachAgentKey(ctx, ws, agent.ID, "key-b41201-agent"); err != nil {
+		t.Fatal(err)
+	}
+	agentCaller := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "key-b41201-agent", Scopes: []string{"proxy"}}
+	req := httptest.NewRequest(http.MethodPost, "/v1/money/payments", strings.NewReader(`{"payee_id":"`+payee.ID+`","currency":"GBP","amount_minor":2000,`+
+		`"idempotency_key":"by-agent"`+answers+`}`))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req.WithContext(auth.WithAuthContext(req.Context(), agentCaller)))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("an agent's key sending the owner's answers = %d %s, want 403", w.Code, w.Body)
+	}
+
 	code, plain := pay("unchecked", "")
 	if code != http.StatusCreated {
 		t.Fatalf("pay without the scam check = %d %v, want 201", code, plain)
