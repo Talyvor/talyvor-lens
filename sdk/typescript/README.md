@@ -39,6 +39,9 @@ cost, the `settle` returns what it did not use, so the call cost the hold less t
 (25,957 − 25,891 = 66 µLXC), and the platform fee is a line of its own (4 µLXC here, at the
 workspace's plan rate).
 
+The OpenAI client resends a call whose answer it did not receive. Each call carries an
+`Idempotency-Key` that its resends repeat, so a resent call is charged once and adds no lines.
+
 Every agent has a person as its owner, so create it signed in — with your own token, or on the
 Agent Wallets screen of the Talyvor app. Funding, `withdraw`, `issueKey`, `statement` and
 `list` also take a workspace key with the `keys` scope. A refusal is an `AgentWalletError`
