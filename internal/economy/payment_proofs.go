@@ -52,6 +52,11 @@ const (
 	ProofRulePayeeCountry   = "payee_country"  // to a payee in a country the rules ask about, whatever its amount (B41.110)
 	ProofRulePayeeCurrency  = "payee_currency" // to a payee paid in a currency the rules ask about, whatever its amount (B41.110)
 	ProofRuleServiceLimit   = "service_limit"  // a booking above the most its service connection allows for one booking (B69.6)
+	// The first use of a model, a provider, a payee or a merchant the agent has never used, whatever its amount (B28.336).
+	ProofRuleFirstModel    = "first_model"
+	ProofRuleFirstProvider = "first_provider"
+	ProofRuleFirstPayee    = "first_payee"
+	ProofRuleFirstMerchant = "first_merchant"
 )
 
 // ProofShown is one approval as the owner was shown it and signed it.

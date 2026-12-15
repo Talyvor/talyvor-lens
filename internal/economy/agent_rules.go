@@ -91,6 +91,10 @@ type AgentRules struct {
 	// amount. Both "" is none. Read, they are never nil; nil (absent from the JSON) saves the rules without changing them.
 	QuietFrom  *string `json:"quiet_from"`
 	QuietUntil *string `json:"quiet_until"`
+	// ApproveFirstUse (B28.336) holds for a person's approval the first request the agent makes to a model or a provider,
+	// and the first payment it makes to a payee or a merchant, that it has never used before: nothing posts until the
+	// owner approves it. Read, it is never nil; nil (absent from the JSON) saves the rules without changing it.
+	ApproveFirstUse *bool `json:"approve_first_use"`
 	// PauseOnUnusualSpend pauses the agent when its spend raises an unusual-spend alert (B19.6).
 	PauseOnUnusualSpend bool `json:"pause_on_unusual_spend"`
 	// ModelDailyLimitsULXC (B28.301) caps what the agent spends on one model, named as it asks for it, in a day.
@@ -329,8 +333,9 @@ type ApprovalNeededError struct {
 	asksAbove   int64  // the approval amount it is above (B57.11)
 	monthLeft   *int64 // the monthly limit less the month's spend and this amount; nil with no monthly limit
 	inRules     rulesSheet
-	rule        string // the rule that asks the owner (B62.1): ProofRuleApprovalAbove, ProofRulePrepared, ProofRuleSecondApprover, ProofRuleQuietHours, ProofRulePayeeCountry or ProofRulePayeeCurrency
-	placeWords  string // B41.110: the payee's country or currency the rules ask for, "in US" or "paid in USD"
+	rule        string    // the rule that asks the owner (B62.1): ProofRuleApprovalAbove, ProofRulePrepared, ProofRuleSecondApprover, ProofRuleQuietHours, ProofRulePayeeCountry, ProofRulePayeeCurrency or a first use's
+	placeWords  string    // B41.110: the payee's country or currency the rules ask for, "in US" or "paid in USD"
+	firstUse    *FirstUse // B28.336: the model, provider, payee or merchant it would use first, when that is what asks
 }
 
 // rulesSheet is what an approval's sheet says of the rules, in their currency (B61.42): the amount they ask above and
@@ -353,6 +358,10 @@ func (e *ApprovalNeededError) Error() string {
 	if e.rule == ProofRulePayeeCountry || e.rule == ProofRulePayeeCurrency {
 		return fmt.Sprintf("this payment of up to %s is to a payee %s, which the agent's rules ask a person about. Approval %s must be approved by the workspace's owner before it is retried",
 			LXCMoney(e.AmountULXC), e.placeWords, e.ApprovalID)
+	}
+	if e.firstUse != nil {
+		return fmt.Sprintf("this is the agent's first use of the %s %q, which its rules ask a person about. Approval %s must be approved by the workspace's owner before it is retried",
+			e.firstUse.What, e.firstUse.Name, e.ApprovalID)
 	}
 	return fmt.Sprintf("this request would cost up to %s, above the agent's approval amount. Approval %s must be approved by the workspace's owner before it is retried",
 		LXCMoney(e.AmountULXC), e.ApprovalID)
@@ -544,21 +553,23 @@ const agentRulesColumns = `COALESCE(max_per_request_ulxc, 0), COALESCE(daily_lim
 	COALESCE(may_instant_transfer, false), COALESCE(currency, 'USD'), COALESCE(max_per_payment_minor, 0), COALESCE(hourly_limit_minor, 0),
 	COALESCE(daily_limit_minor, 0), COALESCE(weekly_limit_minor, 0), COALESCE(monthly_limit_minor, 0), COALESCE(approval_above_minor, 0),
 	COALESCE(payee_daily_limits_minor, '{}'), COALESCE(payee_monthly_limits_minor, '{}'), COALESCE(fx_daily_limit_minor, 0), allowed_merchant_categories, blocked_merchant_categories,
-	COALESCE(quiet_from, ''), COALESCE(quiet_until, ''), COALESCE(payee_countries, '{}'), COALESCE(payee_currencies, '{}')`
+	COALESCE(quiet_from, ''), COALESCE(quiet_until, ''), COALESCE(payee_countries, '{}'), COALESCE(payee_currencies, '{}'),
+	COALESCE(approve_first_use, false)`
 
 func scanAgentRules(row pgx.Row) (AgentRules, error) {
 	var r AgentRules
 	var hourly, weekly, rpm, commitment, fxDaily, hourlyMinor, weeklyMinor, fxDailyMinor int64
 	var maySubscribe, mayInstant bool
 	var quietFrom, quietUntil string
+	var firstUse bool
 	err := row.Scan(&r.MaxPerRequestULXC, &r.DailyLimitULXC, &r.MonthlyLimitULXC, &r.ApprovalAboveULXC,
 		&r.AllowedModels, &r.AllowedProviders, &r.ActiveFrom, &r.ActiveUntil, &r.Timezone, &r.PauseOnUnusualSpend, &r.AllowedListings,
 		&hourly, &weekly, &r.ModelDailyLimitsULXC, &rpm, &r.AllowedPayees, &r.BlockedPayees, &r.PayeeDailyLimitsULXC,
 		&commitment, &r.AllowedLicences, &maySubscribe, &r.PayeeMonthlyLimitsULXC, &r.PayeeAllowances, &r.AllowedCurrencies, &fxDaily,
 		&mayInstant, &r.Currency, &r.MaxPerPaymentMinor, &hourlyMinor, &r.DailyLimitMinor, &weeklyMinor, &r.MonthlyLimitMinor,
 		&r.ApprovalAboveMinor, &r.PayeeDailyLimitsMinor, &r.PayeeMonthlyLimitsMinor, &fxDailyMinor, &r.AllowedMerchantCategories, &r.BlockedMerchantCategories,
-		&quietFrom, &quietUntil, &r.PayeeCountries, &r.PayeeCurrencies)
-	r.QuietFrom, r.QuietUntil = &quietFrom, &quietUntil
+		&quietFrom, &quietUntil, &r.PayeeCountries, &r.PayeeCurrencies, &firstUse)
+	r.QuietFrom, r.QuietUntil, r.ApproveFirstUse = &quietFrom, &quietUntil, &firstUse
 	r.HourlyLimitULXC, r.WeeklyLimitULXC, r.RequestsPerMinute = &hourly, &weekly, &rpm
 	r.HourlyLimitMinor, r.WeeklyLimitMinor, r.FXDailyLimitMinor = &hourlyMinor, &weeklyMinor, &fxDailyMinor
 	r.MaxCommitmentULXC, r.MaySubscribe, r.FXDailyLimitULXC, r.MayInstantTransfer = &commitment, &maySubscribe, &fxDaily, &mayInstant
@@ -712,11 +723,12 @@ func (s *DualTokenStore) setAgentRulesTx(ctx context.Context, tx pgx.Tx, workspa
 	if err != nil {
 		return r, fmt.Errorf("economy: set agent rules: %w", err)
 	}
-	// $14 to $28, $31, $33 and $36 to $44 are NULL when absent, which keeps the stored caps, payees, licence, conversion
-	// rules, quiet hours and country and currency rules; a zero or an empty list clears one.
+	// $14 to $28, $31, $33 and $36 to $45 are NULL when absent, which keeps the stored caps, payees, licence, conversion
+	// rules, quiet hours, country and currency rules and first-use rule; a zero or an empty list clears one.
 	var hourly, weekly, rpm, commitment, fxDaily, hourlyMinor, weeklyMinor, fxDailyMinor int64
 	var maySubscribe, mayInstant bool
 	var quietFrom, quietUntil string
+	var firstUse bool
 	err = tx.QueryRow(ctx, `
 		INSERT INTO agent_rules (agent_id, workspace_id, max_per_request_ulxc, daily_limit_ulxc, monthly_limit_ulxc,
 		       approval_above_ulxc, allowed_models, allowed_providers, active_from, active_until, timezone, pause_on_unusual_spend,
@@ -725,7 +737,8 @@ func (s *DualTokenStore) setAgentRulesTx(ctx context.Context, tx pgx.Tx, workspa
 		       payee_monthly_limits_ulxc, payee_allowances, allowed_currencies, fx_daily_limit_ulxc, may_instant_transfer,
 		       currency, max_per_payment_minor, hourly_limit_minor, daily_limit_minor, weekly_limit_minor, monthly_limit_minor,
 		       approval_above_minor, payee_daily_limits_minor, payee_monthly_limits_minor, fx_daily_limit_minor,
-		       allowed_merchant_categories, blocked_merchant_categories, quiet_from, quiet_until, payee_countries, payee_currencies)
+		       allowed_merchant_categories, blocked_merchant_categories, quiet_from, quiet_until, payee_countries, payee_currencies,
+		       approve_first_use)
 		SELECT id, workspace_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::text[], '{}'),
 		       NULLIF($14::bigint, 0), NULLIF($15::bigint, 0), COALESCE($16::text::jsonb, '{}'), NULLIF($17::integer, 0),
 		       COALESCE($18::text[], '{}'), COALESCE($19::text[], '{}'), COALESCE($20::text::jsonb, '{}'),
@@ -735,7 +748,7 @@ func (s *DualTokenStore) setAgentRulesTx(ctx context.Context, tx pgx.Tx, workspa
 		       $29, $30, NULLIF($31::bigint, 0), $32, NULLIF($33::bigint, 0), $34, $35,
 		       COALESCE($36::text::jsonb, '{}'), COALESCE($37::text::jsonb, '{}'), NULLIF($38::bigint, 0),
 		       COALESCE($39::text[], '{}'), COALESCE($40::text[], '{}'), NULLIF($41::text, ''), NULLIF($42::text, ''),
-		       COALESCE($43::text::jsonb, '{}'), COALESCE($44::text::jsonb, '{}')
+		       COALESCE($43::text::jsonb, '{}'), COALESCE($44::text::jsonb, '{}'), NULLIF(COALESCE($45::boolean, false), false)
 		  FROM agent_accounts WHERE id = $1 AND workspace_id = $2
 		ON CONFLICT (agent_id) DO UPDATE SET max_per_request_ulxc = EXCLUDED.max_per_request_ulxc,
 		       daily_limit_ulxc = EXCLUDED.daily_limit_ulxc, monthly_limit_ulxc = EXCLUDED.monthly_limit_ulxc,
@@ -771,24 +784,25 @@ func (s *DualTokenStore) setAgentRulesTx(ctx context.Context, tx pgx.Tx, workspa
 		       quiet_from = NULLIF(COALESCE($41::text, agent_rules.quiet_from), ''),
 		       quiet_until = NULLIF(COALESCE($42::text, agent_rules.quiet_until), ''),
 		       payee_countries = COALESCE($43::text::jsonb, agent_rules.payee_countries),
-		       payee_currencies = COALESCE($44::text::jsonb, agent_rules.payee_currencies), updated_at = now()
+		       payee_currencies = COALESCE($44::text::jsonb, agent_rules.payee_currencies),
+		       approve_first_use = NULLIF(COALESCE($45::boolean, agent_rules.approve_first_use, false), false), updated_at = now()
 		RETURNING COALESCE(hourly_limit_ulxc, 0), COALESCE(weekly_limit_ulxc, 0), model_daily_limits_ulxc, COALESCE(requests_per_minute, 0),
 		       allowed_payees, blocked_payees, payee_daily_limits_ulxc, COALESCE(max_commitment_ulxc, 0), allowed_licences, may_subscribe,
 		       payee_monthly_limits_ulxc, payee_allowances, allowed_currencies, COALESCE(fx_daily_limit_ulxc, 0), may_instant_transfer,
 		       COALESCE(hourly_limit_minor, 0), COALESCE(weekly_limit_minor, 0), payee_daily_limits_minor, payee_monthly_limits_minor,
 		       COALESCE(fx_daily_limit_minor, 0), allowed_merchant_categories, blocked_merchant_categories,
-		       COALESCE(quiet_from, ''), COALESCE(quiet_until, ''), payee_countries, payee_currencies`,
+		       COALESCE(quiet_from, ''), COALESCE(quiet_until, ''), payee_countries, payee_currencies, COALESCE(approve_first_use, false)`,
 		agentID, workspaceID, nullIfZero(r.MaxPerRequestULXC), nullIfZero(r.DailyLimitULXC), nullIfZero(r.MonthlyLimitULXC),
 		nullIfZero(r.ApprovalAboveULXC), r.AllowedModels, r.AllowedProviders, from, until, r.Timezone, r.PauseOnUnusualSpend,
 		r.AllowedListings, r.HourlyLimitULXC, r.WeeklyLimitULXC, models, r.RequestsPerMinute, r.AllowedPayees, r.BlockedPayees, payeeCaps,
 		r.MaxCommitmentULXC, r.AllowedLicences, r.MaySubscribe, payeeMonthlyCaps, allowances, r.AllowedCurrencies, r.FXDailyLimitULXC, r.MayInstantTransfer,
 		r.Currency, nullIfZero(r.MaxPerPaymentMinor), r.HourlyLimitMinor, nullIfZero(r.DailyLimitMinor), r.WeeklyLimitMinor,
 		nullIfZero(r.MonthlyLimitMinor), nullIfZero(r.ApprovalAboveMinor), payeeCapsMinor, payeeMonthlyCapsMinor, r.FXDailyLimitMinor,
-		r.AllowedMerchantCategories, r.BlockedMerchantCategories, r.QuietFrom, r.QuietUntil, countries, currencies).
+		r.AllowedMerchantCategories, r.BlockedMerchantCategories, r.QuietFrom, r.QuietUntil, countries, currencies, r.ApproveFirstUse).
 		Scan(&hourly, &weekly, &r.ModelDailyLimitsULXC, &rpm, &r.AllowedPayees, &r.BlockedPayees, &r.PayeeDailyLimitsULXC,
 			&commitment, &r.AllowedLicences, &maySubscribe, &r.PayeeMonthlyLimitsULXC, &r.PayeeAllowances, &r.AllowedCurrencies, &fxDaily, &mayInstant,
 			&hourlyMinor, &weeklyMinor, &r.PayeeDailyLimitsMinor, &r.PayeeMonthlyLimitsMinor, &fxDailyMinor,
-			&r.AllowedMerchantCategories, &r.BlockedMerchantCategories, &quietFrom, &quietUntil, &r.PayeeCountries, &r.PayeeCurrencies)
+			&r.AllowedMerchantCategories, &r.BlockedMerchantCategories, &quietFrom, &quietUntil, &r.PayeeCountries, &r.PayeeCurrencies, &firstUse)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrAgentNotFound
 	}
@@ -801,7 +815,7 @@ func (s *DualTokenStore) setAgentRulesTx(ctx context.Context, tx pgx.Tx, workspa
 	r.HourlyLimitULXC, r.WeeklyLimitULXC, r.RequestsPerMinute = &hourly, &weekly, &rpm
 	r.MaxCommitmentULXC, r.MaySubscribe, r.FXDailyLimitULXC, r.MayInstantTransfer = &commitment, &maySubscribe, &fxDaily, &mayInstant
 	r.HourlyLimitMinor, r.WeeklyLimitMinor, r.FXDailyLimitMinor = &hourlyMinor, &weeklyMinor, &fxDailyMinor
-	r.QuietFrom, r.QuietUntil = &quietFrom, &quietUntil
+	r.QuietFrom, r.QuietUntil, r.ApproveFirstUse = &quietFrom, &quietUntil, &firstUse
 	return r, nil
 }
 
@@ -832,7 +846,7 @@ func getAgentRules(ctx context.Context, q pgxDB, workspaceID, agentID string) (A
 			Currency: CurrencyUSD, HourlyLimitMinor: new(int64), WeeklyLimitMinor: new(int64),
 			PayeeDailyLimitsMinor: map[string]int64{}, PayeeMonthlyLimitsMinor: map[string]int64{}, FXDailyLimitMinor: new(int64),
 			AllowedMerchantCategories: []string{}, BlockedMerchantCategories: []string{}, QuietFrom: new(string), QuietUntil: new(string),
-			PayeeCountries: map[string]string{}, PayeeCurrencies: map[string]string{}}, nil
+			PayeeCountries: map[string]string{}, PayeeCurrencies: map[string]string{}, ApproveFirstUse: new(bool)}, nil
 	}
 	if err != nil {
 		return r, fmt.Errorf("economy: agent rules: %w", err)
@@ -1106,6 +1120,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		if err := s.proveRuledPayment(ctx, tx, workspaceID, agentID, ref, ProofRuleNoRules, req, amount, nil); err != nil {
 			return err
 		}
+		if err := recordUses(ctx, tx, workspaceID, agentID, req, amount, ref); err != nil { // B28.336
+			return err
+		}
 		return watchAgentSpend(ctx, tx, workspaceID, agentID, amount, req.At, false)
 	}
 	if err != nil {
@@ -1287,8 +1304,16 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 	quiet := req.Payment && !req.Approved && quietFrom != "" && inWindow(now, quietFrom, quietUntil)
 	ask := place == PlaceAsk && !req.Approved // B41.110: and so does one to a payee the rules ask about
 	above := j.approvalAbove > 0 && j.amount > j.approvalAbove && !req.Approved
+	// B28.336: and so does the first use of a model, a provider, a payee or a merchant the agent has never used.
+	var first FirstUse
+	var isFirst bool
+	if r.ApproveFirstUse != nil && *r.ApproveFirstUse && !req.Approved && amount > 0 {
+		if first, isFirst, err = newUse(ctx, tx, agentID, req); err != nil {
+			return err
+		}
+	}
 	var used *usedApproval
-	if prepared || overLine || quiet || ask || above || overService {
+	if prepared || overLine || quiet || ask || above || overService || isFirst {
 		need := &ApprovalNeededError{AmountULXC: amount, workspaceID: workspaceID, agentID: agentID, req: req,
 			asksAbove: r.ApprovalAboveULXC, monthLeft: monthLeft, rule: ProofRuleApprovalAbove,
 			inRules: rulesSheet{currency: r.currency(), asksAbove: r.ApprovalAboveMinor, monthLeft: monthLeftMinor}}
@@ -1300,6 +1325,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		}
 		if overService && !above && !quiet && !ask {
 			need.rule, need.asksAbove, need.inRules.asksAbove = ProofRuleServiceLimit, 0, 0
+		}
+		if isFirst && !above && !quiet && !ask && !overService {
+			need.rule, need.firstUse, need.asksAbove, need.inRules.asksAbove = firstUseRules[first.What], &first, 0, 0
 		}
 		if prepared {
 			need.rule = ProofRulePrepared
@@ -1329,8 +1357,10 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 			}
 		}
 		if used == nil {
-			allowed := false // a prepared payment, one over the second-approver line, in quiet hours or to a payee asked about is never "always allowed"
-			if !prepared && !overLine && !quiet && !ask && !overService {
+			// A prepared payment, one over the second-approver line, in quiet hours, to a payee asked about or a first use is
+			// never "always allowed".
+			allowed := false
+			if !prepared && !overLine && !quiet && !ask && !overService && !isFirst {
 				if allowed, err = s.withinPayeeAllowance(ctx, tx, workspaceID, agentID, r, j, ids, amount, day, month); err != nil {
 					return err
 				}
@@ -1367,6 +1397,9 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		return err
 	}
 	if err := s.proveRuledPayment(ctx, tx, workspaceID, agentID, ref, rule, req, amount, used); err != nil {
+		return err
+	}
+	if err := recordUses(ctx, tx, workspaceID, agentID, req, amount, ref); err != nil { // B28.336
 		return err
 	}
 	return watchAgentSpend(ctx, tx, workspaceID, agentID, amount, req.At, r.PauseOnUnusualSpend)
@@ -1573,14 +1606,14 @@ func (s *DualTokenStore) fileApproval(ctx context.Context, need *ApprovalNeededE
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO agent_approvals (id, workspace_id, agent_id, fingerprint, amount_ulxc, model, payee_kind, payee_id, payee_name, memo, expires_at, connect_client_id,
 				paid_from_kind, paid_from_account_id, paid_from_currency, paid_from_amount_minor, paid_from_funding, asks_above_ulxc, budget_left_after_ulxc,
-				rules_currency, asks_above_minor, budget_left_after_minor, rule, rules_version, task, mode)
+				rules_currency, asks_above_minor, budget_left_after_minor, rule, rules_version, task, mode, provider)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + $11 * interval '1 microsecond', $12, $13, $14, $15, $16, $17, $18, $19,
-				$20, $21, $22, $23, $24, $25, $26)
+				$20, $21, $22, $23, $24, $25, $26, $27)
 			ON CONFLICT (agent_id, fingerprint) WHERE status IN ('pending', 'approved') DO NOTHING RETURNING id`,
 			"apr_"+uuid.NewString(), need.workspaceID, need.agentID, need.req.Fingerprint, need.AmountULXC, need.req.Model,
 			payee.Kind, payee.ID, payee.Name, need.req.Memo, s.approvalLife().Microseconds(), client,
 			from.Kind, from.AccountID, from.Currency, from.AmountMinor, from.funding, need.asksAbove, need.monthLeft,
-			need.inRules.currency, need.inRules.asksAboveOrNil(), need.inRules.monthLeft, need.rule, version, taskIn(ctx, need.workspaceID), mode).Scan(&filed); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			need.inRules.currency, need.inRules.asksAboveOrNil(), need.inRules.monthLeft, need.rule, version, taskIn(ctx, need.workspaceID), mode, need.req.Provider).Scan(&filed); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("economy: file approval: %w", err)
 		}
 		return nil
@@ -1726,6 +1759,9 @@ type AgentApproval struct {
 	// country, or paid in its account's currency (B41.110), and for no amount.
 	PayeeCountryAsked  bool `json:"payee_country_asked"`
 	PayeeCurrencyAsked bool `json:"payee_currency_asked"`
+	// FirstUse is what it asks about when it asks because the agent had never used the model, provider, payee or
+	// merchant (B28.336), and for no amount; null for every other approval.
+	FirstUse *FirstUse `json:"first_use"`
 	// Plan is what a plan approval names (B69.9): the plan, every item with its price, the total and their digest, as
 	// the owner signs it; null for every other approval.
 	Plan *PlanShown `json:"plan"`
@@ -1748,7 +1784,7 @@ const agentApprovalColumns = `id, agent_id, amount_ulxc, model, reason, payee_ki
 		AND agent_approvals.status <> 'used' ORDER BY created_at DESC, id DESC LIMIT 1) AS stopped_changed,
 	(SELECT created_at FROM stopped_payments WHERE approval_id = agent_approvals.id AND workspace_id = agent_approvals.workspace_id
 		AND agent_approvals.status <> 'used' ORDER BY created_at DESC, id DESC LIMIT 1) AS stopped_at, decided_by, decision_note, rule = 'quiet_hours',
-	rule = 'payee_country', rule = 'payee_currency'`
+	rule = 'payee_country', rule = 'payee_currency', rule, provider`
 
 func scanAgentApproval(row pgx.Row) (AgentApproval, error) {
 	var a AgentApproval
@@ -1759,12 +1795,14 @@ func scanAgentApproval(row pgx.Row) (AgentApproval, error) {
 	var agent string
 	var stoppedChanged *string
 	var stoppedAt *time.Time
+	var rule, provider string
 	err := row.Scan(&a.ID, &a.AgentID, &a.AmountULXC, &a.Model, &a.Reason, &p.Kind, &p.ID, &p.Name, &a.Memo, &a.Status, &a.CreatedAt, &a.DecidedAt,
 		&a.ApprovedByAgentID, &a.ExpiresAt, &a.DenyReason, &kind, &from.AccountID, &from.Currency, &amountMinor, &agent, &from.BalanceMinor,
 		&a.AsksAboveULXC, &a.BudgetLeftAfterULXC, &a.Kind, &a.ConnectClientID, &a.RulesCurrency, &a.AsksAboveMinor, &a.BudgetLeftAfterMinor, &a.Task,
 		&a.PaymentRequestID, &a.Currency, &a.AmountMinor, &a.Trust, &a.FirstApprovedBy, &a.SecondApprovedBy, &a.OverSecondApproverLine,
 		&stoppedChanged, &stoppedAt, &a.DecidedBy, &a.DecisionNote, &a.InQuietHours,
-		&a.PayeeCountryAsked, &a.PayeeCurrencyAsked)
+		&a.PayeeCountryAsked, &a.PayeeCurrencyAsked, &rule, &provider)
+	a.FirstUse = firstUseOf(rule, a.Model, provider, p) // B28.336
 	if stoppedChanged != nil && stoppedAt != nil {
 		a.Stopped = &ApprovalStopped{Changed: *stoppedChanged, At: *stoppedAt}
 	}
