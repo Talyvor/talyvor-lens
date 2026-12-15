@@ -160,10 +160,9 @@ func (x *ChainIndexer) CreatePaymentRequest(ctx context.Context, in CryptoReques
 	}
 	var payTo string
 	var own bool
-	// own: the payer named is one of the workspace's own wallets, or a key or recovery signer of one.
-	err := x.s.pool.QueryRow(ctx, `SELECT address, ($3 <> '' AND EXISTS (SELECT 1 FROM agent_smart_accounts o WHERE o.workspace_id = $2
-			AND lower($3) IN (lower(o.address), lower(o.agent_signer), lower(o.recovery_address))))
-		FROM agent_smart_accounts WHERE agent_id = $1 AND workspace_id = $2`,
+	// own: the payer named is one of the workspace's own addresses (ownAddressSQL).
+	err := x.s.pool.QueryRow(ctx, `SELECT a.address, ($3 <> '' AND `+ownAddressSQL+`)
+		FROM agent_smart_accounts a, (SELECT $2::text AS own_ws, $3::text AS own_addr) own WHERE a.agent_id = $1 AND a.workspace_id = $2`,
 		in.AgentID, in.WorkspaceID, in.PayerAddress).Scan(&payTo, &own)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CryptoRequest{}, ErrSmartAccountNotFound
@@ -431,6 +430,69 @@ func (s *DualTokenStore) DecideCryptoOverpayment(ctx context.Context, workspaceI
 	return s.CryptoPaymentRequest(ctx, workspaceID, id)
 }
 
+// ownAddressSQL is a condition true when own_addr is an address the workspace own_ws holds or has proved by what the
+// ledger keeps (B54.19): one of its smart accounts, or a key or recovery signer of one; an address its owner proved they
+// hold the key of; or the address it is paid out to. A query names both in its FROM, as (SELECT $n::text AS own_ws,
+// $m::text AS own_addr) own. Its wallets at the money layer are isMoneyLayerAddress's.
+const ownAddressSQL = `(EXISTS (SELECT 1 FROM agent_smart_accounts o WHERE o.workspace_id = own.own_ws
+			AND lower(own.own_addr) IN (lower(o.address), lower(o.agent_signer), lower(o.recovery_address)))
+		OR EXISTS (SELECT 1 FROM crypto_address_proofs o WHERE o.workspace_id = own.own_ws AND o.address = lower(own.own_addr))
+		OR EXISTS (SELECT 1 FROM money_payout_details o WHERE o.workspace_id = own.own_ws AND o.address <> ''
+			AND lower(o.address) = lower(own.own_addr)))`
+
+// isMoneyLayerAddress is whether addr is the address of one of workspaceID's open USDC wallets at the money layer: its
+// owner's or an agent's. The ledger keeps only the partner's reference for each, so the partner is asked.
+func (s *DualTokenStore) isMoneyLayerAddress(ctx context.Context, workspaceID, addr string) (bool, error) {
+	if s.moneyLayer == nil || addr == "" {
+		return false, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT COALESCE(a.agent_id, ''), a.partner_account_ref FROM money_accounts a
+		WHERE a.workspace_id = $1 AND a.currency = 'USDC' AND a.purpose IN ('agent', 'company') AND a.status = 'open'
+			AND a.partner_account_ref <> '' AND a.parent_account_id IS NULL
+			AND NOT EXISTS (SELECT 1 FROM money_accounts p WHERE p.workspace_id = a.workspace_id
+				AND p.partner_account_ref = a.partner_account_ref AND p.purpose = 'partner' AND p.name = 'test')
+		ORDER BY a.id`, workspaceID)
+	if err != nil {
+		return false, fmt.Errorf("economy: the workspace's wallets: %w", err)
+	}
+	type held struct{ agentID, ref string }
+	wallets, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (held, error) {
+		var h held
+		return h, r.Scan(&h.agentID, &h.ref)
+	})
+	if err != nil {
+		return false, fmt.Errorf("economy: the workspace's wallets: %w", err)
+	}
+	for _, w := range wallets {
+		rt := agentWalletRoute(workspaceID, w.agentID, money.USDC)
+		d, err := s.moneyLayerDetails(ctx, rt, w.agentID == "", w.ref)
+		if err != nil {
+			return false, fmt.Errorf("economy: the workspace's wallet %s: %w", w.ref, err)
+		}
+		if d.Address != "" && strings.EqualFold(d.Address, addr) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// moneyLayerDetails is the details of the wallet ref at the money layer on rt: the owner's is an account (ownerWallet),
+// an agent's a wallet (agentWalletIn).
+func (s *DualTokenStore) moneyLayerDetails(ctx context.Context, rt money.Route, owner bool, ref string) (money.Details, error) {
+	if owner {
+		accounts, err := s.moneyLayer.Accounts(ctx, rt)
+		if err != nil {
+			return money.Details{}, err
+		}
+		return accounts.Details(ctx, ref)
+	}
+	wallets, err := s.moneyLayer.Wallets(ctx, rt)
+	if err != nil {
+		return money.Details{}, err
+	}
+	return wallets.Receive(ctx, ref)
+}
+
 // matchRequest matches deposit m, just posted, to the request it pays — or, reverse, takes back its match. The
 // leader's Confirm is the one caller, network by network, so two deposits are never matched at once. paid is the
 // request m paid in full, if it did (B48.52).
@@ -444,27 +506,43 @@ func (x *ChainIndexer) matchRequest(ctx context.Context, m chainMovement, revers
 	if reverse {
 		_, err = x.s.pool.Exec(ctx, `DELETE FROM crypto_payment_request_payments WHERE movement_id = $1`, m.id)
 	} else {
+		// B54.19: nor do its wallets at the money layer, whose addresses only the partner knows: they are asked only
+		// when a request naming no payer could take this deposit, and when they cannot be, no such request does.
+		unnamed, fromOwn := false, false
+		err = x.s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM crypto_payment_requests WHERE workspace_id = $1 AND agent_id = $2
+			AND network = $3 AND lower(asset) = lower($4) AND payer_address = '' AND amount_minor >= $5::bigint)`,
+			m.workspaceID, m.agentID, m.network, m.token, m.amount.Int64()).Scan(&unnamed)
+		if err == nil && unnamed {
+			if fromOwn, err = x.s.isMoneyLayerAddress(ctx, m.workspaceID, m.counterparty); err != nil {
+				slog.Warn("chain indexer: the workspace's wallets at the money layer were not read; the deposit pays no request naming no payer",
+					"movement", m.id, "err", err)
+				fromOwn, err = true, nil
+			}
+		}
+		if err != nil {
+			slog.Warn("chain indexer: a deposit was not matched to its request", "movement", m.id, "err", err)
+			return nil
+		}
 		// A request naming this sender takes any amount (after its expiry, as late); one naming no payer takes only
 		// what is due, exactly, before it expires — so a deposit that merely lands in the wallet pays nothing it does
-		// not match. Unexpired first, naming the sender first, then the oldest. The workspace's own wallets pay none.
+		// not match. Unexpired first, naming the sender first, then the oldest. The workspace's own addresses pay none.
 		err = x.s.pool.QueryRow(ctx, `
 			WITH mv AS (SELECT seen_at FROM chain_movements WHERE id = $1),
 			due AS (
 				SELECT r.id, r.created_at, r.expires_at <= mv.seen_at AS late, lower(r.payer_address) = lower($6) AS named,
 					r.amount_minor - COALESCE((SELECT sum(p.amount_minor) FROM crypto_payment_request_payments p
 						WHERE p.request_id = r.id AND NOT p.late), 0) AS remaining
-				FROM crypto_payment_requests r, mv
+				FROM crypto_payment_requests r, mv, (SELECT $2::text AS own_ws, $6::text AS own_addr) own
 				WHERE r.workspace_id = $2 AND r.agent_id = $3 AND r.network = $4 AND lower(r.asset) = lower($5)
 					AND (r.payer_address = '' OR lower(r.payer_address) = lower($6))
-					AND NOT EXISTS (SELECT 1 FROM agent_smart_accounts o WHERE o.workspace_id = $2
-						AND lower($6) IN (lower(o.address), lower(o.agent_signer), lower(o.recovery_address))))
+					AND NOT `+ownAddressSQL+`)
 			INSERT INTO crypto_payment_request_payments (movement_id, request_id, workspace_id, amount_minor, late)
 			SELECT $1, id, $2, $7::bigint, late FROM due
-			WHERE remaining > 0 AND (named OR (NOT late AND remaining = $7::bigint))
+			WHERE remaining > 0 AND (named OR (NOT $8 AND NOT late AND remaining = $7::bigint))
 			ORDER BY late, named DESC, created_at, id LIMIT 1
 			ON CONFLICT (movement_id) DO NOTHING
 			RETURNING request_id, late`,
-			m.id, m.workspaceID, m.agentID, m.network, m.token, m.counterparty, m.amount.Int64()).Scan(&requestID, &late)
+			m.id, m.workspaceID, m.agentID, m.network, m.token, m.counterparty, m.amount.Int64(), fromOwn).Scan(&requestID, &late)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it pays no request, or was matched before
 		}
