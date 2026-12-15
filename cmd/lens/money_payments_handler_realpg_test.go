@@ -312,3 +312,134 @@ func TestMoneyPaymentRoutes_InternationalQuoteThenPay(t *testing.T) {
 		t.Fatalf("the company's account holds %+v (%v), want £394.00 of test money", b, err)
 	}
 }
+
+// B41.201 — the owner's answers to the scam check before a first payment (B41.13) are kept with the payment: posted
+// with it, read back the same from GET /v1/money/payments/{id} and the list, and part of what the same key must repeat.
+// A payment made without the check reads back without one.
+func TestMoneyPaymentRoutes_ScamCheckStoredWithThePayment(t *testing.T) {
+	t.Parallel()
+	pool := agentRoutesDB(t)
+	ctx := context.Background()
+	const ws = "ws-b41201-scam-check"
+	confirmedAccounts(t, pool, ws)
+	registry := partners.NewRegistry(nil)
+	screener := screening.NewScreener(pool, registry)
+	store := economy.NewDualTokenStore(nil, pool, nil)
+	store.SetAccountPartners(registry)
+	store.SetPayeeScreener(screener)
+	store.SetScreener(screener)
+	acct, err := store.OpenCurrencyAccount(ctx, ws, "", "GBP", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payee, err := store.CreateOutsidePayee(ctx, ws, economy.OutsidePayee{Name: "Ada Lovelace", Country: "GB", SortCode: "200000", AccountNumber: "55779911"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var partnerAccount string
+	if err := pool.QueryRow(ctx, `SELECT id FROM money_accounts WHERE workspace_id = $1 AND purpose = 'partner'`, ws).Scan(&partnerAccount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PostMoney(ctx, economy.MoneyEntry{WorkspaceID: ws, Capability: economy.CapabilityPaymentsIn, Kind: "test_top_up",
+		IdempotencyKey: "top-up", Funding: economy.FundingTest, Counterparty: "Test payer", Postings: []economy.MoneyPosting{
+			{AccountID: partnerAccount, AmountMinor: -50000}, {AccountID: acct.ID, AmountMinor: 50000}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := chi.NewRouter()
+	mountMoneyPaymentRoutes(r, store)
+	owner := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodJWT, UserID: "owner", Scopes: []string{auth.ScopeKeys}}
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(auth.WithAuthContext(req.Context(), owner))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	pay := func(key, check string) (int, map[string]any) {
+		return call(http.MethodPost, "/v1/money/payments", `{"payee_id":"`+payee.ID+`","currency":"GBP","amount_minor":2000,"reference":"Invoice 9",`+
+			`"idempotency_key":"`+key+`"`+check+`}`)
+	}
+	const answers = `,"scam_check":{"told_to_pay_urgently":true,"details_by_message":false,"confirmed_anyway":true}`
+	want := map[string]any{"told_to_pay_urgently": true, "details_by_message": false, "confirmed_anyway": true}
+	same := func(what string, got any) {
+		t.Helper()
+		m, _ := got.(map[string]any)
+		if len(m) != len(want) {
+			t.Fatalf("%s scam_check = %v, want %v", what, got, want)
+		}
+		for k, v := range want {
+			if m[k] != v {
+				t.Fatalf("%s scam_check = %v, want %v", what, got, want)
+			}
+		}
+	}
+
+	code, out := pay("checked", answers)
+	if code != http.StatusCreated || out["status"] != "completed" {
+		t.Fatalf("pay with the scam check = %d %v, want 201 completed", code, out)
+	}
+	same("the payment made", out["scam_check"])
+	id, _ := out["id"].(string)
+	var stored []byte
+	if err := pool.QueryRow(ctx, `SELECT scam_check FROM money_payments WHERE id = $1`, id).Scan(&stored); err != nil || len(stored) == 0 {
+		t.Fatalf("the payment row's scam_check = %s (%v), want the answers", stored, err)
+	}
+	var moved int64
+	if err := pool.QueryRow(ctx, `SELECT p.amount_minor FROM money_entries e JOIN money_postings p ON p.entry_id = e.id
+		WHERE e.workspace_id = $1 AND e.idempotency_key = 'payment_out:checked' AND p.account_id = $2`, ws, partnerAccount).Scan(&moved); err != nil || moved != 2000 {
+		t.Fatalf("the payment moved %d pence to the partner (%v), want 2000", moved, err)
+	}
+	code, got := call(http.MethodGet, "/v1/money/payments/"+id, "")
+	if code != http.StatusOK {
+		t.Fatalf("read the payment = %d %v", code, got)
+	}
+	same("GET /v1/money/payments/{id}", got["scam_check"])
+	code, list := call(http.MethodGet, "/v1/money/payments", "")
+	payments, _ := list["payments"].([]any)
+	if code != http.StatusOK || len(payments) != 1 {
+		t.Fatalf("list = %d %v, want the one payment", code, list)
+	}
+	same("the list", payments[0].(map[string]any)["scam_check"])
+
+	// The same key again: with the same answers, or none, it is the same payment; with other answers it is another.
+	if code, again := pay("checked", answers); code != http.StatusCreated || again["id"] != id {
+		t.Errorf("the same key and answers again = %d %v, want the same payment", code, again)
+	}
+	if code, again := pay("checked", ""); code != http.StatusCreated || again["id"] != id {
+		t.Errorf("the same key without the answers = %d %v, want the same payment", code, again)
+	}
+	if code, again := pay("checked", `,"scam_check":{"told_to_pay_urgently":false,"details_by_message":false,"confirmed_anyway":false}`); code != http.StatusConflict {
+		t.Errorf("the same key with other answers = %d %v, want 409", code, again)
+	}
+
+	if code, out := pay("unconfirmed", `,"scam_check":{"told_to_pay_urgently":false,"details_by_message":true,"confirmed_anyway":false}`); code != http.StatusBadRequest {
+		t.Errorf("a yes without confirmed_anyway = %d %v, want 400", code, out)
+	}
+	agent, err := store.CreateAgent(ctx, ws, "Payer", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AttachAgentKey(ctx, ws, agent.ID, "key-b41201-agent"); err != nil {
+		t.Fatal(err)
+	}
+	agentCaller := &auth.AuthContext{WorkspaceID: ws, AuthMethod: auth.MethodWorkspaceKey, APIKeyID: "key-b41201-agent", Scopes: []string{"proxy"}}
+	req := httptest.NewRequest(http.MethodPost, "/v1/money/payments", strings.NewReader(`{"payee_id":"`+payee.ID+`","currency":"GBP","amount_minor":2000,`+
+		`"idempotency_key":"by-agent"`+answers+`}`))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req.WithContext(auth.WithAuthContext(req.Context(), agentCaller)))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("an agent's key sending the owner's answers = %d %s, want 403", w.Code, w.Body)
+	}
+
+	code, plain := pay("unchecked", "")
+	if code != http.StatusCreated {
+		t.Fatalf("pay without the scam check = %d %v, want 201", code, plain)
+	}
+	if _, ok := plain["scam_check"]; ok {
+		t.Errorf("a payment made without the scam check reads %v, want no scam_check", plain["scam_check"])
+	}
+}

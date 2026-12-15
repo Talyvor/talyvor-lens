@@ -123,13 +123,23 @@ func mountMoneyPaymentRoutes(r chi.Router, bank moneyPaymentBank) {
 		if k := req.Header.Get("Idempotency-Key"); k != "" {
 			in.IdempotencyKey = k
 		}
+		if c := in.ScamCheck; c != nil { // B41.201: the owner's own answers, and a yes paid only once confirmed
+			switch {
+			case agentID != "":
+				writeJSONErr(w, http.StatusForbidden, "scam_check is the owner's answers: an agent's own key does not send one")
+				return
+			case (c.ToldToPayUrgently || c.DetailsByMessage) && !c.ConfirmedAnyway:
+				writeJSONErr(w, http.StatusBadRequest, "scam_check: a yes to either question needs confirmed_anyway before the payment is sent")
+				return
+			}
+		}
 		payeeID, ok := payee(w, req, ws, in.OutsidePayment)
 		if !ok {
 			return
 		}
 		pay := economy.OutsidePayment{AccountID: in.AccountID, AgentID: agentID, PayeeID: payeeID,
 			AmountMinor: in.AmountMinor, Currency: in.Currency, Funding: in.Funding, Reference: in.Reference, IdempotencyKey: in.IdempotencyKey,
-			QuoteID: in.QuoteID}
+			QuoteID: in.QuoteID, ScamCheck: in.ScamCheck}
 		var p economy.OutsidePayment
 		var err error
 		if agentID == "" { // a person paying signs it (B54.33); an agent's own key is judged by its rules
