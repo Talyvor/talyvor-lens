@@ -161,8 +161,8 @@ func (x *ChainIndexer) CreatePaymentRequest(ctx context.Context, in CryptoReques
 	var payTo string
 	var own bool
 	// own: the payer named is one of the workspace's own addresses (ownAddressSQL).
-	err := x.s.pool.QueryRow(ctx, `SELECT address, ($3 <> '' AND `+ownAddressSQL("$2", "$3")+`)
-		FROM agent_smart_accounts WHERE agent_id = $1 AND workspace_id = $2`,
+	err := x.s.pool.QueryRow(ctx, `SELECT a.address, ($3 <> '' AND `+ownAddressSQL+`)
+		FROM agent_smart_accounts a, (SELECT $2::text AS own_ws, $3::text AS own_addr) own WHERE a.agent_id = $1 AND a.workspace_id = $2`,
 		in.AgentID, in.WorkspaceID, in.PayerAddress).Scan(&payTo, &own)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CryptoRequest{}, ErrSmartAccountNotFound
@@ -430,16 +430,15 @@ func (s *DualTokenStore) DecideCryptoOverpayment(ctx context.Context, workspaceI
 	return s.CryptoPaymentRequest(ctx, workspaceID, id)
 }
 
-// ownAddressSQL is a condition true when the address addr is one the workspace ws holds or has proved by what the ledger
-// keeps (B54.19): one of its smart accounts, or a key or recovery signer of one; an address its owner proved they hold
-// the key of; or the address it is paid out to. Its wallets at the money layer are isMoneyLayerAddress's.
-func ownAddressSQL(ws, addr string) string {
-	return `(EXISTS (SELECT 1 FROM agent_smart_accounts o WHERE o.workspace_id = ` + ws + `
-			AND lower(` + addr + `) IN (lower(o.address), lower(o.agent_signer), lower(o.recovery_address)))
-		OR EXISTS (SELECT 1 FROM crypto_address_proofs o WHERE o.workspace_id = ` + ws + ` AND o.address = lower(` + addr + `))
-		OR EXISTS (SELECT 1 FROM money_payout_details o WHERE o.workspace_id = ` + ws + ` AND o.address <> ''
-			AND lower(o.address) = lower(` + addr + `)))`
-}
+// ownAddressSQL is a condition true when own_addr is an address the workspace own_ws holds or has proved by what the
+// ledger keeps (B54.19): one of its smart accounts, or a key or recovery signer of one; an address its owner proved they
+// hold the key of; or the address it is paid out to. A query names both in its FROM, as (SELECT $n::text AS own_ws,
+// $m::text AS own_addr) own. Its wallets at the money layer are isMoneyLayerAddress's.
+const ownAddressSQL = `(EXISTS (SELECT 1 FROM agent_smart_accounts o WHERE o.workspace_id = own.own_ws
+			AND lower(own.own_addr) IN (lower(o.address), lower(o.agent_signer), lower(o.recovery_address)))
+		OR EXISTS (SELECT 1 FROM crypto_address_proofs o WHERE o.workspace_id = own.own_ws AND o.address = lower(own.own_addr))
+		OR EXISTS (SELECT 1 FROM money_payout_details o WHERE o.workspace_id = own.own_ws AND o.address <> ''
+			AND lower(o.address) = lower(own.own_addr)))`
 
 // isMoneyLayerAddress is whether addr is the address of one of workspaceID's open USDC wallets at the money layer: its
 // owner's or an agent's. The ledger keeps only the partner's reference for each, so the partner is asked.
@@ -533,10 +532,10 @@ func (x *ChainIndexer) matchRequest(ctx context.Context, m chainMovement, revers
 				SELECT r.id, r.created_at, r.expires_at <= mv.seen_at AS late, lower(r.payer_address) = lower($6) AS named,
 					r.amount_minor - COALESCE((SELECT sum(p.amount_minor) FROM crypto_payment_request_payments p
 						WHERE p.request_id = r.id AND NOT p.late), 0) AS remaining
-				FROM crypto_payment_requests r, mv
+				FROM crypto_payment_requests r, mv, (SELECT $2::text AS own_ws, $6::text AS own_addr) own
 				WHERE r.workspace_id = $2 AND r.agent_id = $3 AND r.network = $4 AND lower(r.asset) = lower($5)
 					AND (r.payer_address = '' OR lower(r.payer_address) = lower($6))
-					AND NOT `+ownAddressSQL("$2", "$6")+`)
+					AND NOT `+ownAddressSQL+`)
 			INSERT INTO crypto_payment_request_payments (movement_id, request_id, workspace_id, amount_minor, late)
 			SELECT $1, id, $2, $7::bigint, late FROM due
 			WHERE remaining > 0 AND (named OR (NOT $8 AND NOT late AND remaining = $7::bigint))
