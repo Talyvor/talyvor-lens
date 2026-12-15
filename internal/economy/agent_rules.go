@@ -1085,6 +1085,13 @@ func (s *DualTokenStore) enforceAgentRules(ctx context.Context, tx pgx.Tx, works
 		return err
 	}
 	req := agentRequestFrom(ctx)
+	// B28.337: past the ceiling on all the workspace's agents nothing is written, and every agent is paused.
+	if err := enforceFleetCeiling(ctx, tx, workspaceID, amount, req.At); err != nil {
+		if crossed := (fleetCeilingCrossed{}); errors.As(err, &crossed) {
+			s.pauseFleetPastCeiling(ctx, workspaceID, crossed.ceiling)
+		}
+		return err
+	}
 	prepared := req.Payment && prepareOnly(ctx)         // B52.41: it waits for the owner's approval, whatever the rules allow
 	overService := req.Payment && req.AboveServiceLimit // B69.6: and so does a booking above its service's limit
 	// B28.315: a Business's payment over its second-approver line waits for two approvers, whatever the rules allow.
