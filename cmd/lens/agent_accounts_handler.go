@@ -126,6 +126,14 @@ import (
 //	                                                           B41.108: once the workspace has a passkey or device key,
 //	                                                           resume and resume-all take {"assertion"} over this challenge
 //
+// B28.337 — a ceiling on what all the agents together spend in a month (UTC); the movement that would pass it is
+// refused and writes nothing, and every agent is paused (the reason names the ceiling) until resume-all:
+//
+//	GET  /v1/workspaces/{wsID}/agents/fleet-ceiling             {"monthly_ceiling_ulxc" (0: none), "spent_ulxc", "month_from", "reached", "all_paused", "all_paused_reason"}
+//	PUT  /v1/workspaces/{wsID}/agents/fleet-ceiling             {"monthly_ceiling_ulxc", "assertion"}: setting or lowering it is instant;
+//	                                                           raising or clearing (0) it takes {"assertion"} over …/challenge's challenge
+//	POST /v1/workspaces/{wsID}/agents/fleet-ceiling/challenge   {"monthly_ceiling_ulxc"} → {"looser", "challenge", "allow_credentials"}
+//
 // B19.8 — scheduled payments and automatic top-ups (internal/economy/agent_schedules.go), run every minute:
 //
 //	POST   /v1/workspaces/{wsID}/agents/{id}/schedules  {"to_agent_id", "amount_ulxc", "memo", "every", "first_run_at"}
@@ -349,6 +357,9 @@ type agentBank interface {
 	PauseAgent(ctx context.Context, workspaceID, agentID, reason string) error
 	PauseAllAgents(ctx context.Context, workspaceID, reason string) error
 	ResumeAllAgents(ctx context.Context, workspaceID string) error
+	GetFleetCeiling(ctx context.Context, workspaceID string) (economy.FleetCeiling, error)
+	FleetCeilingChallenge(ctx context.Context, workspaceID string, ceiling int64) (economy.FleetCeilingJudgement, error)
+	SetFleetCeiling(ctx context.Context, workspaceID string, ceiling int64, a *passkey.Assertion) (economy.FleetCeiling, error)
 	CreateAgentSchedule(ctx context.Context, workspaceID, fromAgentID, toAgentID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateAgentListingSchedule(ctx context.Context, workspaceID, fromAgentID, listingID string, amount int64, memo, every string, firstRunAt time.Time) (economy.AgentSchedule, error)
 	CreateStandingOrder(ctx context.Context, workspaceID, fromAgentID, payeeID string, amountMinor int64, currency, memo, every string, firstRunAt time.Time, endAt *time.Time) (economy.AgentSchedule, error)
@@ -1620,6 +1631,54 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			return
 		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"all_paused": true})
+	}))
+	writeFleetCeiling := func(w http.ResponseWriter, f economy.FleetCeiling, err error) {
+		switch {
+		case errors.Is(err, economy.ErrFleetCeilingUnsigned), errors.Is(err, passkey.ErrInvalid), errors.Is(err, economy.ErrLockedDown),
+			errors.Is(err, economy.ErrKeyBeforeLivePayment): // B71.1
+			writeJSONErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, economy.ErrAgentRule):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, f)
+		}
+	}
+	r.Get("/v1/workspaces/{wsID}/agents/fleet-ceiling", func(w http.ResponseWriter, req *http.Request) {
+		f, err := bank.GetFleetCeiling(req.Context(), chi.URLParam(req, "wsID"))
+		writeFleetCeiling(w, f, err)
+	})
+	r.Put("/v1/workspaces/{wsID}/agents/fleet-ceiling", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in struct {
+			MonthlyCeilingULXC *int64             `json:"monthly_ceiling_ulxc"`
+			Assertion          *passkey.Assertion `json:"assertion"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.MonthlyCeilingULXC == nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"monthly_ceiling_ulxc": <µLXC, 0 for none>, "assertion"}`)
+			return
+		}
+		f, err := bank.SetFleetCeiling(req.Context(), chi.URLParam(req, "wsID"), *in.MonthlyCeilingULXC, in.Assertion)
+		writeFleetCeiling(w, f, err)
+	}))
+	r.Post("/v1/workspaces/{wsID}/agents/fleet-ceiling/challenge", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
+		var in struct {
+			MonthlyCeilingULXC *int64 `json:"monthly_ceiling_ulxc"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.MonthlyCeilingULXC == nil {
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"monthly_ceiling_ulxc": <µLXC, 0 for none>}`)
+			return
+		}
+		j, err := bank.FleetCeilingChallenge(req.Context(), chi.URLParam(req, "wsID"), *in.MonthlyCeilingULXC)
+		switch {
+		case errors.Is(err, economy.ErrAgentRule):
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+		case err != nil:
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSONOK(w, http.StatusOK, map[string]any{"looser": j.Looser, "challenge": j.Challenge,
+				"allow_credentials": j.AllowCredentials, "user_verification": "required"})
+		}
 	}))
 	r.Post("/v1/workspaces/{wsID}/agents/resume-all", ownerOnly(func(w http.ResponseWriter, req *http.Request) {
 		if !authorizeResume(w, req, "") {

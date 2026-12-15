@@ -328,6 +328,7 @@ var Manifest = map[string]Entry{
 	"agent_approvers":              {Delete, "B45.28: which agent approves which agent's requests, up to what, and the owner's signed AP2 open mandate that said so"},
 	"agent_lxc_subbudgets":         {Delete, ""},
 	"agent_workspace_pauses":       {Delete, ""},
+	"agent_fleet_ceilings":         {Delete, "B28.337: the most all of the workspace's agents together may spend in a month"},
 	"market_listings":              {Delete, "B20.1: the listings a workspace published; their versions cascade"},
 	"market_uses":                  {Delete, "B20.2: keys `seller_workspace_id`+`buyer_workspace_id`: each use of a listing, what it was billed and when it cleared"},
 	"agent_money_requests":         {Delete, "B22.3: keys `from_workspace_id`+`to_workspace_id`: one agent asking another for credits, and the answer; the transfer an accepted one made is in agent_transfers"},

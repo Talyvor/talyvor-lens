@@ -34,6 +34,8 @@ var identityOpenRoutes = map[string]string{
 	"POST /v1/workspaces/{}/agents/pause-all":                  "a control: it stops money",
 	"POST /v1/workspaces/{}/agents/resume-all":                 "a control: it lets the agents ask again, and each movement is asked",
 	"POST /v1/workspaces/{}/agents/resume-all/challenge":       "a control's passkey challenge",
+	"PUT /v1/workspaces/{}/agents/fleet-ceiling":               "a rule: the most all the agents may spend",
+	"POST /v1/workspaces/{}/agents/fleet-ceiling/challenge":    "a rule's passkey challenge",
 	"POST /v1/workspaces/{}/agents/{}/freeze":                  "a control: it stops money",
 	"POST /v1/workspaces/{}/agents/{}/pause":                   "a control: it stops money",
 	"POST /v1/workspaces/{}/agents/{}/resume":                  "a control: each movement after it is asked",

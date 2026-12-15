@@ -54,6 +54,8 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/workspaces/{}/agents/fund-requests/{}/decline":     moneySideEither,
 	"/v1/workspaces/{}/agents/briefing":                     moneySideEither,
 	"/v1/workspaces/{}/agents/forecast":                     moneySideEither,
+	"/v1/workspaces/{}/agents/fleet-ceiling":                moneySideEither,
+	"/v1/workspaces/{}/agents/fleet-ceiling/challenge":      moneySideEither,
 	"/v1/workspaces/{}/agents/gas-budget":                   moneySideOnChain,
 	"/v1/workspaces/{}/agents/gas-budget/top-up":            moneySideOnChain,
 	"/v1/workspaces/{}/agents/keys":                         moneySideEither,
