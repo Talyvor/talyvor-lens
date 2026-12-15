@@ -100,6 +100,7 @@ type PlanPotShare struct {
 
 	userID, payerWS, payerAccount, holdAccount string
 	position                                   int
+	itemParts                                  map[string]int64 // B69.12: split by item, what they paid of each item
 }
 
 // PlanPot is a plan's pot as its owner and the group read it.
@@ -148,8 +149,8 @@ const (
 	planPotLockedQuery = planPotQuery + ` FOR UPDATE OF p`
 
 	planPotSharesQuery = `SELECT s.user_id, COALESCE(cp.id, ''), COALESCE(cp.name, ''), s.amount_minor, s.currency, s.paid_at, s.back_minor,
-		COALESCE(s.payer_workspace_id, ''), COALESCE(s.payer_account_id, ''), COALESCE(s.hold_account_id, ''), s.position
-		FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
+		COALESCE(s.payer_workspace_id, ''), COALESCE(s.payer_account_id, ''), COALESCE(s.hold_account_id, ''), s.position,
+		s.item_parts FROM plan_pot_shares s LEFT JOIN chat_profiles cp ON cp.user_id = s.user_id WHERE s.pot_id = $1 ORDER BY s.position`
 	planPotSharesLockedQuery = planPotSharesQuery + ` FOR UPDATE OF s`
 )
 
@@ -189,7 +190,7 @@ func (p *PlanPot) withShares(ctx context.Context, q pgxDB, viewer string, lock b
 	for rows.Next() {
 		var sh PlanPotShare
 		if err := rows.Scan(&sh.userID, &sh.Person, &sh.Name, &sh.AmountMinor, &sh.Currency, &sh.PaidAt, &sh.BackMinor, &sh.payerWS,
-			&sh.payerAccount, &sh.holdAccount, &sh.position); err != nil {
+			&sh.payerAccount, &sh.holdAccount, &sh.position, &sh.itemParts); err != nil {
 			return fmt.Errorf("economy: the plan's pot: %w", err)
 		}
 		sh.Paid, sh.Mine = sh.PaidAt != nil, viewer != "" && sh.userID == viewer
@@ -242,8 +243,10 @@ func equalParts(minor int64, n int) []int64 {
 }
 
 // splitPot is what each of members (user ids, in member order) pays of total, split as in says, people naming them by
-// their chat profile ids (person → user). It adds up exactly to total.
-func splitPot(total int64, currency string, items []potItem, members []string, people map[string]string, in PlanPotSplit) ([]int64, error) {
+// their chat profile ids (person → user). It adds up exactly to total. Split by item, it answers too what each pays of
+// each item (B69.12: a refund of an item goes back to the people who paid for it); otherwise each paid for every item
+// in proportion to their share, and that is nil.
+func splitPot(total int64, currency string, items []potItem, members []string, people map[string]string, in PlanPotSplit) ([]int64, []map[string]int64, error) {
 	at := make(map[string]int, len(members))
 	for i, u := range members {
 		at[u] = i
@@ -255,32 +258,38 @@ func splitPot(total int64, currency string, items []potItem, members []string, p
 		return 0, fmt.Errorf("%w: %q is not one of the group's people", ErrPlanPot, person)
 	}
 	out := make([]int64, len(members))
+	var byItem []map[string]int64
 	switch in.Split {
 	case PlanSplitEqual, "":
 		copy(out, equalParts(total, len(members)))
 	case PlanSplitByItem:
+		byItem = make([]map[string]int64, len(members))
 		if len(in.Items) != len(items) {
-			return nil, fmt.Errorf("%w: a split by item names the people at each of the plan's %d chosen items", ErrPlanPot, len(items))
+			return nil, nil, fmt.Errorf("%w: a split by item names the people at each of the plan's %d chosen items", ErrPlanPot, len(items))
 		}
 		for _, it := range items {
 			who, ok := in.Items[it.id]
 			if !ok || len(who) == 0 {
-				return nil, fmt.Errorf("%w: a split by item names the people at item %s", ErrPlanPot, it.id)
+				return nil, nil, fmt.Errorf("%w: a split by item names the people at item %s", ErrPlanPot, it.id)
 			}
 			idx := make([]int, 0, len(who))
 			for _, person := range who {
 				i, err := member(person)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				if slices.Contains(idx, i) {
-					return nil, fmt.Errorf("%w: item %s names %q twice", ErrPlanPot, it.id, person)
+					return nil, nil, fmt.Errorf("%w: item %s names %q twice", ErrPlanPot, it.id, person)
 				}
 				idx = append(idx, i)
 			}
 			slices.Sort(idx) // what is left over goes to the first in member order
 			for k, part := range equalParts(it.minor, len(idx)) {
 				out[idx[k]] += part
+				if byItem[idx[k]] == nil {
+					byItem[idx[k]] = map[string]int64{}
+				}
+				byItem[idx[k]][it.id] = part
 			}
 		}
 	case PlanSplitCustom:
@@ -288,22 +297,22 @@ func splitPot(total int64, currency string, items []potItem, members []string, p
 		for person, minor := range in.Amounts {
 			i, err := member(person)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if minor < 0 || minor > total {
-				return nil, fmt.Errorf("%w: each amount is between 0 and the total", ErrPlanPot)
+				return nil, nil, fmt.Errorf("%w: each amount is between 0 and the total", ErrPlanPot)
 			}
 			out[i] = minor
 			sum += minor
 		}
 		if sum != total {
-			return nil, fmt.Errorf("%w: a custom split adds up to %s, the plan's total; these add up to %s", ErrPlanPot,
+			return nil, nil, fmt.Errorf("%w: a custom split adds up to %s, the plan's total; these add up to %s", ErrPlanPot,
 				Money(total, currency), Money(sum, currency))
 		}
 	default:
-		return nil, fmt.Errorf("%w: a split is equal, by_item or custom, not %q", ErrPlanPot, in.Split)
+		return nil, nil, fmt.Errorf("%w: a split is equal, by_item or custom, not %q", ErrPlanPot, in.Split)
 	}
-	return out, nil
+	return out, byItem, nil
 }
 
 // potMembers are groupID's people in member order, and each one's chat profile id → user id.
@@ -329,8 +338,9 @@ func potMembers(ctx context.Context, tx pgx.Tx, groupID []byte) ([]string, map[s
 	return members, people, rows.Err()
 }
 
-// writeShares replaces pot's shares with members' parts, leaving out anyone who pays nothing.
-func writeShares(ctx context.Context, tx pgx.Tx, pot PlanPot, members []string, parts []int64) error {
+// writeShares replaces pot's shares with members' parts, and what each pays of each item when split by item, leaving
+// out anyone who pays nothing.
+func writeShares(ctx context.Context, tx pgx.Tx, pot PlanPot, members []string, parts []int64, byItem []map[string]int64) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM plan_pot_shares WHERE pot_id = $1`, pot.ID); err != nil {
 		return fmt.Errorf("economy: the plan's pot: %w", err)
 	}
@@ -338,8 +348,12 @@ func writeShares(ctx context.Context, tx pgx.Tx, pot PlanPot, members []string, 
 		if parts[i] == 0 {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO plan_pot_shares (pot_id, user_id, position, workspace_id, amount_minor, currency)
-			VALUES ($1, $2, $3, $4, $5, $6)`, pot.ID, u, i, pot.workspaceID, parts[i], pot.Currency); err != nil {
+		itemParts := map[string]int64{}
+		if byItem != nil && byItem[i] != nil {
+			itemParts = byItem[i]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO plan_pot_shares (pot_id, user_id, position, workspace_id, amount_minor, currency, item_parts)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, pot.ID, u, i, pot.workspaceID, parts[i], pot.Currency, itemParts); err != nil {
 			return fmt.Errorf("economy: the plan's pot: %w", err)
 		}
 	}
@@ -393,7 +407,7 @@ func (s *DualTokenStore) OpenPlanPot(ctx context.Context, workspaceID, planID, b
 	if len(members) == 0 {
 		return PlanPot{}, ErrPlanNotInGroup
 	}
-	parts, err := splitPot(total, currency, items, members, people, in)
+	parts, byItem, err := splitPot(total, currency, items, members, people, in)
 	if err != nil {
 		return PlanPot{}, err
 	}
@@ -403,7 +417,7 @@ func (s *DualTokenStore) OpenPlanPot(ctx context.Context, workspaceID, planID, b
 		cmp.Or(in.Split, PlanSplitEqual), due, p.Locked.Until, by); err != nil {
 		return PlanPot{}, fmt.Errorf("economy: the plan's pot: %w", err)
 	}
-	if err := writeShares(ctx, tx, pot, members, parts); err != nil {
+	if err := writeShares(ctx, tx, pot, members, parts, byItem); err != nil {
 		return PlanPot{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -445,14 +459,14 @@ func (s *DualTokenStore) SetPlanPotSplit(ctx context.Context, workspaceID, planI
 	if err != nil {
 		return PlanPot{}, err
 	}
-	parts, err := splitPot(total, pot.Currency, items, members, people, in)
+	parts, byItem, err := splitPot(total, pot.Currency, items, members, people, in)
 	if err != nil {
 		return PlanPot{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE plan_pots SET split = $2, updated_at = now() WHERE id = $1`, pot.ID, cmp.Or(in.Split, PlanSplitEqual)); err != nil {
 		return PlanPot{}, fmt.Errorf("economy: the plan's pot: %w", err)
 	}
-	if err := writeShares(ctx, tx, pot, members, parts); err != nil {
+	if err := writeShares(ctx, tx, pot, members, parts, byItem); err != nil {
 		return PlanPot{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -813,79 +827,120 @@ func (s *DualTokenStore) returnPlanPotTx(ctx context.Context, tx pgx.Tx, pot Pla
 	if left <= 0 {
 		return nil
 	}
+	returns, rest, remainder, err := s.returnByShareTx(ctx, tx, pot, pot.accountID, left, func(sh PlanPotShare) int64 { return sh.AmountMinor },
+		potGiveBack{kind: "plan_share_return", memo: "Not used by " + pot.Title + ", returned",
+			key:           func(sh PlanPotShare, _ int64) string { return "plan_share_return:" + pot.ID + ":" + sh.userID },
+			remainderKind: "plan_pot_remainder", remainderKey: "plan_pot_remainder:" + pot.ID, remainderMemo: "What is left of " + pot.Title + "'s pot after rounding"})
+	if err != nil {
+		return err
+	}
+	for _, r := range returns {
+		if _, err := tx.Exec(ctx, `UPDATE plan_pot_shares SET back_entry_id = $3, back_minor = $4 WHERE pot_id = $1 AND user_id = $2`,
+			pot.ID, r.share.userID, r.entryID, r.minor); err != nil {
+			return fmt.Errorf("economy: the plan's pot: %w", err)
+		}
+	}
+	if rest > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE plan_pots SET remainder_minor = $2, remainder_entry_id = $3 WHERE id = $1`, pot.ID, rest, remainder); err != nil {
+			return fmt.Errorf("economy: the plan's pot: %w", err)
+		}
+	}
+	return nil
+}
+
+// potGiveBack is how money a pot gives back is posted: each payer's entry's kind, memo and key, and the remainder's.
+type potGiveBack struct {
+	kind, memo                                 string
+	key                                        func(sh PlanPotShare, back int64) string
+	remainderKind, remainderKey, remainderMemo string
+}
+
+// potReturn is what one payer was given back, and its entry.
+type potReturn struct {
+	share   PlanPotShare
+	minor   int64
+	entryID string
+}
+
+// returnByShareTx pays left out of from, an account of pot's owner, to each of pot's payers in proportion to
+// weight(share), rounded down, and what the rounding leaves to the owner's own account: nothing is created, and nothing
+// goes to anyone who weighs nothing. It answers each return, what was left to the owner and that entry's id.
+func (s *DualTokenStore) returnByShareTx(ctx context.Context, tx pgx.Tx, pot PlanPot, from string, left int64, weight func(PlanPotShare) int64,
+	how potGiveBack) ([]potReturn, int64, string, error) {
 	var shares int64
 	for _, sh := range pot.Shares {
-		shares += sh.AmountMinor
+		if w := weight(sh); w > 0 && sh.Paid {
+			shares += w
+		}
 	}
+	var out []potReturn
 	rest := left
 	for _, sh := range pot.Shares {
-		// floor(left × share ÷ shares), in big integers: no product overflows and nothing is rounded up.
-		n := new(big.Int).Mul(big.NewInt(left), big.NewInt(sh.AmountMinor))
+		w := weight(sh)
+		if w <= 0 || !sh.Paid {
+			continue
+		}
+		// floor(left × weight ÷ weights), in big integers: no product overflows and nothing is rounded up.
+		n := new(big.Int).Mul(big.NewInt(left), big.NewInt(w))
 		back := n.Quo(n, big.NewInt(shares)).Int64()
 		if back <= 0 {
 			continue
 		}
-		key := "plan_share_return:" + pot.ID + ":" + sh.userID
+		key := how.key(sh, back)
 		if sh.payerWS != pot.workspaceID {
 			if s.screener == nil {
-				return fmt.Errorf("%w: no screener is set, so no money moves to a person", partners.ErrScreeningUnavailable)
+				return nil, 0, "", fmt.Errorf("%w: no screener is set, so no money moves to a person", partners.ErrScreeningUnavailable)
 			}
 			name, err := s.ownerFullName(ctx, tx, sh.payerWS)
 			if err != nil {
-				return err
+				return nil, 0, "", err
 			}
 			if err := s.screener.ScreenPayment(ctx, screening.Payment{WorkspaceID: pot.workspaceID, ID: key, Capability: CapabilityCurrencyAccounts,
 				Direction: "out", Counterparty: name, AmountMinor: back, Currency: pot.Currency, Funding: FundingTest}); err != nil {
-				return err
+				return nil, 0, "", err
 			}
 		}
-		e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: pot.workspaceID, Capability: CapabilityCurrencyAccounts, Kind: "plan_share_return",
-			IdempotencyKey: key, Funding: FundingTest, Memo: "Not used by " + pot.Title + ", returned", payeeWorkspaceID: sh.payerWS,
+		e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: pot.workspaceID, Capability: CapabilityCurrencyAccounts, Kind: how.kind,
+			IdempotencyKey: key, Funding: FundingTest, Memo: how.memo, payeeWorkspaceID: sh.payerWS,
 			Postings: []MoneyPosting{
-				{AccountID: pot.accountID, AmountMinor: -back, Currency: pot.Currency},
+				{AccountID: from, AmountMinor: -back, Currency: pot.Currency},
 				{AccountID: sh.payerAccount, AmountMinor: back, Currency: pot.Currency}}}, noPartnerPostings)
 		if errors.Is(err, ErrPayeeCannotBePaid) {
-			return fmt.Errorf("%w: %s cannot be paid back just now, so nothing was returned", ErrPersonCannotBePaid, cmp.Or(sh.Name, "a payer"))
+			return nil, 0, "", fmt.Errorf("%w: %s cannot be paid back just now, so nothing was returned", ErrPersonCannotBePaid, cmp.Or(sh.Name, "a payer"))
 		}
 		if err != nil {
-			return err
+			return nil, 0, "", err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE plan_pot_shares SET back_entry_id = $3, back_minor = $4 WHERE pot_id = $1 AND user_id = $2`,
-			pot.ID, sh.userID, e.ID, back); err != nil {
-			return fmt.Errorf("economy: the plan's pot: %w", err)
-		}
+		out = append(out, potReturn{share: sh, minor: back, entryID: e.ID})
 		rest -= back
 	}
 	if rest <= 0 {
-		return nil
+		return out, 0, "", nil
 	}
-	// What the rounding leaves goes to the owner's own account, recorded on the pot.
+	// What the rounding leaves goes to the owner's own account.
 	var to string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM money_accounts WHERE workspace_id = $1 AND purpose = 'company' AND currency = $2
 		AND status = 'open' ORDER BY created_at LIMIT 1), '')`, pot.workspaceID, pot.Currency).Scan(&to); err != nil {
-		return fmt.Errorf("economy: the plan's pot: %w", err)
+		return nil, 0, "", fmt.Errorf("economy: the plan's pot: %w", err)
 	}
 	if to == "" { // an owner without an account in the currency: the agent's own, which is theirs
 		var err error
 		if to, err = openAgentAccount(ctx, tx, pot.workspaceID, pot.agentID, pot.Currency); err != nil {
-			return err
+			return nil, 0, "", err
 		}
 		if to == "" {
-			return fmt.Errorf("%w: the owner has no open %s account for what is left", ErrMoneyAccountNotFound, pot.Currency)
+			return nil, 0, "", fmt.Errorf("%w: the owner has no open %s account for what is left", ErrMoneyAccountNotFound, pot.Currency)
 		}
 	}
-	e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: pot.workspaceID, Capability: CapabilityCurrencyAccounts, Kind: "plan_pot_remainder",
-		IdempotencyKey: "plan_pot_remainder:" + pot.ID, Funding: FundingTest, Memo: "What is left of " + pot.Title + "'s pot after rounding",
+	e, err := postMoneyTx(ctx, tx, MoneyEntry{WorkspaceID: pot.workspaceID, Capability: CapabilityCurrencyAccounts, Kind: how.remainderKind,
+		IdempotencyKey: how.remainderKey, Funding: FundingTest, Memo: how.remainderMemo,
 		Postings: []MoneyPosting{
-			{AccountID: pot.accountID, AmountMinor: -rest, Currency: pot.Currency},
+			{AccountID: from, AmountMinor: -rest, Currency: pot.Currency},
 			{AccountID: to, AmountMinor: rest, Currency: pot.Currency}}}, noPartnerPostings)
 	if err != nil {
-		return err
+		return nil, 0, "", err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE plan_pots SET remainder_minor = $2, remainder_entry_id = $3 WHERE id = $1`, pot.ID, rest, e.ID); err != nil {
-		return fmt.Errorf("economy: the plan's pot: %w", err)
-	}
-	return nil
+	return out, rest, e.ID, nil
 }
 
 // CancelPlanPot cancels workspaceID's plan planID for its owner, and gives back everything its pot holds: every hold

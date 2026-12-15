@@ -69,7 +69,8 @@ type ChatGroup struct {
 
 // ChatGroupEvent is one membership event: kind added, removed, left, made_admin or made_member; or B68.102's
 // agent_ask_everyone, agent_ask_owner or agent_ask_pending, an admin (By) setting who may ask an agent; or B69.10's
-// plan_shared, plan_unshared, plan_locked or plan_unlocked, a line about an agent's plan (Plan) in the chat.
+// plan_shared, plan_unshared, plan_locked or plan_unlocked, a line about an agent's plan (Plan) in the chat; or B69.12's
+// plan_refund, what of a service's refund went back to the person (Subject) who paid for the item.
 type ChatGroupEvent struct {
 	ID      int64              `json:"id"`
 	Seq     int64              `json:"seq"` // the message it came with
