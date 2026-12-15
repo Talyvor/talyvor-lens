@@ -56,9 +56,14 @@ type AgentSchedule struct {
 	Paused      bool       `json:"paused"` // B28.347: paused by the owner, its ticks not run until it is resumed
 	// B45.13: a standing order of a recurring plan, paid as payment requests under the plan's mandate; it waits for
 	// the owner to sign that mandate before it runs. Its FromAgentID is "" when the person pays.
-	RecurringPlanID   string    `json:"recurring_plan_id,omitempty"`
-	AwaitingSignature bool      `json:"awaiting_signature,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	RecurringPlanID   string `json:"recurring_plan_id,omitempty"`
+	AwaitingSignature bool   `json:"awaiting_signature,omitempty"`
+	// B48.13: a standing order out of the agent's crypto wallet — USDC sent to ToCrypto as the owner typed it, which
+	// resolved to CryptoAddress when they signed it, on Network — each tick inside the agent's spend permission.
+	ToCrypto      string    `json:"to_crypto,omitempty"`
+	CryptoAddress string    `json:"crypto_address,omitempty"`
+	Network       string    `json:"network,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // AgentScheduleRun is one tick of a schedule: paid (EntryID is the payment's entry, UseID the listing's billed use,
@@ -102,12 +107,14 @@ func nextTick(t time.Time, every string) time.Time {
 }
 
 const agentScheduleColumns = `id, COALESCE(from_agent_id, ''), COALESCE(to_agent_id, ''), COALESCE(to_listing_id, ''), COALESCE(to_payee_id, ''), amount_ulxc,
-	amount_minor, currency, memo, every, next_run_at, end_at, active, created_at, COALESCE(recurring_plan_id, ''), awaiting_signature, paused`
+	amount_minor, currency, memo, every, next_run_at, end_at, active, created_at, COALESCE(recurring_plan_id, ''), awaiting_signature, paused,
+	COALESCE(to_crypto, ''), crypto_address, network`
 
 func scanAgentSchedule(row pgx.Row) (AgentSchedule, error) {
 	var sc AgentSchedule
 	err := row.Scan(&sc.ID, &sc.FromAgentID, &sc.ToAgentID, &sc.ToListingID, &sc.ToPayeeID, &sc.AmountULXC, &sc.AmountMinor, &sc.Currency, &sc.Memo,
-		&sc.Every, &sc.NextRunAt, &sc.EndAt, &sc.Active, &sc.CreatedAt, &sc.RecurringPlanID, &sc.AwaitingSignature, &sc.Paused)
+		&sc.Every, &sc.NextRunAt, &sc.EndAt, &sc.Active, &sc.CreatedAt, &sc.RecurringPlanID, &sc.AwaitingSignature, &sc.Paused,
+		&sc.ToCrypto, &sc.CryptoAddress, &sc.Network)
 	return sc, err
 }
 
@@ -335,7 +342,8 @@ func (s *DualTokenStore) earlierSchedule(ctx context.Context, workspaceID string
 		return AgentSchedule{}, ErrAgentNotFound
 	case err != nil:
 		return AgentSchedule{}, fmt.Errorf("economy: earlier schedule: %w", err)
-	case was.ToAgentID != want.ToAgentID || was.ToPayeeID != want.ToPayeeID || was.AmountULXC != want.AmountULXC ||
+	case was.ToAgentID != want.ToAgentID || was.ToPayeeID != want.ToPayeeID || was.ToCrypto != want.ToCrypto || was.Network != want.Network ||
+		was.AmountULXC != want.AmountULXC ||
 		was.AmountMinor != want.AmountMinor || was.Currency != want.Currency || was.Memo != want.Memo || was.Every != want.Every:
 		return AgentSchedule{}, ErrIdempotencyKeyReused
 	}
@@ -645,6 +653,7 @@ func (s *DualTokenStore) RunAgentSchedules(ctx context.Context, now time.Time) (
 	if tickErr != nil {
 		return res, tickErr
 	}
+	s.carryOnCryptoSends(ctx) // B48.13: scheduled and batched crypto sends still on their way
 	rows, err := s.pool.Query(ctx, `SELECT workspace_id, agent_id FROM agent_topups`)
 	if err != nil {
 		return res, fmt.Errorf("economy: top-ups: %w", err)
@@ -685,10 +694,10 @@ func (s *DualTokenStore) runScheduleTick(ctx context.Context, now time.Time) (st
 	var workspaceID string
 	var sc AgentSchedule
 	err = tx.QueryRow(ctx, `SELECT workspace_id, id, COALESCE(from_agent_id, ''), COALESCE(to_agent_id, ''), COALESCE(to_listing_id, ''), COALESCE(to_payee_id, ''),
-		amount_ulxc, amount_minor, currency, memo, every, next_run_at, COALESCE(recurring_plan_id, '')
+		amount_ulxc, amount_minor, currency, memo, every, next_run_at, COALESCE(recurring_plan_id, ''), COALESCE(to_crypto, ''), crypto_address, network
 		FROM agent_payment_schedules WHERE active AND NOT paused AND next_run_at <= $1 ORDER BY next_run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
 		Scan(&workspaceID, &sc.ID, &sc.FromAgentID, &sc.ToAgentID, &sc.ToListingID, &sc.ToPayeeID, &sc.AmountULXC, &sc.AmountMinor, &sc.Currency,
-			&sc.Memo, &sc.Every, &sc.NextRunAt, &sc.RecurringPlanID)
+			&sc.Memo, &sc.Every, &sc.NextRunAt, &sc.RecurringPlanID, &sc.ToCrypto, &sc.CryptoAddress, &sc.Network)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -702,6 +711,17 @@ func (s *DualTokenStore) runScheduleTick(ctx context.Context, now time.Time) (st
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO agent_schedule_runs (schedule_id, tick_at, outcome, payment_id, request_id, detail)
 			VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6)`, sc.ID, sc.NextRunAt, outcome, paymentID, requestID, detail); err != nil {
+			return "", fmt.Errorf("economy: record schedule run: %w", err)
+		}
+		if _, err := advanceSchedule(ctx, tx, sc); err != nil {
+			return "", err
+		}
+		return outcome, tx.Commit(ctx)
+	}
+	if sc.ToCrypto != "" { // B48.13: a send out of the agent's crypto wallet, in its own transactions, under the tick's key
+		outcome, sendID, detail := s.runCryptoTick(ctx, workspaceID, sc)
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_schedule_runs (schedule_id, tick_at, outcome, payment_id, detail)
+			VALUES ($1, $2, $3, NULLIF($4, ''), $5)`, sc.ID, sc.NextRunAt, outcome, sendID, detail); err != nil {
 			return "", fmt.Errorf("economy: record schedule run: %w", err)
 		}
 		if _, err := advanceSchedule(ctx, tx, sc); err != nil {

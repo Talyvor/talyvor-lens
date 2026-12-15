@@ -177,6 +177,10 @@ var moneyRoutes = map[string]moneySide{
 	// B48.49: the challenges the owner signs their own send, and their yes to the agent's, over.
 	"/v1/workspaces/{}/agents/{}/crypto-sends/challenge":            moneySideOnChain,
 	"/v1/workspaces/{}/agents/{}/crypto-sends/{}/approve/challenge": moneySideOnChain,
+	// B48.13: a batch of crypto sends, signed once
+	"/v1/workspaces/{}/agents/{}/crypto-batches":           moneySideOnChain,
+	"/v1/workspaces/{}/agents/{}/crypto-batches/challenge": moneySideOnChain,
+	"/v1/workspaces/{}/agents/{}/crypto-batches/{}":        moneySideOnChain,
 
 	// agent_escrows_handler.go
 	"/v1/workspaces/{}/agents/{}/escrows":  moneySideEither,

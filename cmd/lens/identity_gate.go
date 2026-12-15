@@ -146,6 +146,7 @@ var identityOpenRoutes = map[string]string{
 	// B48.49: the challenges the owner signs their own crypto send, and their yes to the agent's, over.
 	"POST /v1/workspaces/{}/agents/{}/crypto-sends/challenge":            "a passkey challenge: the send itself is asked",
 	"POST /v1/workspaces/{}/agents/{}/crypto-sends/{}/approve/challenge": "a passkey challenge: the yes itself is asked",
+	"POST /v1/workspaces/{}/agents/{}/crypto-batches/challenge":          "a passkey challenge: the batch itself is asked",
 
 	// Agents, keys and sign-in.
 	"POST /v1/workspaces/{}/agents":                              "an agent is made with nothing in it",
