@@ -129,7 +129,7 @@ func mountMoneyPaymentRoutes(r chi.Router, bank moneyPaymentBank) {
 		}
 		pay := economy.OutsidePayment{AccountID: in.AccountID, AgentID: agentID, PayeeID: payeeID,
 			AmountMinor: in.AmountMinor, Currency: in.Currency, Funding: in.Funding, Reference: in.Reference, IdempotencyKey: in.IdempotencyKey,
-			QuoteID: in.QuoteID}
+			QuoteID: in.QuoteID, ScamCheck: in.ScamCheck}
 		var p economy.OutsidePayment
 		var err error
 		if agentID == "" { // a person paying signs it (B54.33); an agent's own key is judged by its rules

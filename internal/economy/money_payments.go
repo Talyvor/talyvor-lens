@@ -83,6 +83,8 @@ type OutsidePayment struct {
 	Rate             string `json:"rate,omitempty"`
 	// B30.147: the entry that took its money out once it completed — GET /v1/money/payments/{id}/entry reads it.
 	EntryID string `json:"entry_id,omitempty"`
+	// B41.201: the owner's answers to the scam check before a first payment (B41.13); nil when no check was asked.
+	ScamCheck *ScamCheck `json:"scam_check,omitempty"`
 
 	holdAccountID string
 	quoteRef      string             // the partner's reference for the quote
@@ -91,6 +93,14 @@ type OutsidePayment struct {
 	assertion     *passkey.Assertion // that signature
 	lensKey       bool               // B50.48: Lens pays it under a key of its own (lensPaymentKeyPrefixes)
 	feeCap        *int64             // B17.564: the fee it was approved at (a payout batch's row), above which it is not paid
+}
+
+// ScamCheck is how the owner answered the two questions asked before a first payment to a payee (B41.13): told to pay
+// urgently, and the bank details arrived by email or chat; ConfirmedAnyway is the second confirmation a yes needs.
+type ScamCheck struct {
+	ToldToPayUrgently bool `json:"told_to_pay_urgently"`
+	DetailsByMessage  bool `json:"details_by_message"`
+	ConfirmedAnyway   bool `json:"confirmed_anyway"`
 }
 
 // lensPaymentKeyPrefixes start the keys Lens pays its own payments under — a request's item, a standing order's tick, a
@@ -214,7 +224,7 @@ func (p OutsidePayment) screenKey() string { return "payment_out:" + p.Idempoten
 func (p OutsidePayment) same(q OutsidePayment) bool {
 	return p.PayeeID == q.PayeeID && p.AmountMinor == q.AmountMinor && p.Currency == q.Currency && p.Funding == q.Funding &&
 		p.Reference == q.Reference && (q.AccountID == "" || p.AccountID == q.AccountID) && (q.AgentID == "" || p.AgentID == q.AgentID) &&
-		p.QuoteID == q.QuoteID
+		p.QuoteID == q.QuoteID && (q.ScamCheck == nil || p.ScamCheck != nil && *p.ScamCheck == *q.ScamCheck)
 }
 
 // minorString is minor units as a decimal amount with the currency: "GBP 12.34".
@@ -227,7 +237,7 @@ func minorString(minor int64, currency string) string {
 // outsidePaymentCols ends with the payment's entry (B30.147): the one posted under its screenKey when it completed.
 const outsidePaymentCols = `id, workspace_id, account_id, hold_account_id, agent_id, payee_id, payee_name, amount_minor, currency, funding,
 	reference, idempotency_key, value_ulxc, status, partner, partner_ref, detail, created_at, updated_at,
-	quote_id, quote_ref, partner_cost_minor, fee_minor, arrives_minor, arrives_currency, rate,
+	quote_id, quote_ref, partner_cost_minor, fee_minor, arrives_minor, arrives_currency, rate, scam_check,
 	COALESCE((SELECT e.id FROM money_entries e WHERE e.workspace_id = money_payments.workspace_id
 		AND e.idempotency_key = 'payment_out:' || money_payments.idempotency_key), '')`
 
@@ -235,7 +245,7 @@ func scanOutsidePayment(row pgx.Row) (OutsidePayment, error) {
 	var p OutsidePayment
 	err := row.Scan(&p.ID, &p.WorkspaceID, &p.AccountID, &p.holdAccountID, &p.AgentID, &p.PayeeID, &p.PayeeName, &p.AmountMinor,
 		&p.Currency, &p.Funding, &p.Reference, &p.IdempotencyKey, &p.ValueULXC, &p.Status, &p.Partner, &p.PartnerRef, &p.Detail,
-		&p.CreatedAt, &p.UpdatedAt, &p.QuoteID, &p.quoteRef, &p.PartnerCostMinor, &p.FeeMinor, &p.ArrivesMinor, &p.ArrivesCurrency, &p.Rate, &p.EntryID)
+		&p.CreatedAt, &p.UpdatedAt, &p.QuoteID, &p.quoteRef, &p.PartnerCostMinor, &p.FeeMinor, &p.ArrivesMinor, &p.ArrivesCurrency, &p.Rate, &p.ScamCheck, &p.EntryID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrOutsidePaymentNotFound
 	}
@@ -412,11 +422,11 @@ func (s *DualTokenStore) PayOutside(ctx context.Context, workspaceID string, in 
 	}
 	if p, err = scanOutsidePayment(tx.QueryRow(ctx, `INSERT INTO money_payments (id, workspace_id, idempotency_key, account_id, hold_account_id,
 		agent_id, payee_id, payee_name, amount_minor, currency, funding, reference, value_ulxc, status, partner,
-		quote_id, quote_ref, partner_cost_minor, fee_minor, arrives_minor, arrives_currency, rate, address)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING `+outsidePaymentCols,
+		quote_id, quote_ref, partner_cost_minor, fee_minor, arrives_minor, arrives_currency, rate, address, scam_check)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING `+outsidePaymentCols,
 		p.ID, workspaceID, p.IdempotencyKey, p.AccountID, p.holdAccountID, p.AgentID, p.PayeeID, p.PayeeName, p.AmountMinor, p.Currency,
 		p.Funding, p.Reference, p.ValueULXC, p.Status, p.Partner, p.QuoteID, p.quoteRef, p.PartnerCostMinor, p.FeeMinor, p.ArrivesMinor,
-		p.ArrivesCurrency, p.Rate, payee.Address)); err != nil {
+		p.ArrivesCurrency, p.Rate, payee.Address, p.ScamCheck)); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" { // the same key, paid at the same moment: answer as that one did
 			_ = tx.Rollback(ctx)
