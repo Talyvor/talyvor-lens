@@ -427,6 +427,7 @@ var moneyRoutes = map[string]moneySide{
 
 	// payment_requests_handler.go
 	"/v1/money/assistant-limits":             moneySideEither,
+	"/v1/money/assistant-limits/challenge":   moneySideEither,
 	"/v1/money/payment-requests":             moneySideEither,
 	"/v1/money/payment-requests/{}":          moneySideEither,
 	"/v1/money/payment-requests/{}/approval": moneySideEither,

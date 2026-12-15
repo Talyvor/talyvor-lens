@@ -47,8 +47,12 @@ import (
 //
 //	GET  /v1/money/assistant-limits            — {"limits": [{"client", "currency", "per_day_minor", "prepared_today_minor",
 //	                                           "updated_by", "updated_at"}]}; the owner's or an admin's
-//	PUT  /v1/money/assistant-limits            {"client", "currency", "per_day_minor"} — sets that client's daily limit;
-//	                                           0 removes it; the owner's or an admin's
+//	PUT  /v1/money/assistant-limits            {"client", "currency", "per_day_minor", "assertion"} — sets that client's
+//	                                           daily limit; 0 removes it; the owner's or an admin's. A raise or a removal
+//	                                           carries the assertion over …/challenge (B41.209); a first or lower limit none
+//	POST /v1/money/assistant-limits/challenge  {"client", "currency", "per_day_minor"} — {"looser", "was_minor"} and, when
+//	                                           looser, the challenge that change is signed over and the passkeys that may
+//	                                           sign it; removing a limit there is not: 404
 //
 // The owner or an admin names the client ("chat", "voice", "mcp:<client id>"; their own key's by default); an agent's
 // key is always judged as itself, "key:<its id>", and sees only its own requests. Mounted in the authed group.
@@ -65,7 +69,8 @@ type paymentRequestBank interface {
 	PayPaymentRequest(ctx context.Context, workspaceID, agentID, id string) (economy.PaymentRequest, error)
 	AuditRecord(ctx context.Context, workspaceID, subject string) ([]economy.AuditEntry, error)
 	AssistantLimits(ctx context.Context, workspaceID string) ([]economy.AssistantLimit, error)
-	SetAssistantLimit(ctx context.Context, workspaceID, by, client, currency string, perDayMinor int64) error
+	SetAssistantLimit(ctx context.Context, workspaceID, by, client, currency string, perDayMinor int64, a *passkey.Assertion) error
+	AssistantLimitChallenge(ctx context.Context, workspaceID, client, currency string, perDayMinor int64) (looser bool, was int64, challenge string, credentialIDs []string, err error)
 }
 
 func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
@@ -93,7 +98,7 @@ func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
 	}
 	refuse := func(w http.ResponseWriter, err error) bool {
 		switch {
-		case errors.Is(err, economy.ErrAssistantLimit):
+		case errors.Is(err, economy.ErrAssistantLimit), errors.Is(err, economy.ErrAssistantLimitUnsigned), errors.Is(err, economy.ErrKeyBeforeLivePayment):
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrPaymentRequest):
 			writeJSONErr(w, http.StatusBadRequest, err.Error())
@@ -101,7 +106,7 @@ func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrPaymentRequestConflict), errors.Is(err, economy.ErrPaymentRequestApproved):
 			writeJSONErr(w, http.StatusConflict, err.Error())
-		case errors.Is(err, economy.ErrPaymentRequestNotFound):
+		case errors.Is(err, economy.ErrPaymentRequestNotFound), errors.Is(err, economy.ErrAssistantLimitNotFound):
 			writeJSONErr(w, http.StatusNotFound, err.Error())
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -205,21 +210,24 @@ func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
 		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"limits": limits})
 	})
+	type limitChange struct {
+		Client      string             `json:"client"`
+		Currency    string             `json:"currency"`
+		PerDayMinor int64              `json:"per_day_minor"`
+		Assertion   *passkey.Assertion `json:"assertion"`
+	}
+	const limitBody = `body must be {"client": "mcp:<client id>", "currency": "GBP", "per_day_minor": 20000}, with "assertion" for a raise or a removal`
 	r.Put("/v1/money/assistant-limits", func(w http.ResponseWriter, req *http.Request) {
 		ws, by, ok := ownerOnly(w, req)
 		if !ok {
 			return
 		}
-		var in struct {
-			Client      string `json:"client"`
-			Currency    string `json:"currency"`
-			PerDayMinor int64  `json:"per_day_minor"`
-		}
+		var in limitChange
 		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"client": "mcp:<client id>", "currency": "GBP", "per_day_minor": 20000}`)
+			writeJSONErr(w, http.StatusBadRequest, limitBody)
 			return
 		}
-		if refuse(w, bank.SetAssistantLimit(req.Context(), ws, by, in.Client, in.Currency, in.PerDayMinor)) {
+		if refuse(w, bank.SetAssistantLimit(req.Context(), ws, by, in.Client, in.Currency, in.PerDayMinor, in.Assertion)) {
 			return
 		}
 		limits, err := bank.AssistantLimits(req.Context(), ws)
@@ -227,6 +235,26 @@ func mountPaymentRequestRoutes(r chi.Router, bank paymentRequestBank) {
 			return
 		}
 		writeJSONOK(w, http.StatusOK, map[string]any{"limits": limits})
+	})
+	r.Post("/v1/money/assistant-limits/challenge", func(w http.ResponseWriter, req *http.Request) {
+		ws, _, ok := ownerOnly(w, req)
+		if !ok {
+			return
+		}
+		var in limitChange
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.Assertion != nil {
+			writeJSONErr(w, http.StatusBadRequest, limitBody)
+			return
+		}
+		looser, was, challenge, creds, err := bank.AssistantLimitChallenge(req.Context(), ws, in.Client, in.Currency, in.PerDayMinor)
+		if refuse(w, err) {
+			return
+		}
+		out := map[string]any{"looser": looser, "was_minor": was}
+		if looser {
+			out["challenge"], out["allow_credentials"], out["user_verification"] = challenge, creds, "required"
+		}
+		writeJSONOK(w, http.StatusOK, out)
 	})
 	r.Post("/v1/money/payment-requests/{id}/approval", func(w http.ResponseWriter, req *http.Request) {
 		ws, _, ok := ownerOnly(w, req, approvalRoles...)
