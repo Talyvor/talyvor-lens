@@ -479,6 +479,8 @@ var Manifest = map[string]Entry{
 	"gift_drops":                    {Retain, "B68.42: keys `sender_workspace_id`: each gift a workspace's person dropped in a group chat — the total, shares and expiry it signed for and the account it pays from; it explains the claims' money_entries; financial-record retention"},
 	"gift_claims":                   {Retain, "B68.42: keys `claimer_workspace_id`: each share of a gift drop a person claimed and the money entry that paid it; it explains money_entries; financial-record retention"},
 	"pot_shares":                    {Retain, "B68.41: keys `payer_workspace_id`: each add a workspace made to a Room's pot and each return paid back to it — the payer's account, shown name and amount; it explains money_entries; financial-record retention"},
+	"plan_pots":                     {Retain, "B69.11: each plan's pot — its group, currency, total, split, due date, the plan's account its shares moved to and what rounding left the owner; it explains the shares' money_entries; financial-record retention"},
+	"plan_pot_shares":               {Retain, "B69.11: keys `workspace_id` (the plan's) and `payer_workspace_id`: each person's share of a plan's pot and the money entries that held, moved and gave it back; it explains money_entries; financial-record retention"},
 	"person_payments":               {Retain, "B61.32: audit-guarded (2611160232b, append-only): each payment to a person on Talyvor — both accounts, both sides' shown names, the amount and the note; it explains money_entries; financial-record retention"},
 	"people_found":                  {Delete, "B61.32: the person's Talyvor name, email and switches for being found; it goes with the person (ON DELETE CASCADE)"},
 	"povi_challenges":               {Delete, ""},
