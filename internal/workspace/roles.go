@@ -40,13 +40,16 @@ var ErrNoRole = errors.New("no role in this workspace")
 
 // WorkspaceRole is one person's role in a workspace, as the owner's Members page lists it.
 type WorkspaceRole struct {
-	Email     string    `json:"email"`
-	Role      string    `json:"role"`
-	SignedIn  bool      `json:"signed_in"` // a person has taken the role up
-	UserID    string    `json:"user_id"`   // the person key of who took it up, their role session's UserID; "" until then
-	GrantedBy string    `json:"granted_by"`
-	GrantedAt time.Time `json:"granted_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Email    string `json:"email"`
+	Role     string `json:"role"`
+	SignedIn bool   `json:"signed_in"` // a person has taken the role up
+	UserID   string `json:"user_id"`   // the person key of who took it up, their role session's UserID; "" until then
+	// B28.316: the most this person may approve, in CeilingCurrency's minor units; 0 and "" with no ceiling.
+	CeilingMinor    int64     `json:"approval_ceiling_minor"`
+	CeilingCurrency string    `json:"approval_ceiling_currency"`
+	GrantedBy       string    `json:"granted_by"`
+	GrantedAt       time.Time `json:"granted_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // RoleAccount is an account a person holds a role in, as the account switcher shows it beside their own.
@@ -78,8 +81,42 @@ func (m *Manager) rolesPool() error {
 	return nil
 }
 
-// SetRole gives email the role in workspaceID, or changes the one it has. by names who did it.
-func (m *Manager) SetRole(ctx context.Context, workspaceID, email, role, by string) (WorkspaceRole, error) {
+// ApprovalCeiling is the most a person in a role may approve (B28.316): Minor in Currency's minor units, both zero
+// with no ceiling.
+type ApprovalCeiling struct {
+	Minor    int64  `json:"amount_minor"`
+	Currency string `json:"currency"`
+}
+
+// ErrCeilingInvalid refuses a ceiling that is neither cleared (amount 0) nor an amount above 0 in GBP, EUR, USD or USDC.
+var ErrCeilingInvalid = errors.New("approval_ceiling must be {\"amount_minor\": <above 0>, \"currency\": \"GBP\" | \"EUR\" | \"USD\" | \"USDC\"}, or amount_minor 0 for none")
+
+func checkCeiling(c ApprovalCeiling) (ApprovalCeiling, error) {
+	switch {
+	case c.Minor == 0:
+		return ApprovalCeiling{}, nil
+	case c.Minor < 0:
+		return c, ErrCeilingInvalid
+	}
+	switch c.Currency {
+	case "GBP", "EUR", "USD", "USDC":
+		return c, nil
+	}
+	return c, ErrCeilingInvalid
+}
+
+const roleColumns = `email, role, person_key IS NOT NULL, COALESCE(person_key, ''), approval_ceiling_minor, approval_ceiling_currency,
+	granted_by, granted_at, updated_at`
+
+func scanRole(row pgx.Row) (WorkspaceRole, error) {
+	var r WorkspaceRole
+	return r, row.Scan(&r.Email, &r.Role, &r.SignedIn, &r.UserID, &r.CeilingMinor, &r.CeilingCurrency, &r.GrantedBy, &r.GrantedAt, &r.UpdatedAt)
+}
+
+// SetRole gives email the role in workspaceID, or changes the one it has. by names who did it. A ceiling sets the most
+// the person may approve, or clears it with amount 0, in the same write; nil keeps the one the role has (none for a new
+// one).
+func (m *Manager) SetRole(ctx context.Context, workspaceID, email, role, by string, ceiling *ApprovalCeiling) (WorkspaceRole, error) {
 	var out WorkspaceRole
 	if err := CheckRole(role); err != nil {
 		return out, err
@@ -88,13 +125,21 @@ func (m *Manager) SetRole(ctx context.Context, workspaceID, email, role, by stri
 	if err != nil {
 		return out, err
 	}
+	var c ApprovalCeiling
+	if ceiling != nil {
+		if c, err = checkCeiling(*ceiling); err != nil {
+			return out, err
+		}
+	}
 	if err := m.rolesPool(); err != nil {
 		return out, err
 	}
-	err = m.pool.QueryRow(ctx, `INSERT INTO workspace_roles (workspace_id, email, role, granted_by) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (workspace_id, email) DO UPDATE SET role = EXCLUDED.role, updated_at = now()
-		RETURNING email, role, person_key IS NOT NULL, COALESCE(person_key, ''), granted_by, granted_at, updated_at`,
-		workspaceID, email, role, by).Scan(&out.Email, &out.Role, &out.SignedIn, &out.UserID, &out.GrantedBy, &out.GrantedAt, &out.UpdatedAt)
+	out, err = scanRole(m.pool.QueryRow(ctx, `INSERT INTO workspace_roles (workspace_id, email, role, granted_by, approval_ceiling_minor, approval_ceiling_currency)
+		VALUES ($1, $2, $3, $4, $6, $7)
+		ON CONFLICT (workspace_id, email) DO UPDATE SET role = EXCLUDED.role, updated_at = now(),
+			approval_ceiling_minor = CASE WHEN $5 THEN EXCLUDED.approval_ceiling_minor ELSE workspace_roles.approval_ceiling_minor END,
+			approval_ceiling_currency = CASE WHEN $5 THEN EXCLUDED.approval_ceiling_currency ELSE workspace_roles.approval_ceiling_currency END
+		RETURNING `+roleColumns, workspaceID, email, role, by, ceiling != nil, c.Minor, c.Currency))
 	if err != nil {
 		return out, fmt.Errorf("workspace: set a role: %w", err)
 	}
@@ -122,15 +167,11 @@ func (m *Manager) WorkspaceRoles(ctx context.Context, workspaceID string) ([]Wor
 	if err := m.rolesPool(); err != nil {
 		return nil, err
 	}
-	rows, err := m.pool.Query(ctx, `SELECT email, role, person_key IS NOT NULL, COALESCE(person_key, ''), granted_by, granted_at, updated_at
-		FROM workspace_roles WHERE workspace_id = $1 ORDER BY granted_at, email`, workspaceID)
+	rows, err := m.pool.Query(ctx, `SELECT `+roleColumns+` FROM workspace_roles WHERE workspace_id = $1 ORDER BY granted_at, email`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("workspace: list roles: %w", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkspaceRole, error) {
-		var r WorkspaceRole
-		return r, row.Scan(&r.Email, &r.Role, &r.SignedIn, &r.UserID, &r.GrantedBy, &r.GrantedAt, &r.UpdatedAt)
-	})
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkspaceRole, error) { return scanRole(row) })
 }
 
 // RoleAccounts lists the accounts the person signed in with email holds a role in: those given to the email that no

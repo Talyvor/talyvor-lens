@@ -20,7 +20,9 @@ import (
 // with that role.
 //
 //	GET    /v1/workspaces/{wsID}/roles              the roles given, oldest first (the owner's session only)
-//	PUT    /v1/workspaces/{wsID}/roles              {"email", "role"}: give an email a role, or change it
+//	PUT    /v1/workspaces/{wsID}/roles              {"email", "role", "approval_ceiling"}: give an email a role, or
+//	                                                change it; approval_ceiling {"amount_minor", "currency"} is the
+//	                                                most they may approve (B28.316), amount 0 for none, kept when absent
 //	DELETE /v1/workspaces/{wsID}/roles?email=…      take it away; every session it gave ends at once
 //	POST   /v1/provision/roles                      the BFF, on the provisioning secret: {"identity", "email",
 //	                                                "mode": "list"} lists the accounts the person holds a role in;
@@ -29,7 +31,7 @@ import (
 // What each role may do is internal/auth/roles.go's, decided in Authenticate on every request.
 
 type roleBook interface {
-	SetRole(ctx context.Context, workspaceID, email, role, by string) (workspace.WorkspaceRole, error)
+	SetRole(ctx context.Context, workspaceID, email, role, by string, ceiling *workspace.ApprovalCeiling) (workspace.WorkspaceRole, error)
 	RemoveRole(ctx context.Context, workspaceID, email string) (bool, error)
 	WorkspaceRoles(ctx context.Context, workspaceID string) ([]workspace.WorkspaceRole, error)
 }
@@ -78,7 +80,7 @@ type roleTokenMinter func(workspaceID, personKey, role string, ttl time.Duration
 
 func writeRoleErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, workspace.ErrRoleUnknown), errors.Is(err, workspace.ErrRoleEmail):
+	case errors.Is(err, workspace.ErrRoleUnknown), errors.Is(err, workspace.ErrRoleEmail), errors.Is(err, workspace.ErrCeilingInvalid):
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, workspace.ErrNoRole):
 		writeJSONErr(w, http.StatusNotFound, "no such account")
@@ -100,15 +102,16 @@ func mountWorkspaceRoleRoutes(r chi.Router, book roleBook) {
 	}))
 	r.Put("/v1/workspaces/{wsID}/roles", keyOwnerOnly(func(w http.ResponseWriter, req *http.Request) {
 		var in struct {
-			Email string `json:"email"`
-			Role  string `json:"role"`
+			Email   string                     `json:"email"`
+			Role    string                     `json:"role"`
+			Ceiling *workspace.ApprovalCeiling `json:"approval_ceiling"` // B28.316
 		}
 		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-			writeJSONErr(w, http.StatusBadRequest, `body must be {"email": "…", "role": "viewer" | "finance" | "approver" | "admin"}`)
+			writeJSONErr(w, http.StatusBadRequest, `body must be {"email": "…", "role": "viewer" | "finance" | "approver" | "admin", "approval_ceiling": {"amount_minor": …, "currency": "…"}}`)
 			return
 		}
 		by, _ := storedanswers.OwnerOrAdmin(req.Context())
-		role, err := book.SetRole(req.Context(), chi.URLParam(req, "wsID"), in.Email, in.Role, by)
+		role, err := book.SetRole(req.Context(), chi.URLParam(req, "wsID"), in.Email, in.Role, by, in.Ceiling)
 		if err != nil {
 			writeRoleErr(w, err)
 			return
