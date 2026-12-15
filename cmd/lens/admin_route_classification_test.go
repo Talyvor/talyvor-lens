@@ -107,19 +107,19 @@ var operatorMustNotReach = map[string]string{
 	"/v1/admin/rooms/reports":                                    "B32.52: the reported rooms with each report, its reporter's workspace and the reported message's text. requireAdminOrModerator, never the operator read key.",
 	"/v1/admin/rooms/{roomID}/moderate":                          "B32.52: KEEPS, LOCKS, UNLOCKS OR CLOSES A ROOM — a closed room's budget is spent no more — and writes an operator audit row. A write.",
 	"/v1/admin/operator-audit/record":                            "B27.28: appends to the append-only operator audit trail. A write is a write even when it is not money; the web app writes it on its moderator key.",
-	"/v1/admin/screening/cases/{caseID}/release":                 "B30.6: RELEASES A HELD SANCTIONS MATCH — the payment or payee it held may then move money. requireStepUp (B30.8), with an operator audit row.",
+	"/v1/admin/screening/cases/{caseID}/release":                 "B30.6: RELEASES A HELD SANCTIONS MATCH — the payment or payee it held may then move money. requireComplianceStepUp (B30.8, B30.125), with an operator audit row.",
 	"/v1/admin/scan/reports/{id}/approve":                        "B52.25: PUBLISHES A SCAN REPORT under the reviewer's name. requireStepUp (B30.8).",
 	"/v1/admin/scan/reports/{id}/reject":                         "B52.25: stops a Scan report ever being published, and records who decided. requireStepUp (B30.8).",
 	"/v1/admin/agent-operators/{domain}":                         "B45.24: MAKES AN OUTSIDE AGENT'S DOMAIN \"Verified agent of <business>\" on every approval card, or takes that away. requireStepUp (B30.8), with an operator audit row.",
-	"/v1/admin/screening/cases/{caseID}/refuse":                  "B30.6: refuses a held sanctions match, so the payment or payee never moves money, and records who decided. requireStepUp (B30.8), with an operator audit row.",
+	"/v1/admin/screening/cases/{caseID}/refuse":                  "B30.6: refuses a held sanctions match, so the payment or payee never moves money, and records who decided. requireComplianceStepUp (B30.8, B30.125), with an operator audit row.",
 	"/v1/admin/money/suspense/{entryID}/assign":                  "B30.15: MOVES MONEY out of suspense into the company or agent account it was for. requireStepUp (B30.8), with an operator audit row.",
-	"/v1/admin/compliance/cases":                                 "B30.8: the compliance cases and a workspace's freeze. requireAdmin only.",
-	"/v1/admin/compliance/cases/{caseID}":                        "B30.8: the case file — the owner's verified name and company number, the agents, the alerts, the notes. requireAdmin only.",
-	"/v1/admin/compliance/cases/{caseID}/notes":                  "B30.8: adds an operator's note to a case, an operator audit row. A write; requireStepUp.",
-	"/v1/admin/compliance/cases/{caseID}/freeze":                 "B30.8: FREEZES A WORKSPACE'S MONEY — every AMBER and RED capability refuses it. A write; requireStepUp.",
-	"/v1/admin/compliance/cases/{caseID}/unfreeze":               "B30.8: LIFTS A FREEZE, so the workspace's money moves again. A write; requireStepUp.",
-	"/v1/admin/compliance/cases/{caseID}/close":                  "B30.8: closes a monitoring case with a reason. A write; requireStepUp.",
-	"/v1/admin/compliance/cases/{caseID}/export":                 "B30.8: the case file as a report draft for filing, recorded in the audit trail. requireStepUp.",
+	"/v1/admin/compliance/cases":                                 "B30.8: the compliance cases and a workspace's freeze. requireAdminOrCompliance (B30.125).",
+	"/v1/admin/compliance/cases/{caseID}":                        "B30.8: the case file — the owner's verified name and company number, the agents, the alerts, the notes. requireAdminOrCompliance (B30.125).",
+	"/v1/admin/compliance/cases/{caseID}/notes":                  "B30.8: adds an operator's note to a case, an operator audit row. A write; requireComplianceStepUp.",
+	"/v1/admin/compliance/cases/{caseID}/freeze":                 "B30.8: FREEZES A WORKSPACE'S MONEY — every AMBER and RED capability refuses it. A write; requireComplianceStepUp.",
+	"/v1/admin/compliance/cases/{caseID}/unfreeze":               "B30.8: LIFTS A FREEZE, so the workspace's money moves again. A write; requireComplianceStepUp.",
+	"/v1/admin/compliance/cases/{caseID}/close":                  "B30.8: closes a monitoring case with a reason. A write; requireComplianceStepUp.",
+	"/v1/admin/compliance/cases/{caseID}/export":                 "B30.8: the case file as a report draft for filing, recorded in the audit trail. requireComplianceStepUp.",
 	"/v1/admin/partner-keys":                                     "B62.5: MAKES A KEY THAT READS EVERY AGENT PAYMENT (requireAdminStepUp, an operator audit row), and lists the keys. Admin only.",
 	"/v1/admin/partner-keys/{id}/revoke":                         "B62.5: revokes the account partner's read key. requireAdminStepUp, with an operator audit row.",
 	"/v1/admin/partner-keys/{id}/uses":                           "B62.5: every read a partner key made — what the partner looked at. requireAdmin only.",
@@ -342,6 +342,40 @@ func TestBriefNamedRoutesAreOut(t *testing.T) {
 	} else {
 		t.Error(`"/v1/api/injection/patterns" is not in main.go — the brief names it as ` +
 			`must-stay-unreachable and this assertion has drifted from the code`)
+	}
+}
+
+// complianceReachable — the routes LENS_COMPLIANCE_KEY reaches (B30.125): the compliance case file and screening's
+// decisions, nothing else. Every registration of one of them applies a compliance gate, and no other registration does.
+var complianceReachable = map[string]bool{
+	"/v1/admin/compliance/cases":                   true,
+	"/v1/admin/compliance/cases/{caseID}":          true,
+	"/v1/admin/compliance/cases/{caseID}/notes":    true,
+	"/v1/admin/compliance/cases/{caseID}/freeze":   true,
+	"/v1/admin/compliance/cases/{caseID}/unfreeze": true,
+	"/v1/admin/compliance/cases/{caseID}/close":    true,
+	"/v1/admin/compliance/cases/{caseID}/export":   true,
+	"/v1/admin/screening/cases/{caseID}/release":   true,
+	"/v1/admin/screening/cases/{caseID}/refuse":    true,
+}
+
+func TestComplianceKeyReachesOnlyTheCaseFile(t *testing.T) {
+	scanned, err := scanAdminRoutes("main.go", []byte(readMainGo(t)))
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range scanned {
+		if r.compliance != complianceReachable[r.path] {
+			t.Errorf("main.go line %d registers %s with a compliance gate = %v; the compliance key reaches exactly %v",
+				r.line, r.path, r.compliance, sortedKeys(complianceReachable))
+		}
+		if r.compliance {
+			seen[r.path] = true
+		}
+	}
+	if len(seen) != len(complianceReachable) {
+		t.Errorf("the compliance gates are on %v; want %v", sortedKeys(seen), sortedKeys(complianceReachable))
 	}
 }
 

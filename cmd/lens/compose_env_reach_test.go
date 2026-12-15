@@ -202,6 +202,10 @@ var credentialExemptions = map[string]string{
 	"LENS_RETENTION_DB_PASSWORD": "B39.6: read only by `lens migrate`, to give the lens_retention role its " +
 		"login; forwarded to the migrate service. The server's sweeper takes LENS_AUDIT_RETENTION_DATABASE_URL.",
 
+	"LENS_COMPLIANCE_KEY": "B30.125's compliance key reaches the process through env_file: lens.env, like " +
+		"LENS_SYNTHETIC_KEY and for the same reason: an environment: entry would arrive as \"\" and override the " +
+		"lens.env value, leaving the case file the admin key's alone.",
+
 	"LENS_JWT_SECRET": "the RETIRED HS256 key. internal/config/config.go REFUSES TO START when it " +
 		"is set (Lens moved to ES256), so forwarding it would convert a boot guard into a boot " +
 		"failure. It must stay unforwarded.",
