@@ -286,6 +286,9 @@ var moneyRoutes = map[string]moneySide{
 	"/v1/money/task-budgets/{}":     moneySideEither,
 	"/v1/money/task-budgets/{}/end": moneySideEither,
 
+	// money_audit_handler.go
+	"/v1/money/audit-log": moneySideEither,
+
 	// money_banks_handler.go
 	"/v1/money/banks":            moneySideFiat,
 	"/v1/money/banks/{}":         moneySideFiat,

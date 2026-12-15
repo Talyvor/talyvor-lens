@@ -5362,6 +5362,7 @@ func run() error {
 		// B52.12
 		mountNegotiationOutreachRoutes(authed, dualToken, routingInferer, cfg.CounterModel)
 		mountPaymentRequestRoutes(authed, dualToken)                                    // B40.3
+		mountMoneyAuditRoutes(authed, dualToken)                                        // B28.341
 		mountDeviceKeyRoutes(authed, dualToken)                                         // B40.4
 		mountKeyEnrolmentRoutes(authed, dualToken)                                      // B55.1
 		mountKeyRecoveryRoutes(authed, dualToken)                                       // B55.48
