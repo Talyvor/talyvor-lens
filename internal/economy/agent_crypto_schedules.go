@@ -150,7 +150,7 @@ func (s *DualTokenStore) askOutsidePermission(ctx context.Context, workspaceID s
 			" to " + c.To + " is outside your agent's spend permission. Approve it once you have raised the permission, or decline it.",
 			Data: map[string]string{"type": "crypto_send_outside_permission", "agent_id": c.AgentID, "send_id": c.ID, "workspace_id": workspaceID}}
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
 			s.pushDevices(ctx, workspaceID, msg)
 		}()

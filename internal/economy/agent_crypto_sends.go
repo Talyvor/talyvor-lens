@@ -420,7 +420,7 @@ func (s *DualTokenStore) sendAgentCrypto(ctx context.Context, workspaceID, agent
 	// B48.13: a standing order's tick and a batch's line are sent under keys only they make, so no caller sends under
 	// one ahead of them.
 	if from == (cryptoSendFrom{}) && (strings.HasPrefix(key, "schedule:") || strings.HasPrefix(key, "batch:")) {
-		return CryptoSend{}, fmt.Errorf("%w: an Idempotency-Key may not start with schedule: or batch:", ErrCryptoSend)
+		return CryptoSend{}, fmt.Errorf("%w: an Idempotency-Key that starts with schedule: or batch: is kept for standing orders and batches", ErrCryptoSend)
 	}
 	n, err := s.cryptoSendNetwork(in.Network)
 	if err != nil {
