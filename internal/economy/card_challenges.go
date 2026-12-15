@@ -197,6 +197,11 @@ func (s *DualTokenStore) DecideCardChallenge(ctx context.Context, workspaceID, a
 	if ch.Status != CardChallengePending || !ch.ExpiresAt.After(time.Now()) {
 		return AgentApproval{}, ErrApprovalNotFound
 	}
+	if approve { // B28.316: a person in a role approves only up to their ceiling
+		if err := s.checkApproverCeiling(ctx, tx, workspaceID, approvalID); err != nil {
+			return AgentApproval{}, err
+		}
+	}
 	status, approval := CardChallengeDeclined, "denied"
 	if approve {
 		status, approval = CardChallengeApproved, "used" // answered yes, it has done what it was for

@@ -1342,7 +1342,8 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 				writeJSONErr(w, http.StatusForbidden, err.Error())
 			case errors.Is(err, economy.ErrApprovalNotFound):
 				writeJSONErr(w, http.StatusNotFound, err.Error())
-			case errors.Is(err, economy.ErrSameApprover), errors.Is(err, economy.ErrSecondApproverNeeded), errors.Is(err, economy.ErrApproverUnknown):
+			case errors.Is(err, economy.ErrSameApprover), errors.Is(err, economy.ErrSecondApproverNeeded), errors.Is(err, economy.ErrApproverUnknown),
+				errors.Is(err, economy.ErrOverApproverCeiling):
 				writeSecondApproval(w, err)
 			case err != nil:
 				writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -2056,7 +2057,8 @@ func mountAgentAccountRoutes(r chi.Router, bank agentBank, keys agentKeyIssuer) 
 			writeJSONErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, economy.ErrApprovalsChanged), errors.Is(err, economy.ErrApprovalNotFound):
 			writeJSONErr(w, http.StatusConflict, err.Error())
-		case errors.Is(err, economy.ErrSameApprover), errors.Is(err, economy.ErrSecondApproverNeeded), errors.Is(err, economy.ErrApproverUnknown):
+		case errors.Is(err, economy.ErrSameApprover), errors.Is(err, economy.ErrSecondApproverNeeded), errors.Is(err, economy.ErrApproverUnknown),
+			errors.Is(err, economy.ErrOverApproverCeiling):
 			writeSecondApproval(w, err)
 		case err != nil:
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -2257,15 +2259,23 @@ func declineReason(w http.ResponseWriter, req *http.Request, reason, note string
 	ctx := economy.WithDecision(economy.WithDenyReason(req.Context(), reason), who, note)
 	if actx := auth.GetAuthContext(ctx); actx != nil && actx.AuthMethod == auth.MethodJWT && !actx.IsAdmin {
 		ctx = economy.WithApprover(ctx, actx.UserID)
+		if actx.Role != "" { // B28.316: and a person in a role approves only up to their ceiling
+			ctx = economy.WithRoleApprover(ctx, actx.UserID)
+		}
 	}
 	return ctx, true
 }
 
 // writeSecondApproval answers a refused approval of a payment over the second-approver line (B28.315), with a code the
 // approval sheet keys its words on: same_approver ("Approved by you. Waiting for a second approver."),
-// second_approver_needed and approver_unknown.
+// second_approver_needed and approver_unknown; and one over the approver's own ceiling (B28.316), over_approver_ceiling
+// with the ceiling. Each leaves the approval pending.
 func writeSecondApproval(w http.ResponseWriter, err error) {
+	var ceiling *economy.ApproverCeilingError
 	switch {
+	case errors.As(err, &ceiling):
+		writeJSONOK(w, http.StatusForbidden, map[string]any{"error": err.Error(), "code": "over_approver_ceiling",
+			"approval_ceiling_minor": ceiling.Minor, "approval_ceiling_currency": ceiling.Currency})
 	case errors.Is(err, economy.ErrSameApprover):
 		writeJSONOK(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "same_approver"})
 	case errors.Is(err, economy.ErrSecondApproverNeeded):

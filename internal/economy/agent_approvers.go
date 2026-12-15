@@ -378,7 +378,12 @@ func (s *DualTokenStore) DecideAgentApprovalSigned(ctx context.Context, workspac
 // decideInTx decides pending approvalID inside tx; an approval signed by the owner's assertion a keeps the owner's AP2
 // v0.2 closed Payment Mandate. ErrApprovalNotFound when it is not pending.
 func (s *DualTokenStore) decideInTx(ctx context.Context, tx pgx.Tx, workspaceID, approvalID string, approve bool, a *passkey.Assertion) (AgentApproval, error) {
-	if approve { // B28.315: over the second-approver line, the first of two approvals leaves it pending
+	if approve {
+		// B28.316: a person in a role approves only up to their ceiling; over it the approval stays pending.
+		if err := s.checkApproverCeiling(ctx, tx, workspaceID, approvalID); err != nil {
+			return AgentApproval{}, err
+		}
+		// B28.315: over the second-approver line, the first of two approvals leaves it pending.
 		if waiting, ap, err := s.secondApproval(ctx, tx, workspaceID, approvalID); waiting || err != nil {
 			return ap, err
 		}
